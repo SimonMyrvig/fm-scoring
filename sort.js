@@ -78,3 +78,12 @@
     flush();
   });
 })();
+
+// The sticky toolbar's height, for the table header that sticks under it and for scrollIntoView (--barh); 0 where the bar does not stick (narrow)
+(() => {
+  const bar = document.querySelector(".bar");
+  if (!bar) return;
+  const set = () => document.documentElement.style.setProperty("--barh", getComputedStyle(bar).position === "sticky" ? bar.offsetHeight + "px" : "0px");
+  set();
+  if (window.ResizeObserver) new ResizeObserver(set).observe(bar); else addEventListener("resize", set);
+})();
