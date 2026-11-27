@@ -6,3 +6,4 @@ config.toml
 saves/
 .backup/
 .claude/settings.local.json
+HANDOFF.md

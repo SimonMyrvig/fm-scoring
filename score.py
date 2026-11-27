@@ -16,6 +16,7 @@ import argparse
 import csv
 import datetime
 import functools
+import gzip
 import html
 import json
 import math
@@ -32,9 +33,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).parent
 CONFIG = ROOT / "config.toml"
-PAGES = ["squad", "players", "last", "staff", "last_staff", "charts", "xi", "targets", "search", "tactics"]  # keys 1-9, then 0, in this order
-PAGE_LABELS = {"last": "latest", "last_staff": "latest staff", "xi": "best XI"}  # nav labels that differ from the page's name (squad: save.toml's short_name)
-TILE_PAGES = ("xi", "targets", "search")  # pages of tiles (template.html renderTiles), no table
+PAGES = ["squad", "xi", "tactics", "development", "targets", "players", "staff", "charts"]  # keys 1-8, in this order
+EXTRA_PAGES = ["last", "last_staff"]  # unnumbered: linked at the end of the nav only when there are screenshot batches
+PAGE_LABELS = {"xi": "best XI", "targets": "signings", "last": "latest", "last_staff": "latest staff"}  # nav labels that differ from the page's name (squad: save.toml's short_name)
+TILE_PAGES = ("xi", "targets", "development")  # pages of tiles (template.html renderTileList), no table
 CHANGES_DAYS = 28  # page 3 without screenshots: the squad's changes against their observation at least this many days before the latest
 META = {"Name", "Club", "Age", "Left Foot", "Wage", "Transfer Value", "Loan", "Minutes", "Rating", "Division"}  # every other column is an attribute
 STAFF_META = {"Name", "Club", "Age", "Job", "Personality"}
@@ -201,25 +203,83 @@ def player_row(name, p, w):
     }
 
 
-# Which FM positions a weights position needs (keep in step with template.html's POS_FM): a player can play a weights position
-# when FM rates him at least ACCOMPLISHED (15) in one of them. Best, score and vs Age count only those (positions: FM_POSITIONS' letters).
-POS_FM = {"GK": ["gk"], "CB": ["dc"], "FB": ["dl", "dr"], "WB": ["wbl", "wbr"], "6": ["dm"], "8": ["mc"], "wing": ["ml", "mr", "aml", "amr"], "10": ["amc"], "9": ["stc"]}
-PLAYABLE = 15
+# FM's position familiarity bands on its 1–20 position ratings (the pre-game editor's scale, as the FM community documents it; not
+# confirmed against FM27's UI): natural 18–20 (green), accomplished 13–17 (light green), competent 10–12 (yellow),
+# unconvincing 5–9 (orange), awkward 2–4 (red), ineffectual 1. fmsave's "accomplished" (15–17) is its own label, not FM's.
+# Keep in step with template.html's BANDS. A band is 5 (natural) … 0 (ineffectual).
+BANDS = [18, 13, 10, 5, 2]  # the lowest rating of natural, accomplished, competent, unconvincing, awkward
+NATURAL, ACCOMPLISHED = BANDS[0], BANDS[1]
+BAND_NAMES = {5: "natural", 4: "accomplished", 3: "competent", 2: "unconvincing", 1: "awkward", 0: "ineffectual"}
+# The factor on a position score by familiarity: natural and accomplished play at full strength; competent (yellow) and
+# unconvincing (orange: "can be trained there") a little below, so an equal natural wins; awkward or worse: not playable (None).
+# A judgement call, not from FM: small enough that a clearly better trainable player still ranks above a natural.
+FAMILIARITY = {5: 1.0, 4: 1.0, 3: 0.97, 2: 0.93}
+# Which FM positions (zones) a weights position takes (keep in step with template.html's POS_FM / FM_NEIGH): its own, at their band,
+# plus each one's neighbours in FM_NEIGH, one band lower (a natural MC counts as accomplished at DM). Positions: FM_POSITIONS' letters.
+POS_FM = {"GK": ["gk"], "CB": ["dc", "sw"], "FB": ["dl", "dr", "wbl", "wbr"], "WB": ["wbl", "wbr", "dl", "dr"], "6": ["dm"], "8": ["mc"],
+          "wing": ["ml", "mr", "aml", "amr"], "10": ["amc"], "9": ["stc"]}
+FM_NEIGH = {"dm": ["mc"], "mc": ["dm", "amc"], "amc": ["mc"], "stc": ["amc"]}
+
+
+def rating_band(x):
+    """FM's familiarity band (5 natural … 0 ineffectual) for a 1–20 position rating."""
+    for b, lo in zip((5, 4, 3, 2, 1), BANDS):
+        if x >= lo:
+            return b
+    return 0
+
+
+@functools.lru_cache(maxsize=None)
+def zone(fm):
+    """(own, neighbours): FM position indexes for a tuple of FM positions; neighbours are FM_NEIGH's, less the own ones."""
+    own = [FM_POSITIONS.index(p) for p in fm]
+    neigh = sorted({FM_POSITIONS.index(n) for p in fm for n in FM_NEIGH.get(p, [])} - set(own))
+    return own, neigh
+
+
+def zone_band(pos, own, neigh):
+    """The best band over FM position indexes `own`, and `neigh` one band lower; None with no ratings."""
+    if not pos or len(pos) < len(FM_POSITIONS):
+        return None
+    b = max((rating_band(ord(pos[i]) - 64) for i in own), default=0)
+    if neigh and b < 5:
+        b = max(b, max(rating_band(ord(pos[i]) - 64) for i in neigh) - 1)
+    return b
+
+
+def pos_band(key, pos):
+    """Familiarity band of weights position `key` (None: no ratings, or a position with no mapping)."""
+    return zone_band(pos, *zone(tuple(POS_FM[key]))) if key in POS_FM else None
+
+
+def fam_factor(band):
+    """FAMILIARITY's factor for a band; 1.0 for None (unknown: full); None when not playable (awkward or worse)."""
+    return 1.0 if band is None else FAMILIARITY.get(band)
 
 
 def can_play(key, pos):
-    """True when `pos` (FM's ratings, one letter each) rates a FM position of weights position `key` at PLAYABLE or more; True with no ratings or no mapping."""
-    if not pos or len(pos) < 15 or key not in POS_FM:
-        return True
-    return any(ord(pos[FM_POSITIONS.index(f)]) - 64 >= PLAYABLE for f in POS_FM[key])
+    """True unless FM rates him awkward or worse in every zone of weights position `key`; True with no ratings or no mapping."""
+    return fam_factor(pos_band(key, pos)) is not None
+
+
+def playable_score(scores, pos):
+    """(best position, its score, off): the highest raw score × familiarity factor among positions he can play (an equal natural wins
+    over a trainable one); if none, the highest raw score and off = True."""
+    best, top = None, None
+    for k, v in scores.items():
+        f = fam_factor(pos_band(k, pos))
+        if f is not None and (top is None or v * f > top):
+            best, top = k, v * f
+    if best is not None:
+        return best, top, False
+    k = max(scores, key=scores.get)
+    return k, scores[k], True
 
 
 def playable_best(scores, pos):
-    """(best position, off): the highest score among positions the player can play; if none, the highest of all and off = True."""
-    ok = [k for k in scores if can_play(k, pos)]
-    if ok:
-        return max(ok, key=scores.get), False
-    return max(scores, key=scores.get), True
+    """(best position, off): playable_score's position."""
+    best, _, off = playable_score(scores, pos)
+    return best, off
 
 
 def set_best(r, w):
@@ -231,16 +291,16 @@ def set_best(r, w):
         scores = {k: o[k] for k in w["outfield"] if o.get(k) is not None}
         if not scores:
             continue
-        best, off = playable_best(scores, r["pos"])
+        best, s, off = playable_score(scores, r["pos"])  # s: raw × familiarity factor (the cells stay raw)
         bench = w["age_benchmark"][str(min(max(o["age"], ages[0]), ages[-1]))]
-        o.update(best=best, score=scores[best], vsAge=scores[best] / bench, bestOff=off)
+        o.update(best=best, score=s, vsAge=s / bench, bestOff=off)
 
 
 POS_TITLES = {"GK": "goalkeeper", "FB": "full-back", "WB": "wing-back", "CB": "centre-back", "6": "defensive midfielder", "8": "central midfielder",
               "wing": "winger", "10": "attacking midfielder", "9": "striker", "WB/6": "wing-back / defensive midfielder"}  # column tooltips
 
 
-def player_cols(w, with_club, with_rating=None):
+def player_cols(w, with_club, with_rating=None, with_ability=False):
     with_rating = with_club if with_rating is None else with_rating
     wage = {"key": "wage", "label": "Wage", "num": True, "fmt": "money"}
     club = [{"key": "club", "label": "Club"}, wage, {"key": "value", "label": "Value", "num": True, "fmt": "range"}]
@@ -248,6 +308,9 @@ def player_cols(w, with_club, with_rating=None):
         {"key": "name", "label": "Player"},
         *(club if with_club else []),
         {"key": "age", "label": "Age", "num": True},
+        *([{"key": "contract", "label": "Contract", "num": True, "fmt": "cdate", "title": "contract end; sorts by time left"},
+           {"key": "ca", "label": "CA", "num": True, "title": "current ability, FM's 1–200 (the true number; FM shows stars)"},
+           {"key": "pa", "label": "PA", "num": True, "title": "potential ability, FM's 1–200"}] if with_ability else []),
         *([] if with_club else [wage]),
         {"key": "left", "label": "Left", "fmt": "yesno", "title": "left-footed: Fairly Strong or better with the left foot"},
         *({"key": p, "label": p, "num": True, "fmt": "f1", "title": POS_TITLES.get(p, "")} for p in ["GK", *w["outfield"]]),  # curve scores: computed, not shown
@@ -434,9 +497,27 @@ def persuadable(r, my_rep, home=("ENG", "SCO")):
     return 1 / (1 + math.exp(-x))
 
 
-def world_page(save_dir, w, managed):
-    """The players page from the latest world file: compact rows the page decodes and scores itself (40k+ players), and
-    the reputation cap and division the page's toggles start from. None without a world file."""
+WORLD_CA_MARGIN = 20  # the players page drops anyone whose CA is more than this below the squad bar...
+WORLD_PA_MARGIN = 10  # ...unless he's young (YOUNG_AGE or under) with a PA within this of it...
+WORLD_FREE_CA_MARGIN = 40  # ...or a free agent with a CA within this of it. Players without a CA (files before 2030-08) stay.
+
+
+def squad_bar(mine, xi=None):
+    """The squad's CA bar: its best XI's weakest starter's CA when xi (xi_page's tiles) has one, else the median CA of
+    the managed club's players in the world file. None when none of them has a CA."""
+    by_name = {r["name"]: r for r in mine}
+    tile = next((t for t in xi or [] if t.get("xi")), None)
+    cas = [int(by_name[s["player"]["name"]]["ca"]) for s in (tile["slots"] if tile else []) if s.get("player")
+           and by_name.get(s["player"]["name"], {}).get("ca")]
+    if cas:
+        return min(cas)
+    cas = sorted(int(r["ca"]) for r in mine if r.get("ca"))
+    return cas[len(cas) // 2] if cas else None
+
+
+def world_page(save_dir, w, managed, xi=None):
+    """The players page from the latest world file: compact rows the page decodes and scores itself (those who could be
+    targets: see WORLD_CA_MARGIN), and the reputation cap and division the page's toggles start from. None without a world file."""
     files = world_files(save_dir)
     if not files:
         return None
@@ -449,15 +530,28 @@ def world_page(save_dir, w, managed):
     my_div = max({r["div"] for r in mine}, key=[r["div"] for r in mine].count) if mine else ""
     home = home_nations(my_div)
     pers = lambda r: None if (p := persuadable(r, my_rep, home)) is None else round(p * 100)
+    bar = squad_bar(mine, xi)
+
+    def keep(r):  # could he be a target? (no bar or no CA: yes)
+        if bar is None or not r.get("ca"):
+            return True
+        ca = int(r["ca"])
+        if ca >= bar - WORLD_CA_MARGIN:
+            return True
+        if not r["club"]:
+            return ca >= bar - WORLD_FREE_CA_MARGIN
+        return bool(r["age"]) and int(r["age"]) <= YOUNG_AGE and bool(r.get("pa")) and int(r["pa"]) >= bar - WORLD_PA_MARGIN
+
     out = [[int(r["uid"]), r["name"], clubs.setdefault(r["club"], len(clubs)), divs.setdefault(r["div"], len(divs)), r["nat"],
             int(r["age"]) if r["age"] else None, int(r["foot"]) if r["foot"] else None, int(r["wage"]) if r["wage"] else None,
             int(r["value"]) if r["value"] else None, int(r["rep"]) if r["rep"] else 0, 1 if r["keeper"] else 0,
             int(r["minutes"]) if r["minutes"] else None, float(r["rating"]) if r["rating"] else None, s, pers(r),
             r.get("positions") or None, (r.get("loan_from") or 1) if r.get("loan") else None,  # on loan: from this club (1: not known)
-           days_left(r, game), int(r["ca"]) if r.get("ca") else None, int(r["pa"]) if r.get("pa") else None]  # contract: days from the game date
-           for r, s in zip(rows, strings) if r["club"] != managed]  # your own players: the squad page
-    data = {"world": True, "date": files[-1].name[:10], "attrs": attrs, "clubs": list(clubs), "divs": list(divs), "rows": out,
-            "cap": PERSUADE_CAP * my_rep if my_rep else None, "myDiv": my_div, "myNat": my_div[:3] or "ENG", "managed": managed,
+           days_left(r, game), int(r["ca"]) if r.get("ca") else None, int(r["pa"]) if r.get("pa") else None,
+            int(r["club_rep"]) if r.get("club_rep") else None]  # contract: days from the game date; last: the player's club's reputation
+           for r, s in zip(rows, strings) if r["club"] != managed and keep(r)]  # your own players: the squad page
+    data = {"world": True, "total": len(rows), "bar": bar,"date": files[-1].name[:10], "attrs": attrs, "clubs": list(clubs), "divs": list(divs), "rows": out,
+            "cap": PERSUADE_CAP * my_rep if my_rep else None, "myRep": my_rep, "myDiv": my_div, "myNat": my_div[:3] or "ENG", "managed": managed,
             "shards": WORLD_SHARDS, "scoring": {"win": w.get("win", {}), "gk_pts": w.get("gk_pts", {}), "age": w["age_benchmark"]}}
     cols = player_cols(w, True)
     cols.insert(2, {"key": "div", "label": "Div"})
@@ -467,7 +561,20 @@ def world_page(save_dir, w, managed):
                        {"key": "ca", "label": "CA", "num": True, "title": "current ability, FM's 1–200 (the true number; FM shows stars)"},
                        {"key": "pa", "label": "PA", "num": True, "title": "potential ability, FM's 1–200"},
                        {"key": "potGap", "label": "Pot gap", "num": True, "title": "PA minus CA: room left to grow"}]
+    # Default view for people: the rest ("more": Left, the score at each position, GKpts, Pot gap, Nat) shows with the page's "all columns" (v)
+    plain = {"6": "DM (6)", "8": "CM (8)", "10": "AM (10)", "9": "ST (9)", "wing": "Wing"}
+    for c in cols:
+        if c.get("fmt") == "f1" or c["key"] in ("left", "pts", "potGap", "nat"):
+            c["more"] = True
+            c["label"] = plain.get(c["label"], c["label"])
+    at = next(i for i, c in enumerate(cols) if c["key"] == "best") + 1
+    cols.insert(at, {"key": "score", "label": "Score", "num": True, "fmt": "score", "title": "the best position's score, on FM's 1–20 scale"})
     return cols, data
+
+
+def world_count(d):
+    """'61,500 of 128,212': the players page's rows kept, of everyone in the world file."""
+    return f"{len(d['rows']):,} of {d['total']:,}"
 
 
 def days_left(r, game):
@@ -546,7 +653,8 @@ def warnings(r):
     return out
 
 
-XI_ACCOMPLISHED = 15  # a slot takes players FM rates at least this (accomplished) in one of its FM positions
+# A slot takes players by their familiarity (BANDS) with its FM positions (and FM_NEIGH's, one band lower): accomplished or natural
+# at full score, competent / unconvincing at FAMILIARITY's factor (tagged "trainable"), awkward or worse not at all
 XI_CANDIDATES = 10  # signings listed per slot group
 XI_MIN_GAIN = 0.2  # a signing must beat the slot's weakest starter by this much (score points)
 NO_FIT = 1e6  # assignment cost of a player who can't play a slot
@@ -616,7 +724,7 @@ def youth_verdict(age, gap, pa, starter_ca, weakest_ca, mins, playable):
     return "develop"
 
 
-def youth_tile(rows, mine, slots, sc, pick, xi, managed, score):
+def youth_tile(rows, mine, slots, sc, pick, xi, managed, score, trainable=lambda r, sl: None):
     """The best XI page's youth pathway: the club's players up to YOUTH_MAX_AGE (loaned-out ones too; loan-ins aren't ours), each with the
     slot he fits best (only those he can play; else the one he's rated highest for, flagged), the starter there and the gap, and a verdict."""
     ca = lambda r: int(r["ca"]) if r.get("ca") else None
@@ -640,7 +748,7 @@ def youth_tile(rows, mine, slots, sc, pick, xi, managed, score):
         for i, sl in enumerate(slots):
             if bool(r["keeper"]) != sl["keeper"]:
                 continue
-            t = score(r, sl)
+            t = score(r, sl)  # × his familiarity factor: competent / unconvincing count, a little below
             if t is not None:
                 cand = (1, t, i)
             elif (t := score(r, sl, check=False)) is not None:
@@ -664,8 +772,9 @@ def youth_tile(rows, mine, slots, sc, pick, xi, managed, score):
             row["backup"] = slots[i]["slot"] if slots[i]["slot"] in ba else ba[0] if ba else None
             mine_j = pick[i]
             starter = mine[mine_j] if mine_j is not None else None
-            mine_score = score(r, slots[i], check=False)
+            mine_score = score(r, slots[i]) if playable else score(r, slots[i], check=False)
             st = xi[i]["player"]
+            row["fam"] = trainable(r, slots[i]) if playable else None  # "competent" / "unconvincing": tagged trainable
             row.update(slot=slots[i]["slot"], playable=bool(playable), score=mine_score, starter={"name": st["name"], "score": st["score"], "ca": ca(starter)} if st else None,
                        gap=st["score"] - mine_score if st else None)
             row["verdict"] = youth_verdict(age, row["gap"], pa, ca(starter) if starter else None, weakest.get(group(slots[i])), mins, bool(playable))
@@ -708,18 +817,24 @@ def xi_page(save_dir, w, cfg, managed):
             raise SystemExit(f"save.toml's xi: {s['slot']} has {bad}: FM positions are {', '.join(FM_POSITIONS)}")
         wt = role_weights(w, s["score"], s.get("roles", []))  # the position's weights, plus each role's key attributes
         slots.append({**s, "wl": list(wt.items()), "tot": sum(wt.values()), "keeper": s["score"] == "GK",
-                      "fmi": [FM_POSITIONS.index(p) for p in s.get("fm", [])]})
+                      "fmi": [FM_POSITIONS.index(p) for p in s.get("fm", [])], "zone": zone(tuple(s.get("fm", [])))})
 
-    def fits(r, slot, lenient):  # accomplished in one of the slot's FM positions; no ratings: only the squad passes
+    def band(r, slot):  # his familiarity band with the slot (None: the slot has no FM positions, or he has no ratings)
+        return zone_band(r.get("positions"), *slot["zone"]) if slot["fmi"] else None
+
+    def fits(r, slot, lenient):  # the slot's factor on his score (FAMILIARITY), None if he can't play it; no ratings: only the squad passes (at 1.0)
         if not slot["fmi"]:
-            return True
-        pos = r.get("positions")
-        if not pos or len(pos) < len(FM_POSITIONS):
-            return lenient
-        return any(ord(pos[i]) - 64 >= XI_ACCOMPLISHED for i in slot["fmi"])
+            return 1.0
+        b = band(r, slot)
+        if b is None:
+            return 1.0 if lenient else None
+        return FAMILIARITY.get(b)
 
-    def score(r, slot, lenient=False, check=True):  # check=False: whether or not he can play the slot yet
-        if bool(r["keeper"]) != slot["keeper"] or (check and not fits(r, slot, lenient)):
+    def score(r, slot, lenient=False, check=True):  # raw × familiarity factor; check=False: the raw score, whether or not he can play the slot yet
+        if bool(r["keeper"]) != slot["keeper"]:
+            return None
+        f = fits(r, slot, lenient) if check else 1.0
+        if f is None:
             return None
         total = 0
         for a, x in slot["wl"]:
@@ -727,10 +842,17 @@ def xi_page(save_dir, w, cfg, managed):
             if not v:
                 return None
             total += int(v) * x
-        return total / slot["tot"]
+        return total / slot["tot"] * f
 
-    def player(r, s):
-        return {"name": r["name"], "age": int(r["age"]) if r["age"] else None, "score": s}
+    def trainable(r, slot):  # "competent" / "unconvincing" when he'd play the slot below accomplished (tagged on the page), else None
+        b = band(r, slot)
+        return BAND_NAMES[b] if b in (2, 3) else None
+
+    def player(r, s, slot=None):
+        out = {"name": r["name"], "age": int(r["age"]) if r["age"] else None, "score": s}
+        if slot is not None and (t := trainable(r, slot)):
+            out["fam"] = t
+        return out
 
     def abil(r):  # contract end (days from the game date), CA and PA
         return {"cdays": days_left(r, game), "cend": r.get("contract_end") or None, "ca": int(r["ca"]) if r.get("ca") else None, "pa": int(r["pa"]) if r.get("pa") else None}
@@ -751,13 +873,13 @@ def xi_page(save_dir, w, cfg, managed):
         if backup:
             backups.add(backup[1])
         xi.append({"slot": slot["slot"], "pos": slot["score"], "roles": slot.get("roles", []),
-                   "player": player(mine[j], sc[i][j]) if j is not None else None,
-                   "backup": player(mine[backup[1]], backup[0]) if backup else None})
+                   "player": player(mine[j], sc[i][j], slot) if j is not None else None,
+                   "backup": player(mine[backup[1]], backup[0], slot) if backup else None})
 
     budget, wages = cfg.get("transfer_budget"), cfg.get("wage_budget")
     out = [{"xi": True, "pos": "Best XI", "name": cfg.get("xi_name"), "n": len(mine), "slots": xi, "budget": budget, "wages": wages,
             "fit": {"r2": round(fit["r2"], 3), "n": fit["n"], "rmse": round(fit["rmse"], 2)} if fit else None}]
-    out.append(youth_tile(rows, mine, slots, sc, pick, xi, managed, score))
+    out.append(youth_tile(rows, mine, slots, sc, pick, xi, managed, score, trainable))
     # Signings: per group of like slots (the same position, FM positions and roles), anyone beating its weakest starter
     # The sell list: squad players in no slot's XI nor first reserve (loan-ins aren't yours to sell), by value; young ones with the
     # potential to reach the XI's level (its median CA) are kept
@@ -806,22 +928,23 @@ def xi_page(save_dir, w, cfg, managed):
         starters = [xi[i]["player"]["score"] for i in idx if xi[i]["player"]]  # slots with no eligible player don't count
         weakest = min(starters) if starters else None
         cands = []
-        slot, accomplished = slots[idx[0]], chr(64 + XI_ACCOMPLISHED)  # ratings are letters: A = 1
-        fmi = slot["fmi"]
-        get = itemgetter(*fmi) if fmi else None
+        slot = slots[idx[0]]
+        fmi, (own, neigh) = slot["fmi"], slot["zone"]
         for r, value, wage, rating, pre, est in pool[slot["keeper"]]:
-            if fmi and (rating is None or (get(rating) < accomplished if len(fmi) == 1 else max(get(rating)) < accomplished)):  # candidates need ratings
-                continue
+            f = 1.0
+            if fmi:  # candidates need ratings, and to be unconvincing or better there (FAMILIARITY: scored at its factor)
+                if rating is None or (f := FAMILIARITY.get(zone_band(rating, own, neigh))) is None:
+                    continue
             s = 0
             for a, x in slot["wl"]:
                 if not (v := r[a]):
                     break
                 s += int(v) * x
             else:
-                s /= slot["tot"]
+                s = s / slot["tot"] * f
                 if weakest is None or s >= weakest + XI_MIN_GAIN:
                     p = persuadable(r, my_rep, home)
-                    cands.append({**player(r, s), **abil(r), "gain": s - (weakest or 0), "club": r["club"] or "Free agent", "div": r["div"],
+                    cands.append({**player(r, s, slot), **abil(r), "gain": s - (weakest or 0), "club": r["club"] or "Free agent", "div": r["div"],
                                   "wage": wage or None, "est": est, "value": value, "pers": None if p is None else round(p * 100), "uid": int(r["uid"]),
                                   "pre": pre, "warn": warnings(r)})
         cands.sort(key=lambda c: -c["score"])
@@ -830,7 +953,7 @@ def xi_page(save_dir, w, cfg, managed):
         names = " · ".join(xi[i]["slot"] for i in idx)
         out.append({"xiCands": True, "pos": names, "title": " / ".join(rls) or pos,
                     "sub": f"{pos} weights + roles, " + (f"beating {weakest:.1f}" if weakest is not None else "no one of yours fits")
-                           + (f" · FM {'/'.join(p.upper() for p in fm)} {XI_ACCOMPLISHED}+" if fm else ""),
+                           + (f" · FM {'/'.join(p.upper() for p in fm)} {ACCOMPLISHED}+, or {BANDS[3]}+ at a discount" if fm else ""),
                     "n": len(cands), "nFree": len(free), "nPre": len(nofee), "rows": cands[:XI_CANDIDATES], "free": free[:XI_CANDIDATES], "pre": nofee[:XI_CANDIDATES]})
     # Young talents: players up to YOUNG_AGE in the pool (so within budget: pre-contracts at any value) whose PA reaches the XI's median CA,
     # highest PA first, with the slot group they score best in
@@ -844,7 +967,8 @@ def xi_page(save_dir, w, cfg, managed):
             for label, slot in groups_:
                 if slot["keeper"] != keeper:
                     continue
-                if slot["fmi"] and (rating is None or max(ord(rating[i]) for i in slot["fmi"]) - 64 < XI_ACCOMPLISHED):
+                f = 1.0
+                if slot["fmi"] and (rating is None or (f := FAMILIARITY.get(zone_band(rating, *slot["zone"]))) is None):
                     continue
                 t = 0
                 for a, x in slot["wl"]:
@@ -852,16 +976,16 @@ def xi_page(save_dir, w, cfg, managed):
                         break
                     t += int(v) * x
                 else:
-                    t /= slot["tot"]
+                    t = t / slot["tot"] * f
                     if best is None or t > best[0]:
-                        best = (t, label)
+                        best = (t, label, slot)
             if best:
                 young.append((int(r["pa"]), int(r["ca"] or 0), r, value, wage, pre, est, best))
     young.sort(key=lambda y: (-y[0], -y[1]))
     rows_ = []
-    for pa, ca, r, value, wage, pre, est, (t, label) in young[:YOUNG_LIST]:
+    for pa, ca, r, value, wage, pre, est, (t, label, slot) in young[:YOUNG_LIST]:
         p = persuadable(r, my_rep, home)
-        rows_.append({**player(r, t), **abil(r), "slot": label, "club": r["club"] or "Free agent", "div": r["div"], "wage": wage or None, "est": est,
+        rows_.append({**player(r, t, slot), **abil(r), "slot": label, "club": r["club"] or "Free agent", "div": r["div"], "wage": wage or None, "est": est,
                       "value": value, "pre": pre, "pers": None if p is None else round(p * 100), "warn": warnings(r)})
     out.insert(2, {"young": True, "pos": "Young talents", "n": len(young), "rows": rows_,
                    "sub": f"{YOUNG_AGE} or younger, PA at least {bar or 0} (the XI's median CA), best PA first, within the budget"})
@@ -908,13 +1032,29 @@ def world_charts(save_dir, w, managed):
             "division": max(set(mine), key=mine.count) if mine else None}
 
 
-HISTORY_VERSION = "2"  # bump when write_world_history's output (or attr_string's) changes: it's part of the stamp
+HISTORY_VERSION = "3"  # bump when write_world_history's output (or attr_string's) changes: it's part of the stamp
+
+
+def _history_cache_load(folder, files):
+    """The cached per-uid history if it covers an unchanged prefix of `files` (and the current format): (n files covered, names, hist)."""
+    try:
+        with gzip.open(folder / "cache.json.gz", "rt", encoding="utf-8") as f:
+            c = json.load(f)
+    except (OSError, ValueError):
+        return None
+    cur = [[f.name, (st := f.stat()).st_size, st.st_mtime_ns] for f in files]
+    if c.get("v") != HISTORY_VERSION or not c.get("files") or c["files"] != cur[:len(c["files"])]:
+        return None
+    return len(c["files"]), c["names"], c["hist"]
 
 
 def write_world_history(save, out):
-    """out/<save>/history/<n>.js: every world file's snapshot of each player, for the history overlay, split into
-    WORLD_SHARDS files so opening one player loads a small file (a file:// page can load scripts, not fetch files).
-    Skipped when history/.stamp (every world file's name, size and mtime, HISTORY_VERSION, WORLD_SHARDS) matches and every shard is there."""
+    """out/<save>/history/<n>.js: each player's snapshots from the world files (only where something changed, plus his latest),
+    for the history overlay, split into WORLD_SHARDS files so opening one player loads a small file (a file:// page can load
+    scripts, not fetch files). Skipped when history/.stamp (every world file's name, size and mtime, HISTORY_VERSION, WORLD_SHARDS)
+    matches and every shard is there. history/cache.json.gz holds the per-uid history ({uid: [kept snapshots, latest if not the last kept]})
+    with the files it covers: when those are an unchanged prefix of the world files, only the newer ones are read."""
+    t0 = time.perf_counter()
     files = world_files(ROOT / "saves" / save)
     folder = out / "history"
     if not files:
@@ -928,22 +1068,43 @@ def write_world_history(save, out):
         pass
     folder.mkdir(exist_ok=True)
     stamp_file.unlink(missing_ok=True)  # an interrupted build must not look finished
-    shards, names = [{} for _ in range(WORLD_SHARDS)], None
-    for path in reversed(files):  # newest first: every file must have its attributes in the same order
+    cached = _history_cache_load(folder, files)
+    done, names, hist = cached or (0, None, {})
+    for path in files[done:]:  # oldest first; every file must have its attributes in the same order
         attrs, rows = read_world(path)
         if names and attrs != names:
-            raise SystemExit(f"world/{path.name}: its attributes aren't the latest world file's")
+            if cached:  # the cache was built under another order: start over
+                folder.joinpath("cache.json.gz").unlink(missing_ok=True)
+                return write_world_history(save, out)
+            raise SystemExit(f"world/{path.name}: its attributes aren't the other world files'")
         names = attrs
         date = path.name[:10]
         for r, letters in zip(rows, world_strings(path)):
-            shards[int(r["uid"]) % WORLD_SHARDS].setdefault(r["uid"], []).append(
-                [date, int(r["age"]) if r["age"] else None, r["club"], r["div"], int(r["foot"]) if r["foot"] else None, letters])
-    for shard in shards:
-        for h in shard.values():
-            h.reverse()  # oldest first, as the overlay expects
+            snap = [date, int(r["age"]) if r["age"] else None, r["club"], r["div"], int(r["foot"]) if r["foot"] else None, letters]
+            h = hist.get(r["uid"])
+            if h is None:
+                hist[r["uid"]] = [[snap], None]
+                continue
+            kept = h[0]
+            if h[1] is not None:  # the previous latest, if it wasn't kept, is the baseline to compare with
+                prev = h[1]
+            else:
+                prev = kept[-1]
+            if snap[1:] != prev[1:]:
+                kept.append(snap)
+                h[1] = None
+            else:
+                h[1] = snap
+    shards = [{} for _ in range(WORLD_SHARDS)]
+    for uid, (kept, tail) in hist.items():
+        shards[int(uid) % WORLD_SHARDS][uid] = kept if tail is None else [*kept, tail]
     for n, shard in enumerate(shards):
         (folder / f"{n}.js").write_text(f"HISTORY({n},{json.dumps(shard, ensure_ascii=False, separators=(',', ':'))});", encoding="utf-8")
+    with gzip.open(folder / "cache.json.gz", "wt", encoding="utf-8", compresslevel=3) as f:
+        json.dump({"v": HISTORY_VERSION, "files": [[p.name, (st := p.stat()).st_size, st.st_mtime_ns] for p in files], "names": names, "hist": hist},
+                  f, ensure_ascii=False, separators=(",", ":"))
     stamp_file.write_text(stamp, encoding="utf-8")
+    print(f"history: {len(files) - done} of {len(files)} world files read, {time.perf_counter() - t0:.1f}s")
 
 
 # --- staff ---
@@ -1095,7 +1256,13 @@ def batch_label(files, names):
 TACTICS_MIN_MATCHES = 5                   # a season shows when the managed club has this many league matches with match stats
 TACTICS_MIN = {"last": 450, "now": 270}   # minutes before a starter's per-90 numbers are coloured (last season / this season)
 TACTICS_POOL = {"last": 450, "now": 180}  # minutes before a division player counts in the same-position average
-TACTICS_PERF_MIN = 450                    # the over/under-performers table: minutes
+TACTICS_PERF_MIN = 180                    # the over/under-performers table: minutes (the expected-rating fit takes TACTICS_RELIABLE+)
+TACTICS_RELIABLE = 450                    # ratings and per-90s from fewer minutes are dimmed on the page
+TACTICS_WORLD_LAG = 60                    # a season's expected rating uses a world file from within it or this many days after its end
+# Possession-adjusted per 90 (per 50% possession): actions without the ball × 50 / the opponents' possession %,
+# volume actions on the ball × 50 / the team's own. Headers won are left alone: aerials come in both phases.
+TACTICS_POSS_ADJ = {"tkl": "opp", "int": "opp", "clr": "opp", "won": "opp",
+                    "prog": "own", "kp": "own", "cross": "own", "drb": "own", "shots": "own", "xg": "own", "xa": "own"}
 # Team metrics, per match: (key, label, tooltip, better, decimals); better is "hi" / "lo" (None: a style, not good or bad)
 TEAM_METRICS = [
     ("xgf", "xG for", "Expected goals for: the quality of the chances the team created, per match. A 0.1 chance is a shot that goes in about 1 time in 10.", "hi", 2),
@@ -1165,8 +1332,17 @@ def season_label(y):
     return f"{y}/{str(y + 1)[2:]}"
 
 
-def player_stat(a, key):
-    """One PLAYER_STATS value from a summed season row (per 90, or a % for `pass` and `sv`); None if not recorded."""
+def player_stat(a, key, poss=None):
+    """One PLAYER_STATS value from a summed season row (per 90, or a % for `pass` and `sv`); None if not recorded.
+    With `poss` (their team's possession %), a TACTICS_POSS_ADJ stat is per 50% possession."""
+    v = _player_stat(a, key)
+    side = TACTICS_POSS_ADJ.get(key)
+    if v is None or not poss or not side or not 0 < poss < 100:
+        return v
+    return v * 50 / (100 - poss if side == "opp" else poss)
+
+
+def _player_stat(a, key):
     if key == "pass":
         return 100 * a["passes_completed"] / a["passes_attempted"] if a.get("passes_attempted") and a.get("passes_completed") is not None else None
     if key == "sv":
@@ -1181,7 +1357,8 @@ def player_stat(a, key):
 
 def season_pool(rows, comp=None, league_clubs=None):
     """{player uid: summed league season row}: from player_season_history rows of league `comp`, or (comp None) from
-    player_season_stats rows at `league_clubs`. A player who moved within the league has the stints added together."""
+    player_season_stats rows at `league_clubs`. A player who moved within the league has the stints added together
+    (`clubs`: their minutes at each club, for their team's possession)."""
     out = {}
     for r in rows:
         if r.get("kind") != "league":
@@ -1190,7 +1367,8 @@ def season_pool(rows, comp=None, league_clubs=None):
             continue
         if comp is None and r.get("club_uid") not in league_clubs:
             continue
-        a = out.setdefault(r["player_uid"], {"name": r["player_name"], "w": 0, "rw": 0.0, **{c: None for c in SUM_COLS}})
+        a = out.setdefault(r["player_uid"], {"name": r["player_name"], "w": 0, "rw": 0.0, "clubs": Counter(), **{c: None for c in SUM_COLS}})
+        a["clubs"][r.get("club_uid")] += fnum(r.get("minutes")) or 0
         for c in SUM_COLS:
             v = fnum(r.get(c))
             if v is not None:
@@ -1261,7 +1439,7 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
             return rows[f["home_team_id"]], rows[f["away_team_id"]]
         return None
 
-    seasons = []
+    seasons, poss_by_year = [], {}  # poss_by_year: {season: {club uid: mean league possession %}}
     for year in sorted({int(f["season_start_year"]) for f in league if played(f)}, reverse=True)[:3]:
         acc, table = {}, {}
         for f in league:
@@ -1283,8 +1461,9 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
                 for k, v in (("n", 1), ("gf", gf), ("ga", gaa), ("xgf", fnum(x["expected_goals"])), ("xga", fnum(o["expected_goals"])),
                              ("sh", fnum(x["shots"])), ("sha", fnum(o["shots"])), ("sot", fnum(x["shots_on_target"])), ("poss", fnum(x["possession_percent"])),
                              ("pc", fnum(x["passes_completed"])), ("pa", fnum(x["passes_attempted"])), ("cross", fnum(x["crosses_attempted"])),
-                             ("tkl", fnum(x["tackles_completed"])), ("corn", fnum(x["corners"]))):
+                             ("tkl", fnum(x["tackles_completed"])), ("corn", fnum(x["corners"])), ("pn", fnum(x["possession_percent"]) is not None)):
                     c[k] += v or 0
+        poss_by_year[year] = {uid: c["poss"] / c["pn"] for uid, c in acc.items() if c["pn"]}
         if me not in acc or acc[me]["n"] < TACTICS_MIN_MATCHES:
             continue
         clubs = []
@@ -1314,12 +1493,13 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
                        "poss": fnum(mx["possession_percent"]) if mx else None})
 
     # Players: the world file gives each uid's positions and attributes; season rows come from last seasons' history and this season's stats
-    attrs, wrows = read_world(files[-1])
+    _, wrows = read_world(files[-1])
     by_uid = {r["uid"]: r for r in wrows}
     squad = [r for r in wrows if r["club"] == managed]
     years = {cur_year - 1, *(s["year"] for s in seasons)} - {cur_year}
     hist = [r for r in read_gz_rows(mdir / "player_season_history.csv.gz",
-                                    ["player_uid", "player_name", "kind", "competition_reference", "season_year", "average_rating", "rated_appearances", *SUM_COLS])
+                                    ["player_uid", "player_name", "kind", "club_uid", "competition_reference", "season_year", "average_rating",
+                                     "rated_appearances", *SUM_COLS])
             if r["season_year"] in {str(y) for y in years}]
     pools = {y: season_pool((r for r in hist if r["season_year"] == str(y)), comp=comp) for y in years}
     pools[cur_year] = season_pool(read_gz_rows(mdir / "player_season_stats.csv.gz", ["player_uid", "player_name", "kind", "club_uid", "average_rating",
@@ -1336,11 +1516,16 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
 
     groups = {u: group_of(by_uid[u]) for u in set().union(*pools.values()) if u in by_uid}
 
-    def average(pool, group, minutes):  # per stat: (mean, sd, n) over the group's players with the minutes; none under 5 players
+    def team_poss(a, year):  # their team's league possession % that season (minutes-weighted over their clubs); None if unknown
+        pm = poss_by_year.get(year, {})
+        known = [(m, pm[c]) for c, m in a["clubs"].items() if c in pm and m > 0]
+        return sum(m * p for m, p in known) / sum(m for m, _ in known) if known else None
+
+    def average(year, group, minutes):  # per stat: (mean, sd, n) over the group's players with the minutes; none under 5 players
         out = {}
-        peers = [a for u, a in pool.items() if groups.get(u) == group and (a["minutes"] or 0) >= minutes]
+        peers = [a for u, a in pools.get(year, {}).items() if groups.get(u) == group and (a["minutes"] or 0) >= minutes]
         for k in PLAYER_GROUPS[group]:
-            vs = [v for a in peers if (v := player_stat(a, k)) is not None]
+            vs = [v for a in peers if (v := player_stat(a, k, team_poss(a, year))) is not None]
             if len(vs) >= 5:
                 m = sum(vs) / len(vs)
                 out[k] = (m, math.sqrt(sum((v - m) ** 2 for v in vs) / len(vs)), len(vs))
@@ -1348,7 +1533,7 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
 
     # Starters: the filters page's XI, each with last season's and this season's numbers against their group's league average
     xi = next((t for t in (xi_tiles if xi_tiles is not None else xi_page(save_dir, w, cfg, managed) or []) if t.get("xi")), None)
-    avgs = {g: {"last": average(pools.get(cur_year - 1, {}), g, TACTICS_POOL["last"]), "now": average(pools[cur_year], g, TACTICS_POOL["now"])} for g in PLAYER_GROUPS}
+    avgs = {g: {"last": average(cur_year - 1, g, TACTICS_POOL["last"]), "now": average(cur_year, g, TACTICS_POOL["now"])} for g in PLAYER_GROUPS}
     starters = []
     for s in (xi["slots"] if xi else []):
         g = SLOT_GROUP.get(s["pos"])
@@ -1359,27 +1544,44 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
         for when, year in (("last", cur_year - 1), ("now", cur_year)):
             a = pools.get(year, {}).get(r["uid"])
             mins = int(a["minutes"] or 0) if a else 0
+            poss = team_poss(a, year) if a else None
             vals = {}
             for k in PLAYER_GROUPS[g]:
-                v = player_stat(a, k) if a and mins >= 90 else None
+                v = player_stat(a, k, poss) if a and mins >= 90 else None
                 av = avgs[g][when].get(k)
                 z = None
                 if v is not None and av and av[1] and mins >= TACTICS_MIN[when]:
                     z = (v - av[0]) / av[1] * (1 if PLAYER_STATS[k][2] == "hi" else -1)
                 vals[k] = None if v is None else [round(v, 3), round(av[0], 3) if av else None, None if z is None else round(z, 2)]
-            cells[when] = {"min": mins, "vals": vals}
+            cells[when] = {"min": mins, "vals": vals, "poss": None if poss is None else round(poss, 1)}
         starters.append({"slot": s["slot"], "name": s["player"]["name"], "group": g, "role": (s["roles"] or [""])[0], **cells})
 
-    # Over and under-performers: goals vs xG, assists vs xA, rating vs what a player with the same attribute score usually gets
-    def best_score(r):
-        sc = weighted({k: int(r[k]) for k in attrs if r[k]}, {"GK": w["gk"]} if r["keeper"] else w["outfield"])
-        return sc[playable_best(sc, r.get("positions"))[0]] if sc else None
+    # Over and under-performers: goals vs xG, assists vs xA, rating vs what a player with the same attribute score usually got,
+    # scored on the attributes of that season (the world file nearest its end), not today's
+    def best_score(r, attrs):
+        sc = weighted({k: int(r[k]) for k in attrs if r.get(k)}, {"GK": w["gk"]} if r["keeper"] else w["outfield"])
+        return playable_score(sc, r.get("positions"))[1] if sc else None
 
-    perf = {}
+    def season_world(year):  # the world file nearest the season's end, from within it or TACTICS_WORLD_LAG days after; None if none
+        ds = [f["date"] for f in league if f["season_start_year"] == str(year)]
+        nxt = [f["date"] for f in league if f["season_start_year"] == str(year + 1)]
+        if not ds and not nxt:
+            return None
+        end = datetime.date.fromisoformat(max(ds) if ds else min(nxt))
+        lo = datetime.date.fromisoformat(min(ds)) if ds else end - datetime.timedelta(days=365)
+        dated = [(datetime.date.fromisoformat(p.name[:10]), p) for p in files]
+        cands = [(d, p) for d, p in dated if lo <= d <= end + datetime.timedelta(days=TACTICS_WORLD_LAG)]
+        return min(cands, key=lambda dp: abs((dp[0] - end).days))[1] if cands else None
+
+    perf, perf_src = {}, {}
     for s in seasons:
         pool = pools.get(s["year"], {})
-        pts = [(best_score(by_uid[u]), a["rating"], bool(by_uid[u]["keeper"])) for u, a in pool.items()
-               if u in by_uid and a["rating"] and (a["minutes"] or 0) >= TACTICS_PERF_MIN]
+        wf = season_world(s["year"])
+        perf_src[s["year"]] = wf.name[:10] if wf else None
+        y_attrs, y_rows = read_world(wf) if wf else ([], [])
+        y_uid = by_uid if wf == files[-1] else {r["uid"]: r for r in y_rows}
+        pts = [(best_score(y_uid[u], y_attrs), a["rating"], bool(y_uid[u]["keeper"])) for u, a in pool.items()
+               if u in y_uid and a["rating"] and (a["minutes"] or 0) >= TACTICS_RELIABLE]
         pts = [p for p in pts if p[0] is not None]
         fits = {}
         for keeper in (False, True):
@@ -1394,7 +1596,8 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
             a = pool.get(r["uid"])
             if not a or (a["minutes"] or 0) < TACTICS_PERF_MIN:
                 continue
-            score, k = best_score(r), bool(r["keeper"])
+            k, then = bool(r["keeper"]), y_uid.get(r["uid"])
+            score = best_score(then, y_attrs) if then else None
             rows.append({"name": r["name"], "keeper": k, "min": int(a["minutes"]), "goals": a["goals"], "xg": a["expected_goals"],
                          "assists": a["assists"], "xa": a["expected_assists"], "rating": a["rating"], "score": score,
                          "exp": fits[k][0] + fits[k][1] * score if score is not None and k in fits else None})
@@ -1440,7 +1643,8 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
             "metrics": [{"key": k, "label": l, "tip": t, "better": b, "dec": d} for k, l, t, b, d in TEAM_METRICS],
             "stats": {k: {"label": l, "tip": t, "better": b, "dec": d} for k, (l, t, b, d) in PLAYER_STATS.items()},
             "groups": {g: {"name": GROUP_NAMES[g], "stats": ks} for g, ks in PLAYER_GROUPS.items()},
-            "min": TACTICS_MIN, "pool": TACTICS_POOL, "perfMin": TACTICS_PERF_MIN,
+            "min": TACTICS_MIN, "pool": TACTICS_POOL, "perfMin": TACTICS_PERF_MIN, "reliable": TACTICS_RELIABLE, "possAdj": list(TACTICS_POSS_ADJ),
+            "perfSrc": {str(y): d for y, d in perf_src.items()},
             "seasons": seasons, "recent": recent, "starters": starters, "perf": {str(y): v for y, v in perf.items()}, "notes": notes}
 
 
@@ -1469,8 +1673,290 @@ def squad_changes(squad, w):
     return cols, rows, [f"squad changes, {when}: screenshots replace this"]
 
 
+CONTRACT_ALERT_DAYS = 366  # the squad's contract alerts: contracts ending within a year of the latest world file
+
+
+def contract_alerts(save_dir, managed, squad_rows, xi=None):
+    """Squad page, extras.squad.top: one tile of the club's own players (out on loan too; loan-ins have their parent club's contract)
+    whose contract ends within a year, soonest first, with a short hint. [] = none."""
+    scores = sorted(r["score"] for r in squad_rows if r.get("score") is not None)
+    median = scores[len(scores) // 2] if scores else None
+    bar = squad_bar(squad_rows, xi)  # the best XI's weakest starter's CA
+    out = []
+    for r in squad_rows:
+        days = r.get("cdays")
+        if days is None or days > CONTRACT_ALERT_DAYS or r.get("loan") == "in":
+            continue
+        age, ca, pa = r["age"], r.get("ca"), r.get("pa")
+        hint = None
+        sc = r.get("score")
+        if age >= 29 and median is not None and sc is not None:
+            hint = "let go?" if sc < median else "renew short"
+        elif bar is not None and ca is not None and pa is not None:
+            hint = ("renew: could start" if ca >= bar - 3 else "renew: top prospect" if pa >= bar + 15
+                    else "renew if cheap" if pa >= bar else "let go")
+        out.append({"name": r["name"], "age": age, "ca": ca, "pa": pa, "best": r.get("best"), "score": r.get("score"), "end": r["cend"],
+                    "months": round(max(days, 0) / 30.4375, 1), "hint": hint,
+                    "where": f"on loan at {r['at']}" if r.get("loan") == "out" and r.get("at") else "on loan" if r.get("loan") == "out"
+                             else "youth / reserves" if r.get("team") or STATUS_GROUP.get(r.get("wstatus"), "") == "young" else "first team"})
+    if not out:
+        return []
+    out.sort(key=lambda x: (x["months"], x["name"]))
+    return [{"kind": "contracts", "pos": "Contracts running out", "n": len(out), "rows": out,
+             "sub": f"contracts ending within 12 months of the latest save, soonest first; hints against the XI's CA bar ({bar})"}]
+
+
+def squad_world_info(save_dir, managed, rows):
+    """Sets cend (contract end date), contract (months left), cdays (days from the latest world file's date), ca, pa, at (the club a loaned-out player is at) and
+    wstatus on the squad's rows from the latest world file, matched like world_positions (name and club; a player out on loan: loan_from)."""
+    files = world_files(save_dir)
+    if not files or not rows:
+        return None
+    game = files[-1].name[:10]
+    names = {r["name"] for r in rows}
+    found = {}
+    for x in read_world(files[-1])[1]:
+        if x["name"] in names:
+            if x["club"] == managed:
+                found[x["name"], managed] = x
+            elif x.get("loan_from") == managed:
+                found.setdefault((x["name"], "loan"), x)
+    for r in rows:
+        x = found.get((r["name"], managed)) if r.get("loan") != "out" else found.get((r["name"], "loan"))
+        x = x or found.get((r["name"], managed)) or found.get((r["name"], "loan"))
+        if x is None:
+            continue
+        r["cend"], r["cdays"] = x.get("contract_end") or None, days_left(x, game)
+        r["contract"] = None if r["cdays"] is None else round(r["cdays"] / 30.4375, 1)  # months left: the Contract column's value
+        r["ca"], r["pa"] = (int(x["ca"]) if x.get("ca") else None), (int(x["pa"]) if x.get("pa") else None)
+        r["at"], r["wstatus"] = (x["club"] if x["club"] != managed else None), x.get("status")
+    return None
+
+
+def loan_tiles(save_dir, managed, youth):
+    """STUB (development page): tiles about the club's players out on loan (how they're doing). `youth` is the youth pathway
+    tile (a dict with "rows"), or None. Returns a list of tiles."""
+    files = world_files(save_dir)
+    if not files:
+        return []
+    num = lambda v: int(v) if v not in (None, "") else None
+    attrs, rows = read_world(files[-1])
+    game = files[-1].name[:10]
+    out = [r for r in rows if r.get("loan_from") == managed and r.get("club") != managed]
+    since = {}  # uid -> (date of the earliest file with him on this loan, his CA then, whether it started before the first file)
+    pending = {r["uid"]: r["club"] for r in out}
+    ca_then = {}
+    for i in range(len(files) - 2, -1, -1):  # newest to oldest: walk back while he's still on the same loan
+        if not pending:
+            break
+        old = read_world.__wrapped__(files[i])[1]  # not cached: only the latest file stays in memory
+        here = {r["uid"]: r for r in old if r["uid"] in pending}
+        for uid, club in list(pending.items()):
+            o = here.get(uid)
+            if o is not None and o.get("loan_from") == managed and o.get("club") == club:
+                c0 = num(o.get("ca"))  # files before 2030-08-23 have no CA: the earliest one that does
+                since[uid] = (files[i].name[:10], c0 if c0 is not None else since.get(uid, (0, None))[1], i == 0)
+            else:
+                del pending[uid]
+    tile_rows = []
+    for r in out:
+        ca, pa, mins = num(r.get("ca")), num(r.get("pa")), num(r.get("minutes"))
+        start, ca0, first = since.get(r["uid"], (game, ca, False))
+        change = ca - ca0 if ca is not None and ca0 is not None else None
+        if (mins or 0) >= YOUTH_LOAN_MINUTES or (change is not None and change >= 2):
+            verdict = "working"
+        elif (mins or 0) < 270:
+            verdict = "few minutes"
+        else:
+            verdict = "check"
+        tile_rows.append({"name": r["name"], "age": num(r.get("age")), "ca": ca, "pa": pa, "club": r["club"], "div": r.get("div") or "",
+                          "mins": mins, "rating": float(r["rating"]) if r.get("rating") else None, "change": change,
+                          "since": f"since {start}" if first else f"since {start}" if start != game else "this import", "contract": r.get("contract_end") or None,
+                          "verdict": verdict})
+    tile_rows.sort(key=lambda x: -(x["pa"] or 0))
+    tiles = []
+    if tile_rows:
+        tiles.append({"kind": "loans", "pos": "Out on loan", "n": len(tile_rows), "rows": tile_rows,
+                      "sub": "your players on loan elsewhere, from the latest save: minutes and rating this season, and how his current ability (CA) has changed since the loan began "
+                             "(working: 450+ minutes or CA up 2+; few minutes: under 270; check: in between)"})
+    cands = []
+    for c in (youth or {}).get("rows", []):
+        if c.get("loan"):
+            continue
+        mins = c.get("mins") or 0
+        if c["verdict"] == "loan":
+            why = f"{mins} minutes this season, behind the {c['slot']} starter" if c.get("slot") else f"{mins} minutes this season, no slot close"
+        elif c["verdict"] == "develop" and c["age"] >= YOUTH_LOAN_MIN_AGE and mins < YOUTH_LOAN_MINUTES:
+            why = f"only {mins} minutes, and PA {c['pa']} says keep developing: games would help" if c.get("pa") else f"only {mins} minutes: games would help"
+        else:
+            continue
+        cands.append({"name": c["name"], "age": c["age"], "ca": c["ca"], "pa": c["pa"], "slot": c.get("slot"), "mins": c.get("mins"), "why": why,
+                      "verdict": c["verdict"]})
+    if cands:
+        tiles.append({"kind": "loanCands", "pos": "Could go on loan", "n": len(cands), "rows": cands[:15],
+                      "sub": "young players the youth pathway marks for a loan, or 18+ and still developing with under 450 minutes this season"})
+    return tiles
+
+
+TREND_WINDOWS = (90, 365)  # days: the trend tile compares the latest world file with the one nearest each of these before it
+TREND_RISERS = 8  # risers shown (by best-score change over the longest window, then CA change)
+TREND_FALLERS = 5  # fallers shown
+TREND_CHANGES = 6  # attributes named in a row's Changes text, biggest moves first
+DECLINE_AGE = 29  # decline watch: players this old or older...
+DECLINE_CA = -2  # ...whose CA changed by this much or more (down) over the longest window...
+DECLINE_SCORE = -0.2  # ...or whose best score did
+DECLINE_SELL_MONTHS = 12  # more than this left on the contract: sell while the value holds; else let it run down
+_TREND_CACHE = {}  # one entry: (key, result). The key holds every world file's name, size and mtime, so `watch` rebuilds after an import
+
+
+def _world_has_ca(path):
+    """True if world file `path` has a `ca` column (files from before 2030-08-23 don't)."""
+    import gzip
+    with gzip.open(path, "rt", newline="", encoding="utf-8") as f:
+        return "ca" in next(csv.reader(f), [])
+
+
+def _trend_rows(save_dir, w, managed, squad):
+    """(windows, rows) for trend_tiles / decline_tiles, or None with fewer than 2 world files. windows: [{"key", "date", "days",
+    "label", "short", "caDate"}], oldest-reaching last, one per distinct reference file. rows: the managed club's players (its squad by name,
+    plus its own out on loan; loan-ins flagged) with CA, best position and score now, and per window dCA / dScore; "chg" over the longest.
+    dCA is against caDate: the window's file, or when that has no CA the oldest file after it that has."""
+    files = world_files(save_dir)
+    key = (str(save_dir), managed, tuple((p.name, p.stat().st_size, p.stat().st_mtime_ns) for p in files),
+           tuple(sorted(r["name"] for r in squad)), repr(w.get("outfield")), repr(w.get("gk")))
+    if _TREND_CACHE.get("key") == key:
+        return _TREND_CACHE["res"]
+    _TREND_CACHE.clear()
+    if len(files) < 2:
+        _TREND_CACHE.update(key=key, res=None)
+        return None
+    when = lambda p: datetime.date.fromisoformat(p.name[:10])
+    now = when(files[-1])
+    windows, refs, ca_refs = [], {}, {}
+    for days in TREND_WINDOWS:  # the newest file at least `days` old; else the oldest (said so in the label)
+        ref = next((p for p in reversed(files[:-1]) if (now - when(p)).days >= days), files[0])
+        if ref in refs:
+            continue
+        span = (now - when(ref)).days
+        refs[ref] = f"w{len(windows)}"
+        ca_ref = ref if _world_has_ca(ref) else next((p for p in files[files.index(ref) + 1:-1] if _world_has_ca(p)), None)
+        ca_refs[refs[ref]] = ca_ref
+        windows.append({"key": refs[ref], "date": when(ref).isoformat(), "days": span, "caDate": when(ca_ref).isoformat() if ca_ref else None,
+                        "short": f"{span}d" if span < 60 else f"{span / 30.4375:.0f}mo" if span < 700 else f"{span / 365.25:.1f}y",
+                        "label": f"since {when(ref).isoformat()} ({span} days" + ("" if span >= days else f"; no import {days} days back yet") + ")"})
+    attrs_now, latest = read_world(files[-1])
+    names = {r["name"] for r in squad}
+    mine = [r for r in latest if (r["club"] == managed and (not names or r["name"] in names)) or r.get("loan_from") == managed]
+    uids = {r["uid"] for r in mine}
+
+    def scored(r, attrs, pos):  # (ca, best position, score): score as set_best does (raw × familiarity, playable positions only)
+        a = {k: int(r[k]) for k in attrs if r.get(k)}
+        groups = {"GK": w["gk"]} if r.get("keeper") else w["outfield"]
+        s = weighted(a, groups)
+        best, top = (playable_score(s, pos)[:2] if s else (None, None))
+        return (int(r["ca"]) if r.get("ca") else None), best, top, a
+
+    out = {}
+    for r in mine:
+        ca, best, s, a = scored(r, attrs_now, r.get("positions") or None)
+        out[r["uid"]] = {"name": r["name"], "age": int(r["age"]), "ca": ca, "pa": int(r["pa"]) if r.get("pa") else None, "best": best,
+                         "score": s, "loanIn": bool(r.get("loan_from")) and r["club"] == managed,
+                         "loanOut": r.get("loan_from") == managed, "at": r["club"] if r.get("loan_from") == managed else None,
+                         "value": float(r["value"]) if r.get("value") else None, "cend": r.get("contract_end") or None,
+                         "cdays": (datetime.date.fromisoformat(r["contract_end"]) - now).days if r.get("contract_end") else None,
+                         "_pos": r.get("positions") or None, "_a": a}
+    for ref, k in refs.items():
+        attrs_old, old = read_world(ref)
+        for r in old:
+            o = out.get(r["uid"]) if r["uid"] in uids else None
+            if o is None:
+                continue
+            ca, _, s, a = scored(r, attrs_old, o["_pos"])  # his current positions, so only attributes move the score
+            o[k] = {"ca": None if ca is None or o["ca"] is None or ca_refs[k] != ref else o["ca"] - ca,
+                    "score": None if s is None or o["score"] is None else o["score"] - s}
+            if k == windows[-1]["key"]:
+                d = sorted(((n, o["_a"][n] - v) for n, v in a.items() if n in o["_a"] and o["_a"][n] != v),
+                           key=lambda kv: (-abs(kv[1]), -kv[1], kv[0]))
+                o["chg"] = " ".join(f"{'+' if v > 0 else '−'}{abs(v)} {n}" for n, v in d[:TREND_CHANGES]) + \
+                    (f" (+{len(d) - TREND_CHANGES} more)" if len(d) > TREND_CHANGES else "")
+    for k, ca_ref in ca_refs.items():  # the window's file has no CA: CA from the oldest later file that has
+        if ca_ref is None or ca_ref in refs:
+            continue
+        for r in read_world(ca_ref)[1]:
+            o = out.get(r["uid"]) if r["uid"] in uids else None
+            if o is not None and o.get(k) and r.get("ca") and o["ca"] is not None:
+                o[k]["ca"] = o["ca"] - int(r["ca"])
+    rows = []
+    for o in out.values():
+        o.pop("_pos"), o.pop("_a")
+        o.setdefault("chg", None)
+        rows.append(o)
+    res = (windows, rows)
+    _TREND_CACHE.update(key=key, res=res)
+    return res
+
+
+def _trend_key(win):
+    """Sort key over window `win`: best-score change, then CA change (missing = 0)."""
+    return lambda o: ((o.get(win) or {}).get("score") or 0, (o.get(win) or {}).get("ca") or 0)
+
+
+def trend_tiles(save_dir, w, managed, squad):
+    """Development page: risers and fallers among the managed club's players (squad + own out on loan), CA and best-score change
+    against the world files nearest TREND_WINDOWS days before the latest, ranked over the longest window. [tile]"""
+    res = _trend_rows(save_dir, w, managed, squad)
+    if res is None:
+        return [{"kind": "trends", "pos": "Risers and fallers", "windows": [], "risers": [], "fallers": [],
+                 "note": "Trends appear after more imports: they compare the latest import with earlier ones."}]
+    windows, rows = res
+    long = windows[-1]["key"]
+    has = [o for o in rows if o.get(long)]
+    ranked = sorted(has, key=_trend_key(long), reverse=True)
+    risers = [o for o in ranked if _trend_key(long)(o) > (0, 0)][:TREND_RISERS]
+    fallers = [o for o in reversed(ranked) if _trend_key(long)(o) < (0, 0) and o not in risers][:TREND_FALLERS]
+    ca_note = [f"CA change since {x['caDate']} (the {x['date']} import has no CA)" if x["caDate"] else f"no CA in the {x['date']} import"
+               for x in windows if x["caDate"] != x["date"]]
+    return [{"kind": "trends", "pos": "Risers and fallers", "windows": windows, "risers": risers, "fallers": fallers, "n": len(has),
+             "sub": "; ".join(x["label"] for x in windows) + ". Score: best position (playable), FM's 1–20 scale; ranked on the longest window"
+                    + "".join(f". {t}" for t in ca_note)}]
+
+
+def decline_tiles(save_dir, w, managed, squad):
+    """Development page: own players aged DECLINE_AGE+ whose CA or best score fell (DECLINE_CA / DECLINE_SCORE) over the longest
+    window, with contract and a hint. [] if none."""
+    res = _trend_rows(save_dir, w, managed, squad)
+    if res is None:
+        return []
+    windows, rows = res
+    win = windows[-1]
+    out = []
+    for o in rows:
+        d = o.get(win["key"])
+        if o["loanIn"] or o["age"] < DECLINE_AGE or not d:
+            continue
+        if not ((d["ca"] is not None and d["ca"] <= DECLINE_CA) or (d["score"] is not None and d["score"] <= DECLINE_SCORE)):
+            continue
+        months = None if o["cdays"] is None else o["cdays"] / 30.4375
+        hint = ("let contract run down" if months is not None and months <= DECLINE_SELL_MONTHS
+                else "sell while value holds" if o["value"] and months is not None else None)
+        out.append({**o, "dca": d["ca"], "dscore": d["score"], "hint": hint})
+    if not out:
+        return []
+    out.sort(key=lambda o: (o["dscore"] or 0, o["dca"] or 0))
+    return [{"kind": "decline", "pos": "Decline watch", "rows": out, "window": win,
+             "sub": f"aged {DECLINE_AGE}+, CA {DECLINE_CA} or worse or best score {DECLINE_SCORE} or worse, {win['label']}"}]
+
+
+def development_page(save_dir, w, cfg, managed, xi, squad=()):
+    """The development page's tiles: the youth pathway tile (from xi_page's output `xi`), then loans, trends, declines.
+    `squad` = the managed club's rows (build()'s signed_up)."""
+    youth = next((t for t in xi if t.get("youth")), None)
+    return [*([youth] if youth else []), *loan_tiles(save_dir, managed, youth), *trend_tiles(save_dir, w, managed, squad),
+            *decline_tiles(save_dir, w, managed, squad)]
+
+
 def build(save):
-    """Every page's (columns, data)."""
+    """Every page's (columns, data), and the pages' extra tiles: (cfg, pages, extras), extras = {page: {"top": [...], "bottom": [...]}}."""
     save_dir = ROOT / "saves" / save
     if not (save_dir / "save.toml").exists():
         raise SystemExit(f"No saves/{save}/save.toml: run `python3 score.py init` to set up a save")
@@ -1483,7 +1969,8 @@ def build(save):
     positions = world_positions(save_dir, managed, {(r["name"], r["club"]) for r in rows})
     for r in rows:
         r["pos"] = positions.get((r["name"], r["club"]))
-        set_best(r, w)  # Best counts only positions FM rates 15+
+        set_best(r, w)  # Best counts only positions he can play (competent / unconvincing at a small discount)
+    squad_world_info(save_dir, managed, [r for r in rows if r["club"] == managed])  # contract, ca, pa
     check_listed(cfg, "last_names", players.keys(), "has players never observed")
     check_listed(cfg, "last_batch", set(obs_files), "names files with no players")
 
@@ -1541,36 +2028,44 @@ def build(save):
     last_batches = recent_batches(save, cfg, "last_batch", "last_names")
     staff_batches = recent_batches(save, cfg, "last_staff_batch", "last_staff_names")
     xi = xi_page(save_dir, w, cfg, managed) or []
-    return cfg, {
-        "squad": (player_cols(w, False), signed_up),
+    pages = {
+        "squad": (player_cols(w, False, with_ability=True), signed_up),
         # every player in the save (world/, from `import`), else every other player observed
-        "players": world_page(save_dir, w, managed) or (player_cols(w, True), [r for r in rows if r["club"] != managed]),
+        "players": world_page(save_dir, w, managed, xi) or (player_cols(w, True), [r for r in rows if r["club"] != managed]),
         # a screenshot of just names (e.g. a shortlist) picks players already observed; otherwise the batch's files
-        # with no screenshot batch (everything from the save file): the squad's attribute changes over the last month
+        # with no screenshot batch: just a note (squad_changes is for the development page's trends)
         "last": (player_cols(w, True, with_rating=False), *batched(rows, last_batches,
                                                 lambda r, files, names: r["name"] in names if names
-                                                else bool(players[r["name"]]["files"] & files))) if last_batches else squad_changes(signed_up, w),
+                                                else bool(players[r["name"]]["files"] & files)))
+                if last_batches else (player_cols(w, True, with_rating=False), [], ["No screenshots yet: this page shows your latest set of FM screenshots."]),
         "staff": (staff_cols(roles, w.get("staff_names", {})), staff_rows),
         # the batch's files, plus anyone named in last_staff_names
-        # with no staff screenshot batch: the club's own staff
         "last_staff": (staff_cols(roles, w.get("staff_names", {})), *batched(staff_rows, staff_batches,
                                                    lambda r, files, names: bool(staff[r["name"]]["files"] & files) or r["name"] in names))
-                      if staff_batches else (staff_cols(roles, w.get("staff_names", {})), [{**r, "batches": [0]} for r in club_staff],
-                                             [f"your staff at {managed} (no staff screenshots yet)"]),
+                      if staff_batches else (staff_cols(roles, w.get("staff_names", {})), [], ["No screenshots yet: this page shows your latest set of FM staff screenshots."]),
         "charts": ([], chart),
-        # the best XI and the sell list
-        "xi": ([], [t for t in xi if t.get("xi") or t.get("youth") or t.get("sell")]
+        # the best XI and the sell list (the youth pathway tile is on development)
+        "xi": ([], [t for t in xi if t.get("xi") or t.get("sell")]
                or [{"note": "No best XI yet: it needs the save file (import) and an `xi` list in save.toml (the tactic's slots)."}]),
-        # who'd improve the XI, young talents, then staff who'd beat the club's
+        # who'd improve the XI, then young talents
         "targets": ([], [*([{"section": "Players who'd improve your XI", "xi": True}, *(t for t in xi if t.get("xiCands")), *(t for t in xi if t.get("young"))]
-                           if any(t.get("xiCands") for t in xi) else [{"note": "No signings yet: they need the save file (import) and an `xi` list in save.toml."}]),
-                         *([{"section": "Staff who'd beat yours"}, *ss] if (ss := staff_signings(save_dir, cfg, w, club_staff, managed)) else [])]),
-        # the divisions' medians of the charts page's attributes, then players' search minimums per position, then staff's per role
-        "search": ([], [*filter(None, [division_medians(chart)]),
-                        {"section": "Player search minimums"}, *filters(signed_up, w),
-                        {"section": "Staff search minimums"}, *staff_filters(club_staff, roles, w.get("staff_words", {}), w.get("staff_names", {}))]),
+                           if any(t.get("xiCands") for t in xi) else [{"note": "No signings yet: they need the save file (import) and an `xi` list in save.toml."}])]),
+        "development": ([], development_page(save_dir, w, cfg, managed, xi, signed_up)
+                        or [{"note": "Nothing to show yet: this page needs the save file (import) and an `xi` list in save.toml."}]),
         "tactics": ([], tactics_page(save_dir, w, cfg, managed, xi)),  # the team and starters against the league, from the match data
     }
+    ss = staff_signings(save_dir, cfg, w, club_staff, managed)
+    extras = {
+        "squad": {"top": contract_alerts(save_dir, managed, signed_up, xi)},
+        # the divisions' medians of the charts page's attributes, then players' search minimums per position
+        "players": {"bottom": [{"section": "FM search helpers", "collapsed": True}, *filter(None, [division_medians(chart)]),
+                               *filters(signed_up, w)]},
+        # staff who'd beat the club's, then staff search minimums per role
+        "staff": {"bottom": [*([{"section": "Staff who'd beat yours"}, *ss] if ss else []),
+                             {"section": "FM staff search minimums", "collapsed": True},
+                             *staff_filters(club_staff, roles, w.get("staff_words", {}), w.get("staff_names", {}))]},
+    }
+    return cfg, pages, extras
 
 
 def dumps(data):
@@ -1586,16 +2081,19 @@ def round_chart(data):
                                 for p in data["players"]]}
 
 
-def write_pages(save, config, cfg, pages):
+def write_pages(save, config, cfg, pages, extras=None):
     out = ROOT / "out" / save
     out.mkdir(parents=True, exist_ok=True)
     home = html.escape(cfg["short_name"])
-    labels = {p: home if p == "squad" else PAGE_LABELS.get(p, p) for p in PAGES}
-    keys = {p: str(i % 10) for i, p in enumerate(PAGES, 1)}  # 1-9, then 0
-    for old in ("filters",):  # pages since split or renamed: no stale copy left in out/
+    extras = extras or {}
+    labels = {p: home if p == "squad" else PAGE_LABELS.get(p, p) for p in (*PAGES, *EXTRA_PAGES)}
+    keys = {p: str(i) for i, p in enumerate(PAGES, 1)}  # 1-8; the extra pages have no key
+    pagelist = " · ".join(f"{keys[p]} {labels[p]}" for p in PAGES)
+    shown = [p for p in EXTRA_PAGES if len(pages[p]) > 2 and pages[p][2] and pages[p][1]]  # extra pages with screenshot batches
+    for old in ("filters", "search"):  # pages since split or renamed: no stale copy left in out/
         (out / f"{old}.html").unlink(missing_ok=True)
     dates = [f.name[:10] for d in ("obs", "staff") for f in (ROOT / "saves" / save / d).glob("*.csv")]
-    site = dumps({"pages": {keys[p]: p for p in PAGES}, "currency": config.get("currency", "£"),
+    site = dumps({"pages": {keys[p]: p for p in PAGES}, "tiles": list(TILE_PAGES), "currency": config.get("currency", "£"),
                   "gameDate": max(dates, default=None)})  # the latest game date: the history overlay's "years ago"
     theme = (ROOT / "theme.css").read_text(encoding="utf-8")
     w = load_toml(ROOT / "weights" / f"{cfg['weights']}.toml")
@@ -1607,16 +2105,19 @@ def write_pages(save, config, cfg, pages):
     for page, (columns, data, *batches) in pages.items():  # last pages: + their recent batches' labels
         on = ' class="on"'  # a backslash inside an f-string's braces needs Python 3.12
         nav = "".join(f'<a href="{p}.html"{on if p == page else ""}>{keys[p]} {labels[p]}</a>' for p in PAGES)
+        nav += "".join(f'<a class="extra" href="{p}.html"{on if p == page else ""}>{labels[p]}</a>' for p in EXTRA_PAGES if p in shown or p == page)
         data = dumps(round_chart(data) if page == "charts" else data).replace("</", "<\\/")  # a "</script>" in a name can't end the script
         template = (ROOT / {"charts": "charts.html", "tactics": "tactics.html"}.get(page, "template.html")).read_text(encoding="utf-8")
         page_html = (template.replace("__THEME__", theme).replace("__NAV__", nav)
                      .replace("__TITLE__", f"{home} · {labels[page]}").replace("__SAVE__", save)
                      .replace("__HOME__", home).replace("__PAGE__", page).replace("__SITE__", site)
                      .replace("__BATCHES__", dumps(batches[0] if batches else []))
+                     .replace("__PAGELIST__", html.escape(pagelist))
+                     .replace("__EXTRAS__", dumps(extras.get(page, {})).replace("</", "<\\/"))
                      .replace("__COLS__", dumps(columns)).replace("__WEIGHTS__", weights).replace("__WIN__", win).replace("__PTS__", pts).replace("__DATA__", data))
         (out / f"{page}.html").write_text(page_html, encoding="utf-8")
     write_world_history(save, out)
-    print(f"[{save}] out/{save}/: " + ", ".join(f"{p} ({len(d['rows']) if isinstance(d, dict) else sum(0 in r.get('batches', [0]) for r in d)})" for p, (_, d, *_) in pages.items()
+    print(f"[{save}] out/{save}/: " + ", ".join(f"{p} ({world_count(d) if isinstance(d, dict) and "total" in d else len(d["rows"]) if isinstance(d, dict) else sum(0 in r.get('batches', [0]) for r in d)})" for p, (_, d, *_) in pages.items()
                                                  if p not in (*TILE_PAGES, "charts", "tactics")))
     return out
 
@@ -2098,8 +2599,8 @@ def watch(save, config, args):
             print(f"{time.strftime('%H:%M:%S')}  {path.name} changed: updating…")
             try:
                 import_save(save, config, args.file, not args.no_match)
-                cfg, pages = build(save)
-                out = write_pages(save, config, cfg, pages)
+                cfg, pages, extras = build(save)
+                out = write_pages(save, config, cfg, pages, extras)
                 print(f"{time.strftime('%H:%M:%S')}  Done: {out}. Watching again.")
                 last = now
             except SystemExit as e:  # a message for people (wrong save, FM still writing…): keep watching
@@ -2128,8 +2629,8 @@ def screenshots(minutes):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--save", help="score this save instead of config.toml's active_save")
-    ap.add_argument("--open", nargs="?", const="last", choices=PAGES, metavar="PAGE",
-                    help=f"open a page afterwards (default: last): {', '.join(PAGES)}")
+    ap.add_argument("--open", nargs="?", const="last", choices=[*PAGES, *EXTRA_PAGES], metavar="PAGE",
+                    help=f"open a page afterwards (default: last): {', '.join([*PAGES, *EXTRA_PAGES])}")
     sub = ap.add_subparsers(dest="command")
     sub.add_parser("init", help="first-time setup: config.toml and a save")
     sp = sub.add_parser("screenshots", help="list the newest screenshots in screenshots_dir")
@@ -2158,8 +2659,8 @@ def main():
         return watch(save, config, args)
     if args.command == "import":
         import_save(save, config, args.file, not args.no_match)
-    cfg, pages = build(save)
-    out = write_pages(save, config, cfg, pages)
+    cfg, pages, extras = build(save)
+    out = write_pages(save, config, cfg, pages, extras)
     if args.open:
         webbrowser.open((out / f"{args.open}.html").resolve().as_uri())
 

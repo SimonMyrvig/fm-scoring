@@ -79,6 +79,10 @@ __THEME__
   .tiles td.wrap { white-space: normal; }
   .tiles .section { grid-column: 1 / -1; color: var(--purple); font-weight: 700; font-size: 16px; padding: 14px 2px 2px; border-bottom: 1px solid var(--line); }
   .tiles .section:first-child { padding-top: 0; }
+  #above:not(:empty) { margin-bottom: 14px; } #below:not(:empty) { margin-top: 14px; }
+  .tiles details.section { padding: 0; border-bottom: 0; }
+  .tiles details.section > summary { cursor: pointer; padding: 14px 2px 2px; border-bottom: 1px solid var(--line); }
+  .tiles details.section > .tiles { font-weight: normal; font-size: inherit; margin-top: 14px; }
   #toggles { display: none; gap: 6px; white-space: nowrap; }
   #toggles button { font: inherit; font-size: 12px; color: var(--dim); background: transparent; border: 1px solid var(--line); border-radius: 999px;
                     padding: 1px 12px; cursor: pointer; }
@@ -95,7 +99,7 @@ __THEME__
   .tiles .tile.xi { grid-column: 1 / -1; } .xi td.slot { white-space: normal; max-width: 280px; } .xi .roles { display: block; font-size: 11px; }
   #xifree u { text-decoration: none; color: var(--fg); }
   #toggles button u { text-decoration: none; color: var(--fg); }
-  /* Position filter: a button, and under it a little pitch of FM positions, each off / 18+ / 15+ */
+  /* Position filter: a button, and under it a little pitch of FM positions, each off / 18+ / 13+ */
   .tgroup { display: inline-flex; gap: 6px; }  /* the toggles and pos: spaced as one row of buttons */
   #posbox { display: none; position: relative; white-space: nowrap; }
   #posbtn { font: inherit; font-size: 12px; color: var(--dim); background: transparent; border: 1px solid var(--line); border-radius: 999px; padding: 1px 12px; cursor: pointer; }
@@ -103,8 +107,11 @@ __THEME__
   #posbtn.on u { color: var(--desk); }
   #posbtn.on .pn { color: var(--desk); } #posbtn.on .pa { color: var(--desk); text-decoration: underline; }
   #posbtn u { text-decoration: none; color: var(--fg); }
-  .pn { color: var(--green); } .pa { color: var(--yellow); }
+  .pn { color: var(--green); } .pa { color: color-mix(in srgb, var(--green) 55%, var(--fg)); }
   td.np { color: var(--dim); opacity: .55; }
+  /* familiarity below accomplished: a thin underline in FM's colour (competent yellow, unconvincing orange) */
+  td.fy { box-shadow: inset 0 -2px 0 var(--yellow); } td.fo { box-shadow: inset 0 -2px 0 var(--orange); }
+  .trn { font-size: 11px; margin-left: 4px; } .trn.fy { color: var(--yellow); } .trn.fo { color: var(--orange); }
   #pitch { display: none; position: absolute; top: calc(100% + 6px); right: 0; z-index: 5; background: var(--bg);
            border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; }
   #pitch.show { display: block; }
@@ -137,6 +144,7 @@ __THEME__
   <a class="helphint" href="#" id="helphint"><b>?</b> keyboard shortcuts</a>
 </div>
 <div id="hint"><span>Click a column to sort · Enter or double-click a player for history · <b>?</b> for all keys</span><button id="hintx" aria-label="dismiss hint">got it</button></div>
+<div id="above"></div>
 <div class="tile" id="main">
   <table>
     <thead><tr id="head"></tr></thead>
@@ -144,11 +152,12 @@ __THEME__
   </table>
   <div id="pager"></div>
 </div>
+<div id="below"></div>
 <div id="detail" role="dialog" aria-modal="true" aria-label="history"><div class="tile" id="detailbody"></div></div>
 <div id="help" role="dialog" aria-modal="true" aria-label="keyboard shortcuts"><div class="tile">
   <div class="ttitle">keyboard shortcuts</div>
   <table>
-    <tr><td><b>1</b> … <b>9</b>, <b>0</b></td><td>__HOME__ · players · latest (screenshots, else your squad's changes) · staff · latest staff · charts · best XI · targets · search · tactics</td></tr>
+    <tr><td><b>1</b> … <b>8</b></td><td>__PAGELIST__ (latest / latest staff: your latest screenshots, linked at the end when there are some)</td></tr>
     <tr><td><b>← ↑ ↓ →</b></td><td>move the cell cursor</td></tr>
     <tr><td><b>enter</b></td><td>player (or staff) history over time (or double-click a row; <b>esc</b> closes)</td></tr>
     <tr><td><b>s</b> (in history)</td><td>%win (or GKpts) table: outline in orange the player's levels when first observed (where they started); again to hide</td></tr>
@@ -158,8 +167,9 @@ __THEME__
     <tr><td><b>esc</b></td><td>clear the filter</td></tr>
     <tr><td><b>n</b> / <b>p</b></td><td>next / previous page of 100 rows</td></tr>
     <tr><td><b>m</b> <b>h</b> <b>a</b> <b>e</b> <b>l</b></td><td>players page from the save (your own players are on the squad page): maybe, i.e. likely persuadable (≥ 70%) · home: clubs in your club's nation (and its free agents) · free agents only (off at first) · <b>e</b>xpiring: contract ends within 12 months of the game date (off at first; or filter <b>contract&lt;=6</b>, in months left; also <b>ca</b> <b>pa</b> <b>potgap</b>) · divisions below yours. Targets page: <b>a</b> shows only free agents as XI signings, <b>e</b> only free agents and contracts ending within 6 months (pre-contract)</td></tr>
-    <tr><td><b>o</b></td><td>positions: a little pitch of all 15 of FM's positions; click one for natural (rating 18+), again for accomplished (15+), again for off. Players must cover every position set; a <b>Pos</b> column shows their naturals (green) and 15–17s (yellow). on the pitch, <b>← ↑ ↓ →</b> move and <b>enter</b> clicks. <b>x</b> (or the <b>clear</b> link) clears, <b>esc</b> closes. From the save (import)</td></tr>
-    <tr><td>faded score</td><td>a position score shown faded is one the player can't play: FM rates him below 15 in every FM position it needs (e.g. 6 = DM; wing = ML, MR, AML, AMR). <b>Best</b>, the score and vs Age count only positions FM rates 15+ (all of them when he has none); the faded numbers still sort. From the save (import)</td></tr>
+    <tr><td><b>v</b></td><td>players page: show all columns (Left, the score at each position, GKpts, Pot gap) or just the main ones; the filter box finds hidden columns too (e.g. <b>pot gap&gt;=20</b>, <b>cb&gt;=12</b>)</td></tr>
+    <tr><td><b>o</b></td><td>positions: a little pitch of all 15 of FM's positions; click one for natural (rating 18+), again for accomplished (13+), again for off. Players must cover every position set; a <b>Pos</b> column shows their naturals (green) and accomplished positions, 13–17 (light green). on the pitch, <b>← ↑ ↓ →</b> move and <b>enter</b> clicks. <b>x</b> (or the <b>clear</b> link) clears, <b>esc</b> closes. From the save (import)</td></tr>
+    <tr><td>familiarity</td><td>FM's position ratings (1–20) in the FM positions a score needs, and their neighbours one band lower (FB / WB = DL, DR, WBL, WBR; CB = DC, SW; 6 = DM, + MC; 8 = MC, + DM, AMC; wing = ML, MR, AML, AMR; 10 = AMC, + MC; 9 = ST, + AMC). Natural (18+) or accomplished (13+): no mark, full score. <span style="box-shadow: inset 0 -2px 0 var(--yellow)">Yellow underline</span>: competent (10–12), ×0.97 for Best. <span style="box-shadow: inset 0 -2px 0 var(--orange)">Orange underline</span>: unconvincing (5–9), can be trained there, ×0.93. <b>Faded</b>: awkward or worse, can't play it. Cells show the raw score; <b>Best</b>, the score and vs Age take the highest score × that factor among the positions he can play (all of them, unfactored, when he can play none). The XI, youth pathway and signings use the same rule on each slot's FM positions, tagging picks below accomplished <span class="trn fy">trainable</span>. From the save (import)</td></tr>
     <tr><td><b>b</b> / <b>B</b></td><td>latest pages: the previous / next of the last few batches (or click the batch name)</td></tr>
     <tr><td><b>tab</b>, <b>enter</b></td><td>buttons and links work with the keyboard too: tab to one, enter or space presses it. While this help or a player's history is open, the other keys wait</td></tr>
     <tr><td><b>?</b></td><td>show / hide this</td></tr>
@@ -169,7 +179,8 @@ __THEME__
 </div></div>
 <script>
 const PAGE = "__PAGE__", SITE = __SITE__, PAGES = SITE.pages;
-const TILES = ["xi", "targets", "search"], TABLE = !TILES.includes(PAGE);  // score.py TILE_PAGES: tiles, with no table to filter or move around
+const TILES = SITE.tiles, TABLE = !TILES.includes(PAGE);  // score.py TILE_PAGES: tiles, with no table to filter or move around
+const EXTRAS = __EXTRAS__;  // this page's extra tiles around the table: {top: [...], bottom: [...]} (score.py build()'s extras)
 const DATA = __DATA__;
 const BATCHES = __BATCHES__;  // last pages: the recent batches' labels, newest first; each row's `batches` says which it's in
 let batch = 0;
@@ -188,9 +199,10 @@ const FMT = {
   delta: v => Math.abs(v) < 0.05 ? "0.0" : (v > 0 ? "+" : "−") + Math.abs(v).toFixed(1),
   win: v => Math.abs(v) < 0.05 ? "0.0" : (v > 0 ? "+" : "−") + Math.abs(v).toFixed(1),  // %win: win-rate points vs an all-12 team
   pts: v => Math.abs(v) < 0.05 ? "0.0" : (v > 0 ? "+" : "−") + Math.abs(v).toFixed(1),  // keeper pts: league points a season vs a level-12 keeper
+  score: v => v.toFixed(1),  // the Score column (the best position's score): not "f1", which marks the per-position columns
 };
 // Colour bands: value range mapped to red → green in five steps (t0–t4)
-const RANGE = { delta: [-1, 1], f1: [6, 13], f2: [6.5, 7.1], pct: [0.6, 1.0], attr: [5, 15], win: [-90, -10], pts: [-4, 5] };  // f2: average match rating
+const RANGE = { delta: [-1, 1], f1: [6, 13], f2: [6.5, 7.1], pct: [0.6, 1.0], attr: [5, 15], win: [-90, -10], pts: [-4, 5], score: [6, 13] };  // f2: average match rating
 const COLS = __COLS__;
 const WEIGHTS = __WEIGHTS__;  // { position or staff role: { attribute: weight } }
 const WIN = __WIN__;  // { attribute: %win at levels 1–18 }, biggest effect first
@@ -217,17 +229,36 @@ const decodeAttrs = s => {  // "MKO-…": one letter per attribute, A = 1 … T 
 };
 // FM's position ratings, one letter each (A = 1 … T = 20), in score.py's FM_POSITIONS order
 const POS_CODES = ["GK", "SW", "DL", "DC", "DR", "DM", "ML", "MC", "MR", "AML", "AMC", "AMR", "ST", "WBL", "WBR"];
-// Which FM positions a weights position needs (score.py's POS_FM, keep in step): a player can play it when FM rates him PLAYABLE (15, accomplished) or more
-// in one of them. Best, score and vs Age count only those positions (all of them if none is playable: bestOff); a score for one he can't play shows faded.
-const POS_FM = { GK: ["GK"], CB: ["DC"], FB: ["DL", "DR"], WB: ["WBL", "WBR"], 6: ["DM"], 8: ["MC"], wing: ["ML", "MR", "AML", "AMR"], 10: ["AMC"], 9: ["ST"] };
-const PLAYABLE = 15;
-const POS_IDX = Object.fromEntries(Object.entries(POS_FM).map(([k, cs]) => [k, cs.map(c => POS_CODES.indexOf(c))]));  // weights position -> FM position indexes
-const canPlay = (k, pos) => {  // true with no ratings or no mapping
-  const ix = POS_IDX[k];
-  if (!pos || pos.length < POS_CODES.length || !ix) return true;
-  for (let j = 0; j < ix.length; j++) if (pos.charCodeAt(ix[j]) - 64 >= PLAYABLE) return true;
-  return false;
+// FM's position familiarity bands (score.py's BANDS, keep in step; the FM community's reading of FM's 1–20 position ratings, not confirmed
+// against FM27's UI): natural 18–20, accomplished 13–17, competent 10–12 (yellow), unconvincing 5–9 (orange), awkward 2–4, ineffectual 1.
+// A band is 5 (natural) … 0 (ineffectual). FAMILIARITY: the factor on a position score (Best, score, vs Age): full for natural and
+// accomplished, a little less for competent / unconvincing ("can be trained there"), awkward or worse can't play it (cells faded).
+const BANDS = [18, 13, 10, 5, 2];
+const FAMILIARITY = { 5: 1, 4: 1, 3: 0.97, 2: 0.93 };
+const bandOf = x => x >= BANDS[0] ? 5 : x >= BANDS[1] ? 4 : x >= BANDS[2] ? 3 : x >= BANDS[3] ? 2 : x >= BANDS[4] ? 1 : 0;
+// The FM positions (zones) a weights position takes (score.py's POS_FM / FM_NEIGH): its own at their band, and their neighbours one band lower
+const POS_FM = { GK: ["GK"], CB: ["DC", "SW"], FB: ["DL", "DR", "WBL", "WBR"], WB: ["WBL", "WBR", "DL", "DR"], 6: ["DM"], 8: ["MC"],
+                 wing: ["ML", "MR", "AML", "AMR"], 10: ["AMC"], 9: ["ST"] };
+const FM_NEIGH = { DM: ["MC"], MC: ["DM", "AMC"], AMC: ["MC"], ST: ["AMC"] };
+const POS_IDX = Object.fromEntries(Object.entries(POS_FM).map(([k, cs]) => {  // weights position -> [own FM position indexes, neighbours']
+  const own = cs.map(c => POS_CODES.indexOf(c));
+  const neigh = [...new Set(cs.flatMap(c => FM_NEIGH[c] || []).map(c => POS_CODES.indexOf(c)))].filter(i => !own.includes(i)).sort((a, b) => a - b);
+  return [k, [own, neigh]];
+}));
+const posBand = (k, pos) => {  // the band of weights position k; null with no ratings or no mapping (counts as full)
+  const z = POS_IDX[k];
+  if (!pos || pos.length < POS_CODES.length || !z) return null;
+  let b = 0;
+  for (const i of z[0]) b = Math.max(b, bandOf(pos.charCodeAt(i) - 64));
+  if (b < 5) for (const i of z[1]) b = Math.max(b, bandOf(pos.charCodeAt(i) - 64) - 1);
+  return b;
 };
+const famFactor = b => b == null ? 1 : FAMILIARITY[b] ?? null;  // null: can't play it
+const canPlay = (k, pos) => famFactor(posBand(k, pos)) != null;
+// A position cell's familiarity marker: "" (full), or [class, tooltip] (fy: competent, fo: unconvincing, np: can't play, faded)
+const FAM_CELL = { 3: [" fy", "competent here (yellow): scored ×0.97 for Best"], 2: [" fo", "can be trained here (orange, unconvincing): scored ×0.93 for Best"],
+                   1: [" np", "can't play here (awkward)"], 0: [" np", "can't play here (ineffectual)"] };
+const famCell = (k, pos) => { const b = pos ? posBand(k, pos) : null; return b == null ? null : FAM_CELL[b] || null; };
 // Scoring, hoisted: everything that doesn't depend on the player is built once (WORLD.scoring and the weights don't change)
 const SCORE = !WORLD ? null : (() => {
   const S = WORLD.scoring, at = Object.fromEntries(WORLD.attrs.map((a, i) => [a, i]));
@@ -259,10 +290,15 @@ function scoreLevels(keeper, age, pos) {  // pos: FM's position ratings when kno
   }
   const keys = (keeper ? C.gk : C.outfield).filter(k => k in out);  // in the weights file's order, as score.py breaks ties (Object.keys puts "6" first)
   if (!keys.length) return out;
-  const ok = keeper || !pos || pos.length < POS_CODES.length ? keys : keys.filter(k => canPlay(k, pos));
-  out.bestOff = !ok.length;
-  out.best = (ok.length ? ok : keys).reduce((a, b) => out[b] > out[a] ? b : a);
-  out.score = out[out.best];
+  // Best: the highest raw score × familiarity factor among positions he can play (score.py's playable_score); none: the highest raw
+  let best = null, top = 0;
+  for (const k of keys) {
+    const f = keeper ? 1 : famFactor(posBand(k, pos));
+    if (f != null && (best == null || out[k] * f > top)) { best = k; top = out[k] * f; }
+  }
+  out.bestOff = best == null;
+  out.best = best ?? keys.reduce((a, b) => out[b] > out[a] ? b : a);
+  out.score = best == null ? out[out.best] : top;
   out.vsAge = out.score / C.age[Math.min(Math.max(age ?? C.lo, C.lo), C.hi)];
   out.win = keeper || !C.win ? null : C.win.reduce((t, [i, tb]) => v[i] ? t + tb[v[i]] : t, 0);
   out.pts = keeper && C.pts ? C.pts.reduce((t, [i, tb]) => v[i] ? t + tb[v[i]] : t, 0) : null;
@@ -276,7 +312,7 @@ function scoreAttrs(attrs, keeper, age, pos) {  // from {attribute: level} (the 
   WORLD.attrs.forEach((a, i) => { LEVELS[i] = attrs[a] ?? 0; });
   return scoreLevels(keeper, age, pos);
 }
-// The Pos column's naturals, then 15–17s, each best first (below: POS_CODES, NATURAL, ACCOMPLISHED)
+// The Pos column's naturals, then accomplished (13–17), each best first (below: POS_CODES, NATURAL, ACCOMPLISHED)
 const posInfo = (r, o) => {  // into o (the row itself, or a world row's scores)
   const at = (lo, hi) => POS_CODES.map((c, i) => [c, r.pos.charCodeAt(i) - 64]).filter(([, v]) => v >= lo && v <= hi).sort((a, b) => b[1] - a[1]).map(([c]) => c);
   const n = at(NATURAL, 20), a = at(ACCOMPLISHED, NATURAL - 1);
@@ -286,7 +322,8 @@ const posInfo = (r, o) => {  // into o (the row itself, or a world row's scores)
 // A world row scores lazily: 128k rows, but only those shown, sorted on or filtered by a score need one. Its score fields (and
 // posText / posHtml) are getters on the prototype that score the row on first read (into r.sc), so everything else just reads r.win.
 class WorldRow {
-  constructor(uid, name, pos, loanFrom, club, div, nat, age, foot, wage, value, rep, keeper, minutes, rating, s, pers, cdays, ca, pa) {
+  constructor(uid, name, pos, loanFrom, club, div, nat, age, foot, wage, value, rep, keeper, minutes, rating, s, pers, cdays, ca, pa, clubRep) {
+    this.clubRep = clubRep ?? null;
     this.uid = uid; this.name = name; this.pos = pos; this.loan = loanFrom ? "in" : null; this.loanFrom = typeof loanFrom === "string" ? loanFrom : null;
     this.club = club; this.div = div; this.nat = nat; this.age = age; this.foot = foot; this.wage = wage; this.value = value; this.valueLo = value; this.rep = rep;
     this.keeper = keeper; this.minutes = minutes; this.rating = rating; this.s = s; this.pers = pers; this.left = foot == null ? null : foot >= 12 ? "yes" : "no";
@@ -303,11 +340,11 @@ const ensure = r => {  // score a world row (once): r.sc = { positions, best, sc
 };
 if (WORLD) for (const k of [...POSITIONS, "best", "bestOff", "score", "vsAge", "win", "pts", "posText", "posHtml"])
   Object.defineProperty(WorldRow.prototype, k, { configurable: true, get() { return (this.sc || ensure(this).sc)[k]; } });
-const ROWS = !WORLD ? DATA : WORLD.rows.map(([uid, name, ci, di, nat, age, foot, wage, value, rep, keeper, minutes, rating, s, pers, pos, loanFrom, cdays, ca, pa]) =>
-  new WorldRow(uid, name, pos, loanFrom, WORLD.clubs[ci] || "Free agent", WORLD.divs[di] || null, nat, age, foot, wage, value, rep, !!keeper, minutes, rating, s, pers == null ? null : pers / 100, cdays, ca, pa));
+const ROWS = !WORLD ? DATA : WORLD.rows.map(([uid, name, ci, di, nat, age, foot, wage, value, rep, keeper, minutes, rating, s, pers, pos, loanFrom, cdays, ca, pa, clubRep]) =>
+  new WorldRow(uid, name, pos, loanFrom, WORLD.clubs[ci] || "Free agent", WORLD.divs[di] || null, nat, age, foot, wage, value, rep, !!keeper, minutes, rating, s, pers == null ? null : pers / 100, cdays, ca, pa, clubRep));
 // Positions (from the save: score.py FM_POSITIONS): FM's 1–20 rating for each, one letter each (A = 1 … T = 20); POS_CODES is above SCORE
 const PITCH = [[null, "ST", null], ["AML", "AMC", "AMR"], ["ML", "MC", "MR"], ["WBL", "DM", "WBR"], ["DL", "DC", "DR"], [null, "SW", null], [null, "GK", null]];  // the pop-over, top = attack: all 15 of FM's positions
-const NATURAL = 18, ACCOMPLISHED = 15;  // FM's natural and accomplished (fmsave's bands)
+const NATURAL = BANDS[0], ACCOMPLISHED = BANDS[1];  // FM's natural (18+) and accomplished (13+): BANDS
 const posRating = (r, code) => r.pos ? r.pos.charCodeAt(POS_CODES.indexOf(code)) - 64 : null;
 if (!WORLD) for (const r of ROWS) if (r.pos) posInfo(r, r);  // (world rows: lazily, in ensure)
 const HAS_POS = ROWS.some(r => r.pos);
@@ -318,13 +355,18 @@ let posCur = "DC";  // the pitch's keyboard cursor (arrows move it, enter clicks
 const tierOf = d => { const m = /^[A-Z]{3}(\d+)/.exec(d || ""); return m ? +m[1] : null; };
 const MY_TIER = WORLD && tierOf(WORLD.myDiv);
 const PERSUADABLE = 0.7;  // the maybe toggle: Pers at least this (score.py persuadable(): the model)
+const YOUNG_PA_ABOVE = 15, YOUNG_CA_BELOW = 30;  // good enough, 21 and under: PA at least this far above the weakest starter's CA, and CA no further below it
+const UNKNOWN_CLUB_RATIO = 0.7;  // maybe, unknown chance: the player's club reputation at most this × yours (a clearly smaller club)
 const TOGGLES = !WORLD ? [] : [
-  { key: "pers", hint: "m", label: "<u>m</u>aybe", title: `maybe: likely to consider joining you (≥ 70% chance of considering a transfer to ${WORLD.managed}; free agents: reputation up to 1.2× the club's)`,
-    test: r => r.pers != null ? r.pers >= PERSUADABLE : WORLD.cap == null || r.rep <= WORLD.cap },
-  { key: "home", hint: "h", label: `<u>h</u>ome (${WORLD.myNat})`, title: `home (${WORLD.myNat}): clubs and free agents in your country`, test: r => r.div ? r.div.startsWith(WORLD.myNat) : r.nat === WORLD.myNat },
+  { key: "pers", hint: "m", label: "<u>m</u>aybe", title: `maybe: likely to consider joining you (≥ 70% chance of considering a transfer to ${WORLD.managed}; where the chance is unknown (clubs abroad) only players at a club clearly smaller than yours (≤ 70% of its reputation); free agents: reputation up to 1.2× the club's; model fitted on English and Scottish clubs: an estimate elsewhere)`,
+    test: r => r.pers != null ? r.pers >= PERSUADABLE : WORLD.myRep == null || (r.club === "Free agent" ? r.rep <= WORLD.cap : r.clubRep == null || r.clubRep <= UNKNOWN_CLUB_RATIO * WORLD.myRep) },
+  // good enough: over 21 must at least match the weakest starter's CA; 21 and under need the potential to clear it comfortably
+  ...(WORLD.bar == null ? [] : [{ key: "good", hint: "g", label: "<u>g</u>ood enough", title: `good enough: CA at least your weakest starter's, or (21 and under) PA ${YOUNG_PA_ABOVE}+ above it and CA within ${YOUNG_CA_BELOW} of it`,
+    test: r => r.ca == null || (r.age <= 21 ? r.pa != null && r.pa >= WORLD.bar + YOUNG_PA_ABOVE && r.ca >= WORLD.bar - YOUNG_CA_BELOW : r.ca >= WORLD.bar) }]),
+  { key: "home", hint: "h", on: MY_TIER !== 1, label: `<u>h</u>ome (${WORLD.myNat})`, title: `home (${WORLD.myNat}): clubs and free agents in your country`, test: r => r.div ? r.div.startsWith(WORLD.myNat) : r.nat === WORLD.myNat },
   { key: "free", hint: "a", on: false, label: "free <u>a</u>gents", title: "free agents: only players without a club", test: r => r.club === "Free agent" },
   { key: "exp", hint: "e", on: false, label: "<u>e</u>xpiring", title: "expiring: contract ends within 12 months of the game date", test: r => r.cdays != null && r.cdays <= 365 },
-  { key: "lower", hint: "l", label: "<u>l</u>ower divs", title: `lower divs: only divisions below ${WORLD.myDiv || "yours"}`, test: r => { const t = tierOf(r.div); return t == null || MY_TIER == null || t > MY_TIER; } },
+  { key: "lower", hint: "l", label: "my tier & be<u>l</u>ow", title: `my tier & below: only divisions in ${WORLD.myDiv || "your"} tier or lower (higher-tier players rarely join)`, test: r => { const t = tierOf(r.div); return t == null || MY_TIER == null || t >= MY_TIER; } },
 ];
 let toggles = Object.fromEntries(TOGGLES.map(t => [t.key, t.on ?? true]));
 const PAGE_ROWS = 100;
@@ -332,16 +374,22 @@ let pageStart = 0, base = [];
 const input = document.getElementById("filter"), help = document.getElementById("help"), detail = document.getElementById("detail");
 const DEFAULT_SORT = COLS.find(c => c.default)?.key ?? (COLS.some(c => c.key === "vsAge") ? "vsAge" : COLS.find(c => c.num && c.fmt)?.key);
 let sortKey = DEFAULT_SORT, dir = -1, cur = { r: 0, c: 0 }, view = [];
+// Columns marked "more" (score.py world_page) show only with "all columns" (v). COLS is every column (filters find them all); VIS what the table shows: cur.c, sorting and clicks index VIS
+const HAS_MORE = COLS.some(c => c.more);
+let allCols = false, VIS = COLS;
+function setVis() { VIS = allCols ? COLS : COLS.filter(c => !c.more); }
 
 try {
   const s = JSON.parse(localStorage.getItem(STORE) || "{}");
   if (s.sortKey && COLS.some(c => c.key === s.sortKey)) ({ sortKey, dir } = s);
   input.value = s.q || "";
-  if (s.toggles) toggles = { ...toggles, ...s.toggles };
+  if (s.toggles && s.tv === 4) toggles = { ...toggles, ...s.toggles };
   if (HAS_POS && s.posSel) posSel = s.posSel;
+  if (s.allCols) allCols = true;
 } catch (e) {}
+setVis();
 function save() {
-  try { localStorage.setItem(STORE, JSON.stringify({ sortKey: sortKey === POS_COL.key ? null : sortKey, dir, q: input.value, toggles, posSel })); } catch (e) {}
+  try { localStorage.setItem(STORE, JSON.stringify({ sortKey: sortKey === POS_COL.key ? null : sortKey, dir, q: input.value, toggles, tv: 4, posSel, allCols })); } catch (e) {}
 }
 
 function tier(v, [lo, hi]) {
@@ -387,7 +435,7 @@ function parseFilter(q) {
 
 // Contract end from days after the game date: "Jun 31" (June 2031)
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const cdateFull = d => new Date(Date.parse(WORLD.date) + d * 864e5).toISOString().slice(0, 10);
+const cdateFull = d => new Date(Date.parse(WORLD ? WORLD.date : SITE.gameDate) + d * 864e5).toISOString().slice(0, 10);
 const cdateShort = d => { const t = cdateFull(d); return MONTHS[+t.slice(5, 7) - 1] + " " + t.slice(2, 4); };
 const COLLATOR = new Intl.Collator();  // = localeCompare, without looking the locale up on every comparison
 
@@ -400,8 +448,8 @@ function refresh() {
   const need = Object.entries(posSel);
   // the Pos column shows (after the name) while any position is set
   const ci = COLS.indexOf(POS_COL);
-  if (need.length && ci < 0) { COLS.splice(1, 0, POS_COL); if (cur.c >= 1) cur.c++; }
-  if (!need.length && ci >= 0) { COLS.splice(ci, 1); if (cur.c >= ci) cur.c = Math.max(0, cur.c - 1); if (sortKey === POS_COL.key) sortKey = DEFAULT_SORT; }
+  if (need.length && ci < 0) { COLS.splice(1, 0, POS_COL); setVis(); if (cur.c >= 1) cur.c++; }
+  if (!need.length && ci >= 0) { COLS.splice(ci, 1); setVis(); if (cur.c >= ci) cur.c = Math.max(0, cur.c - 1); if (sortKey === POS_COL.key) sortKey = DEFAULT_SORT; }
   const rows = base.filter(r => need.every(([c, lo]) => posRating(r, c) >= lo) && tests.every(t => t(r)));
   const keys = rows.map(r => r[sortKey]);  // read each row's key once (a world row scores on its first read)
   view = Array.from(rows.keys()).sort((i, j) => {
@@ -414,7 +462,7 @@ function refresh() {
 function render(again = true) {
   if (again) refresh();
   cur.r = Math.max(0, Math.min(cur.r, view.length - 1));
-  cur.c = Math.max(0, Math.min(cur.c, COLS.length - 1));
+  cur.c = Math.max(0, Math.min(cur.c, VIS.length - 1));
   pageStart = Math.floor(cur.r / PAGE_ROWS) * PAGE_ROWS;  // the page of PAGE_ROWS rows the cursor is on
   const shown = view.slice(pageStart, pageStart + PAGE_ROWS), n = x => x.toLocaleString("en-GB");
   // "1–100 of 700 (3,434 before toggles)": the rows shown, those that pass, and what's left out by the toggles (or by the filter, with no toggles)
@@ -424,8 +472,9 @@ function render(again = true) {
   pager.style.display = pages > 1 ? "block" : "none";
   pager.innerHTML = `page <b>${pg}</b> of ${pages}` + (pg < pages ? ` · <a data-step="1"><b>n</b> next</a>` : "") + (pg > 1 ? ` · <a data-step="-1"><b>p</b> previous</a>` : "");
   const tg = document.getElementById("toggles");
-  tg.style.display = TOGGLES.length ? "inline-flex" : "none";
-  tg.innerHTML = TOGGLES.map(t => `<button data-t="${t.key}" class="${toggles[t.key] ? "on" : ""}" aria-pressed="${!!toggles[t.key]}" title="${t.title} (key ${t.hint})">${t.label}</button>`).join("");
+  tg.style.display = TOGGLES.length || HAS_MORE ? "inline-flex" : "none";
+  tg.innerHTML = TOGGLES.map(t => `<button data-t="${t.key}" class="${toggles[t.key] ? "on" : ""}" aria-pressed="${!!toggles[t.key]}" title="${t.title} (key ${t.hint})">${t.label}</button>`).join("")
+    + (HAS_MORE ? `<button data-t="allcols" class="${allCols ? "on" : ""}" aria-pressed="${allCols}" title="show every column: Left, the score at each position, GKpts, Pot gap (key v)">all columns (<u>v</u>)</button>` : "");
   renderPos();
   if (BATCHES.length) {
     const el = document.getElementById("batch");
@@ -433,16 +482,16 @@ function render(again = true) {
     el.innerHTML = esc(BATCHES[batch]) + (BATCHES.length > 1 ? ` · ${batch + 1}/${BATCHES.length} <b>b</b>` : "");
     el.title = `${BATCHES[batch]} · b: older batch · B: newer`;
   }
-  document.getElementById("head").innerHTML = COLS.map((c, ci) =>
+  document.getElementById("head").innerHTML = VIS.map((c, ci) =>
     `<th data-key="${c.key}" class="${c.num ? "num" : ""} ${c.key === sortKey ? "sorted " + (dir > 0 ? "asc" : "desc") : ""} ${ci === cur.c ? "curcol" : ""}"${c.title ? ` title="${esc(c.title)}"` : ""}${c.key === sortKey ? ` aria-sort="${dir > 0 ? "ascending" : "descending"}"` : ""}>${c.label}</th>`).join("");
-  document.getElementById("body").innerHTML = !shown.length ? `<tr id="loading"><td colspan="${COLS.length}">No rows match${input.value ? " this filter" : ""}.</td></tr>` : shown.map((r, i) => { const ri = pageStart + i; return `<tr class="${ri === cur.r ? "currow" : ""}">` + COLS.map((c, ci) => {
+  document.getElementById("body").innerHTML = !shown.length ? `<tr id="loading"><td colspan="${VIS.length}">No rows match${input.value ? " this filter" : ""}.</td></tr>` : shown.map((r, i) => { const ri = pageStart + i; return `<tr class="${ri === cur.r ? "currow" : ""}">` + VIS.map((c, ci) => {
     const v = r[c.key], at = ri === cur.r && ci === cur.c ? " cur" : "";
     if (v == null) return `<td class="${c.num ? "num " : ""}dim${at}">–</td>`;
     if (c.fmt === "money") return `<td class="num${at}">${FMT.wage(v)}</td>`;
     if (c.fmt === "range") return `<td class="num${at}">${r.valueLo === v ? FMT.value(v) : FMT.value(r.valueLo) + "–" + FMT.value(v)}</td>`;
-    if (c.fmt === "cdate") return `<td class="num ${v <= 6 ? "t0" : v <= 12 ? "t2" : ""}${at}" title="${esc(cdateFull(r.cdays))}: ${v} months left">${cdateShort(r.cdays)}</td>`;
+    if (c.fmt === "cdate") return `<td class="num ${v <= 6 ? "t0" : v <= 12 ? "t2" : ""}${at}" title="${esc(r.cend || cdateFull(r.cdays))}: ${v} months left">${r.cend ? MONTHS[+r.cend.slice(5, 7) - 1] + " " + r.cend.slice(2, 4) : cdateShort(r.cdays)}</td>`;
     if (c.fmt === "yesno") return `<td class="${v === "yes" ? "t4" : "dim"}${at}">${v}</td>`;
-    if (c.fmt === "f1" && r.pos && !canPlay(c.key, r.pos)) return `<td class="num np ${tier(v, RANGE.f1)}${at}" title="can't play here (FM rating below ${PLAYABLE})">${FMT.f1(v)}</td>`;
+    if (c.fmt === "f1" && r.pos) { const fc = famCell(c.key, r.pos); if (fc) return `<td class="num ${tier(v, RANGE.f1)}${fc[0]}${at}" title="${fc[1]}">${FMT.f1(v)}</td>`; }
     if (c.fmt) return `<td class="num ${tier(v, RANGE[c.fmt])}${at}">${FMT[c.fmt](v)}</td>`;
     if (c.key === "posText") return `<td class="${at}">${r.posHtml}</td>`;
     if (c.key === "name") return `<td class="${at}">${v}${r.team ? `<span class="team">${r.team}</span>` : ""}${r.loan ? `<span class="loan ${r.loan}"${r.loanFrom ? ` title="on loan from ${esc(r.loanFrom)}"` : ""}>${loanLabel(r)}</span>` : ""}</td>`;
@@ -452,7 +501,7 @@ function render(again = true) {
   save();
 }
 
-// The position button (o) and its pitch: each position cycles off → 18+ (natural) → 15+ (accomplished) → off
+// The position button (o) and its pitch: each position cycles off → 18+ (natural) → 13+ (accomplished) → off
 const pitch = document.getElementById("pitch");
 function renderPos() {
   const box = document.getElementById("posbox"), btn = document.getElementById("posbtn"), sel = Object.entries(posSel);
@@ -462,7 +511,7 @@ function renderPos() {
   btn.title = "positions: only players who can play every position you set (o)";
   btn.setAttribute("aria-pressed", sel.length ? "true" : "false"); btn.setAttribute("aria-expanded", pitch.classList.contains("show") ? "true" : "false");
   btn.innerHTML = `p<u>o</u>s` + (sel.length ? ": " + sel.map(([c, lo]) => `<span class="${lo >= NATURAL ? "pn" : "pa"}">${c}${lo}</span>`).join(" ") : "");
-  pitch.innerHTML = `<div class="instr">click: <span class="pn">18+ natural</span> · again: <span class="pa">15+</span> · again: off</div><div class="grid">${PITCH.flat().map(c => c == null ? "<span></span>" :
+  pitch.innerHTML = `<div class="instr">click: <span class="pn">18+ natural</span> · again: <span class="pa">${ACCOMPLISHED}+ accomplished</span> · again: off</div><div class="grid">${PITCH.flat().map(c => c == null ? "<span></span>" :
     `<button data-pos="${c}" class="${posSel[c] ? "s" + posSel[c] : ""}${c === posCur ? " cur" : ""}">${c}</button>`).join("")}</div>
     <div class="sub">${sel.length ? `<a data-clear="1">clear (<b>x</b>)</a> · ` : ""}esc closes</div>`;
 }
@@ -490,9 +539,9 @@ pitch.addEventListener("click", e => {
 document.addEventListener("click", () => pitch.classList.remove("show"));
 
 function sortBy(ci) {
-  const key = COLS[ci].key;
+  const key = VIS[ci].key;
   if (key === sortKey) dir = -dir;
-  else { sortKey = key; dir = COLS[ci].num ? -1 : 1; }
+  else { sortKey = key; dir = VIS[ci].num ? -1 : 1; }
   cur.r = 0;
   render();
 }
@@ -531,7 +580,8 @@ document.addEventListener("keydown", e => {
   const move = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
   const jump = { n: 1, p: -1 }[e.key];
   const toggle = TOGGLES.find(t => t.hint === e.key);
-  if (move) {  // the arrows move the cursor within this page; n / p change page
+  if (e.key === "v" && HAS_MORE) flip("allcols");
+  else if (move) {  // the arrows move the cursor within this page; n / p change page
     cur.r = Math.max(pageStart, Math.min(cur.r + move[0], pageStart + PAGE_ROWS - 1)); cur.c += move[1]; render(false);
   }
   else if (jump) turnPage(jump);
@@ -588,7 +638,10 @@ function openDetail(r) {
   el.onload = el.onerror = build;
   document.head.appendChild(el);
 }
-function flip(key) { toggles[key] = !toggles[key]; cur.r = 0; render(); }
+function flip(key) {
+  if (key === "allcols") { allCols = !allCols; setVis(); render(); return; }
+  toggles[key] = !toggles[key]; cur.r = 0; render();
+}
 function turnPage(step) {  // to the next / previous page's first row
   const to = pageStart + step * PAGE_ROWS;
   if (to >= 0 && to < view.length) { cur.r = to; render(false); }
@@ -604,7 +657,7 @@ function showDetail(r) {
     const p = H[i - 1];
     return `<tr><td>${h.date}</td><td class="text">${h.club}</td><td class="num">${h.age ?? "–"}</td>` +
       pos.map(k => h[k] == null ? `<td class="num dim">–</td>` :  // e.g. seen before the views showed every attribute the position needs
-        `<td class="num ${tier(h[k], RANGE.f1)}${r.pos && !canPlay(k, r.pos) ? " np\" title=\"can't play here (FM rating below " + PLAYABLE + ")" : ""}">${FMT.f1(h[k])}${chg(h[k], p?.[k])}</td>`).join("") +
+        `<td class="num ${tier(h[k], RANGE.f1)}${(fc => fc ? fc[0] + "\" title=\"" + fc[1] : "")(famCell(k, r.pos))}">${FMT.f1(h[k])}${chg(h[k], p?.[k])}</td>`).join("") +
       (!win ? "" : h.win == null ? `<td class="num dim">–</td>` : `<td class="num ${tier(h.win, RANGE.win)}">${FMT.win(h.win)}${chg(h.win, p?.win)}</td>`) +
       (!pts ? "" : h.pts == null ? `<td class="num dim">–</td>` : `<td class="num ${tier(h.pts, RANGE.pts)}">${FMT.pts(h.pts)}${chg(h.pts, p?.pts)}</td>`) +
       `<td class="text">${h.best ?? "–"}</td>${vs ? `<td class="num ${tier(h.vsAge, RANGE.pct)}">${FMT.pct(h.vsAge)}</td>` : ""}</tr>`;
@@ -666,27 +719,89 @@ function winBreakdown(r, last, key) {
       <tbody>${rows}</tbody></table>`;
 }
 
-// Tile pages (best XI, targets, search): DATA is a list of tiles and section headings (xi_page(), filters() and staff_filters() in score.py); staff values come with FM's words as labels
+// Tile pages: DATA is a list of tiles and section headings (xi_page(), development_page(), filters() and staff_filters() in score.py); staff values come with FM's words as labels.
+// Table pages show EXTRAS.top / EXTRAS.bottom the same way, in #above / #below. A tile with `kind` is drawn by TILE_RENDER[kind] (f => html), registered in the block that owns it;
+// else the flag chain in tileHtml. A section with `collapsed: true` becomes a closed <details> holding the tiles up to the next section.
+const TILE_RENDER = {};
+// Risers and fallers / decline watch (trend_tiles(), decline_tiles() in score.py): CA and best-score change against earlier imports
+const trendD = (v, dec) => v == null ? `<td class="num dim">–</td>` :
+  `<td class="num ${v > 0 ? "t4" : v < 0 ? "t0" : "dim"}">${Math.abs(v) < (dec ? 0.05 : 0.5) ? "0" : (v > 0 ? "+" : "−") + Math.abs(v).toFixed(dec)}</td>`;
+const trendWho = o => `${esc(o.name)}${abilTag(o)}${o.loanOut ? ` <span class="sub t2" title="out on loan">at ${esc(o.at || "loan")}</span>` : o.loanIn ? ` <span class="sub" title="on loan from another club">loan in</span>` : ""}`;
+TILE_RENDER.trends = f => {
+  if (!f.windows.length) return `<div class="tile xi"><div class="ttitle">${esc(f.pos)}</div><div class="sub">${esc(f.note)}</div></div>`;
+  const W = f.windows, head = `<tr><th>Player <span class="sub">CA/PA</span></th><th class="num">Age</th><th>Best</th><th class="num" title="best score now">Score</th>` +
+    W.map(x => `<th class="num" title="CA change ${esc(x.label)}">ΔCA ${x.short}</th><th class="num" title="best-score change ${esc(x.label)}">Δ ${x.short}</th>`).join("") +
+    `<th title="attributes that moved most, ${esc(W[W.length - 1].label)}">Changes</th></tr>`;
+  const row = o => `<tr><td>${trendWho(o)}</td><td class="num">${o.age}</td><td>${esc(o.best ?? "–")}</td>
+    <td class="num ${o.score != null ? tier(o.score, RANGE.f1) : "dim"}">${o.score != null ? o.score.toFixed(1) : "–"}</td>` +
+    W.map(x => trendD(o[x.key]?.ca, 0) + trendD(o[x.key]?.score, 1)).join("") + `<td class="wrap sub">${esc(o.chg || "")}</td></tr>`;
+  const part = (title, list, none) => `<tr><th class="group" colspan="${5 + 2 * W.length}">${title}</th></tr>` +
+    (list.map(row).join("") || `<tr><td colspan="${5 + 2 * W.length}" class="dim">${none}</td></tr>`);
+  return `<div class="tile xi"><div class="ttitle">${esc(f.pos)} <span class="sub">· ${f.n} players · ${esc(f.sub)}</span></div><table>
+    <thead>${head}</thead><tbody>${part("Risers", f.risers, "no one improved yet")}${part("Fallers", f.fallers, "no one fell")}</tbody></table></div>`;
+};
+TILE_RENDER.decline = f => `<div class="tile xi"><div class="ttitle">${esc(f.pos)} <span class="sub">· ${f.rows.length} · ${esc(f.sub)}</span></div><table>
+  <thead><tr><th>Player <span class="sub">CA/PA</span></th><th class="num">Age</th><th>Best</th><th class="num" title="CA change ${esc(f.window.label)}">ΔCA</th><th class="num" title="best-score change ${esc(f.window.label)}">Δ score</th>
+    <th class="num">Value</th><th class="num">Contract</th><th>Hint</th></tr></thead>
+  <tbody>${f.rows.map(o => `<tr><td>${trendWho(o)}</td><td class="num">${o.age}</td><td>${esc(o.best ?? "–")}</td>${trendD(o.dca, 0)}${trendD(o.dscore, 1)}
+    <td class="num">${o.value ? FMT.money(o.value) : "–"}</td>${contractCell(o)}<td class="${o.hint === "sell while value holds" ? "t1" : "dim"}">${esc(o.hint || "")}</td></tr>`).join("")}</tbody></table></div>`;
+TILE_RENDER.contracts = f => `<div class="tile xi"><div class="ttitle">${esc(f.pos)} <span class="sub">· ${f.n} · ${esc(f.sub || "")}</span></div>
+  <table><thead><tr><th>Player</th><th class="num">Age</th><th class="num">CA</th><th class="num">PA</th><th>Best</th><th class="num">Ends</th><th class="num">Left</th><th>Where</th><th>Hint</th></tr></thead>
+  <tbody>${f.rows.map(r => `<tr><td>${esc(r.name)}</td><td class="num">${r.age}</td><td class="num">${r.ca ?? "–"}</td><td class="num">${r.pa ?? "–"}</td>
+    <td>${esc(r.best || "")}${r.score != null ? ` <span class="sub">${r.score.toFixed(1)}</span>` : ""}</td><td class="num">${esc(r.end || "")}</td>
+    <td class="num ${r.months <= 6 ? "t0" : r.months <= 12 ? "t2" : ""}">${r.months.toFixed(1)} mo</td><td>${esc(r.where)}</td><td class="${/^renew if/.test(r.hint || "") ? "t2" : /^renew/.test(r.hint || "") ? "t4" : /^let go/.test(r.hint || "") ? "t1" : ""}">${esc(r.hint || "")}</td></tr>`).join("")}</tbody></table></div>`;
+// Development page: players out on loan (loan_tiles() in score.py), and young players who could go
+const LOAN_CLASS = { "working": "t4", "few minutes": "t1", "check": "dim" };
+TILE_RENDER.loans = f => `<div class="tile xi"><div class="ttitle">${esc(f.pos)} <span class="sub">· ${f.n} players</span></div><div class="sub">${esc(f.sub)}</div><table>
+    <thead><tr><th>Player <span class="sub">CA/PA</span></th><th class="num">Age</th><th>Loan club</th><th class="num" title="this season">Mins</th><th class="num" title="this season's average rating">Rating</th>
+      <th class="num" title="current ability now against when the loan began">CA change</th><th class="num">Contract</th><th>Verdict</th></tr></thead>
+    <tbody>${f.rows.map(c => `<tr><td>${esc(c.name)}${abilTag(c)}</td><td class="num">${c.age ?? "–"}</td><td class="wrap">${esc(c.club)} <span class="sub">${esc(c.div)}</span></td>
+      <td class="num">${c.mins ?? "–"}</td><td class="num">${c.rating != null ? c.rating.toFixed(2) : "–"}</td>
+      <td class="num ${c.change > 0 ? "t4" : c.change < 0 ? "t0" : "dim"}" title="${esc(c.since)}">${c.change == null ? "–" : (c.change > 0 ? "+" : "") + c.change} <span class="sub">${esc(c.since)}</span></td>
+      <td class="num">${cShort(c.contract)}</td><td class="${LOAN_CLASS[c.verdict]}">${esc(c.verdict)}</td></tr>`).join("")}</tbody></table></div>`;
+TILE_RENDER.loanCands = f => `<div class="tile xi"><div class="ttitle">${esc(f.pos)} <span class="sub">· ${f.n} players${f.n > f.rows.length ? `, best ${f.rows.length}` : ""}</span></div><div class="sub">${esc(f.sub)}</div><table>
+    <thead><tr><th>Player <span class="sub">CA/PA</span></th><th class="num">Age</th><th>Best slot</th><th class="num" title="this season">Mins</th><th>Why</th></tr></thead>
+    <tbody>${f.rows.map(c => `<tr><td>${esc(c.name)}${abilTag(c)}</td><td class="num">${c.age}</td><td>${c.slot ? esc(c.slot) : `<span class="dim">–</span>`}</td>
+      <td class="num">${c.mins ?? "–"}</td><td class="${c.verdict === "loan" ? "t1" : "dim"}">${esc(c.why)}</td></tr>`).join("")}</tbody></table></div>`;
+const sectionHtml = f => `<div class="section">${f.section}${f.xi ? ` <button id="xifree" class="${xiMode === "a" ? "on" : ""}" title="signings: free agents only (a)">free <u>a</u>gents only</button><button id="xipre" class="${xiMode === "e" ? "on" : ""}" title="signings: free agents and contracts ending within 6 months, who can sign a pre-contract for no fee (e)">pr<u>e</u>-contract / free</button>` : ""}</div>`;
+const tileHtml = f => TILE_RENDER[f.kind] ? TILE_RENDER[f.kind](f) : f.note ? `<div class="tile xi note">${esc(f.note)}</div>` : f.section ? sectionHtml(f) : f.medians ? medianTile(f) : f.xi ? xiTile(f) : f.youth ? youthTile(f) : f.xiCands ? xiCandsTile(f) : f.sell ? sellTile(f) : f.young ? youngTile(f) : f.staffCands ? staffCandsTile(f) : staffFilterTile(f);
+function renderTileList(list, el) {
+  el.className = "tiles";
+  let html = "", open = null;  // open: the html of a collapsed section's tiles so far
+  const close = () => { if (open !== null) html += `${open}</div></details>`; open = null; };
+  for (const f of list) {
+    if (f.section && !f.kind) {
+      close();
+      if (f.collapsed) { open = `<details class="section"><summary>${f.section}</summary><div class="tiles">`; continue; }
+    }
+    if (open !== null) open += tileHtml(f); else html += tileHtml(f);
+  }
+  close();
+  el.innerHTML = html;
+}
 function renderTiles() {
   input.style.display = "none";
-  const main = document.getElementById("main");
-  main.className = "tiles";
-  main.innerHTML = DATA.map(f => f.note ? `<div class="tile xi note">${esc(f.note)}</div>` : f.section ? `<div class="section">${f.section}${f.xi ? ` <button id="xifree" class="${xiMode === "a" ? "on" : ""}" title="signings: free agents only (a)">free <u>a</u>gents only</button><button id="xipre" class="${xiMode === "e" ? "on" : ""}" title="signings: free agents and contracts ending within 6 months, who can sign a pre-contract for no fee (e)">pr<u>e</u>-contract / free</button>` : ""}</div>` : f.medians ? medianTile(f) : f.xi ? xiTile(f) : f.youth ? youthTile(f) : f.xiCands ? xiCandsTile(f) : f.sell ? sellTile(f) : f.young ? youngTile(f) : f.staffCands ? staffCandsTile(f) : `<div class="tile">
+  renderTileList(DATA, document.getElementById("main"));
+}
+function renderExtras() {  // table pages: the tiles above and below the table
+  for (const [id, list] of [["above", EXTRAS.top], ["below", EXTRAS.bottom]]) if (list && list.length) renderTileList(list, document.getElementById(id));
+}
+const staffFilterTile = f => `<div class="tile">
     <div class="ttitle">${f.pos}${f.title ? ` <span class="sub">· ${f.title}</span>` : ""}</div>
     <table>
       <thead><tr><th>Attribute</th><th class="num wt">Wt</th>${f.players.map(p =>
         `<th class="num">${p.name}<br><span class="sub">${p.age != null ? p.age + "y · " : ""}${p.score.toFixed(1)}</span></th>`).join("")}<th class="num search">Search ≥</th></tr></thead>
       <tbody>${f.rows.map(r => `<tr class="${r.min == null ? "minor" : ""}"><td>${r.attr}</td><td class="num wt">×${r.weight}</td>${r.values.map((v, i) =>
         `<td class="num ${tier(v, RANGE.attr)}">${r.labels ? r.labels[i] : v}</td>`).join("")}<td class="num search">${r.min == null ? "–" : r.min}</td></tr>`).join("")}</tbody>
-    </table></div>`).join("");
-}
+    </table></div>`;
 // The XI tiles (xi_page() in score.py): the squad's best XI for save.toml's xi, then per group of like slots the signings who'd beat its weakest starter
 let xiMode = "";  // the XI signings: "a" free agents only, "e" free agents and pre-contracts (contract ends within 6 months), "" everyone
 document.addEventListener("click", e => {
   const b = PAGE === "targets" && e.target.closest("#xifree, #xipre");
   if (b) { const k = b.id === "xifree" ? "a" : "e"; xiMode = xiMode === k ? "" : k; renderTiles(); }
 });
-const xiWho = p => p ? `${esc(p.name)}<span class="sub"> ${p.age ?? ""}</span>` : `<span class="sub">–</span>`;
+const trnTag = c => c && c.fam ? ` <span class="trn ${c.fam === "competent" ? "fy" : "fo"}" title="${c.fam === "competent" ? "competent here (yellow): scored ×0.97" : "can be trained here (orange, unconvincing): scored ×0.93"}">trainable</span>` : "";
+const xiWho = p => p ? `${esc(p.name)}<span class="sub"> ${p.age ?? ""}</span>${trnTag(p)}` : `<span class="sub">–</span>`;
 const XI_POS = { GK: "goalkeeper", CB: "centre-back", FB: "full-back", WB: "wing-back", "6": "defensive midfielder (6)", "8": "central midfielder (8)",
   wing: "winger", "10": "attacking midfielder (10)", "9": "striker (9)" };  // the weights file's positions, in words
 function xiTile(f) {
@@ -739,7 +854,7 @@ function youthTile(f) {
     <thead><tr><th>Player <span class="sub">CA/PA</span></th><th class="num">Age</th><th>Where</th><th>Best slot</th><th class="num" title="his score at that slot">Score</th><th>Starter</th><th class="num">Score</th>
       <th class="num" title="starter minus him">Gap</th><th>Verdict</th><th class="num" title="this season">Mins</th><th class="num" title="this season's average rating">Rating</th></tr></thead>
     <tbody>${f.rows.map(c => `<tr><td>${esc(c.name)}${abilTag(c)}${c.backup ? ` <span class="sub" title="the XI tile's next best for that slot">first backup at ${esc(c.backup)}</span>` : ""}</td><td class="num">${c.age}</td><td class="wrap${c.loan ? " t2" : ""}">${esc(c.where)}</td>
-      <td>${c.slot ? esc(c.slot) + (c.playable ? "" : ` <span class="t1" title="FM rates him under 15 in every position of this slot">not yet playable</span>`) : `<span class="dim">–</span>`}</td>
+      <td>${c.slot ? esc(c.slot) + (c.playable ? trnTag(c) : ` <span class="t1" title="FM rates him awkward or worse (under 5) in every position of this slot">not yet playable</span>`) : `<span class="dim">–</span>`}</td>
       <td class="num ${c.score != null ? tier(c.score, RANGE.f1) : "dim"}">${c.score != null ? c.score.toFixed(1) : "–"}</td>
       <td>${c.starter ? esc(c.starter.name) : `<span class="dim">–</span>`}</td><td class="num ${c.starter ? tier(c.starter.score, RANGE.f1) : "dim"}">${c.starter ? c.starter.score.toFixed(1) : "–"}</td>
       <td class="num dim">${c.gap != null ? c.gap.toFixed(1) : "–"}</td><td class="${YOUTH_CLASS[c.verdict]}" title="${esc(f.why[c.verdict])}">${c.verdict}</td>
@@ -760,7 +875,7 @@ function youngTile(f) {
     <thead><tr><th>Player <span class="sub">CA/PA</span></th><th class="num">Age</th><th>Club</th><th>Fits</th><th class="num" title="his score at that slot group">Score</th><th class="num">Contract</th><th class="num">Wage</th>
       <th class="num" title="estimate of what he'd ask a club of your reputation">Ask</th><th class="num">Value</th><th class="num" title="chance they'd consider joining you">Maybe</th></tr></thead>
     <tbody>${f.rows.map(c => `<tr><td>${esc(c.name)}${abilTag(c)}${warnTags(c)}</td><td class="num">${c.age ?? "–"}</td><td class="wrap">${esc(c.club)} <span class="sub">${esc(c.div || "")}</span></td>
-      <td class="wrap">${esc(c.slot)}</td><td class="num ${tier(c.score, RANGE.f1)}">${c.score.toFixed(1)}</td>${contractCell(c)}<td class="num">${c.wage == null ? "–" : FMT.money(c.wage)}</td>${askCell(c)}
+      <td class="wrap">${esc(c.slot)}${trnTag(c)}</td><td class="num ${tier(c.score, RANGE.f1)}">${c.score.toFixed(1)}</td>${contractCell(c)}<td class="num">${c.wage == null ? "–" : FMT.money(c.wage)}</td>${askCell(c)}
       <td class="num">${c.pre ? `<span class="dim" title="pre-contract: no fee">no fee</span>` : FMT.money(c.value)}</td>${xiMaybe(c)}</tr>`).join("")
       || `<tr><td colspan="10" class="dim">no one that young is good enough within the budget</td></tr>`}</tbody></table></div>`;
 }
@@ -785,7 +900,7 @@ function medianTile(f) {
 function curPlayer() { return view[cur.r]; }
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 document.getElementById("head").addEventListener("click", e => {
-  const ci = COLS.findIndex(c => c.key === e.target.dataset.key);
+  const ci = VIS.findIndex(c => c.key === e.target.dataset.key);
   if (ci >= 0) { cur.c = ci; sortBy(ci); }
 });
 document.getElementById("body").addEventListener("click", e => {
@@ -830,7 +945,7 @@ document.getElementById("hintx").addEventListener("click", () => {
   try { localStorage.setItem("fm:hint", "1"); } catch (e) {}
 });
 if (PAGE.endsWith("staff")) input.placeholder = "/ filter  e.g. job:coach PosTct>=12 personality:prof";
-if (TABLE) render(); else renderTiles();
+if (TABLE) { render(); renderExtras(); } else renderTiles();
 </script>
 </body>
 </html>

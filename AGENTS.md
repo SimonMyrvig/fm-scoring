@@ -5,8 +5,8 @@ FM has no data export, so the user takes screenshots of in-game player tables an
 transcribes them to CSV. The managed club's own squad and staff can instead be read from the save file (`score.py import`). `score.py` turns those into ten pages per save (keys 1–9, then 0; `PAGES` in score.py):
 
 1. **squad**: the club the user manages
-2. **players**: every player in the game but the managed club's, from the save file (`world/`), with three toggles, on by default: maybe
-   (likely persuadable: ≥ 70% chance they'd consider a transfer to the managed club), home (clubs in the managed club's nation's leagues, and its free agents), and divisions below the managed club's.
+2. **players**: every player in the game but the managed club's, from the save file (`world/`), with toggles, on by default: maybe
+   (likely persuadable: ≥ 70% chance they'd consider a transfer to the managed club; where the chance is unknown, no more famous than the club), good enough (`g`: CA within 5 of the best XI's weakest starter, or age ≤ 21 with PA ≥ 5 above it; hidden without a best XI), home (clubs in the managed club's nation's leagues, and its free agents), and the managed club's tier and below (`l`; home is off at first for a top-flight club). Saved toggles carry version `tv: 4`; older saved ones are ignored.
    100 rows per page (`n` / `p`); `o` filters by FM position ratings. Without a save file: every other player they've screenshotted
 3. **last** (nav label "latest"): just the players from the most recent set of screenshots (e.g. one transfer search); `b` / `B` step back
    through the last 3 sets (earlier `last_batch` / `last_names` values, from the `saves/` repo's history of save.toml).
@@ -203,14 +203,16 @@ If FM renames an attribute, use the new name in the CSV header and in the weight
 - **Loan** flags show next to names, from the latest observation that has a `Loan` column (players page from the save: `loan in` for anyone on loan, the parent club on hover and in their history). Filter with `loan-in` / `loan-out` / `trial`.
 - **Youth team** (`U18`, green, next to the name): the player's latest screen of the club's own squad was a youth team's (source `-u18s`, `-u21s`); `u18` filters for them.
 - **Rating / minutes / division:** from the latest observation only (they're per season); rating and minutes show on the players page.
-- **Players page from the save:** the page holds compact rows (attributes one letter each) and scores them in the browser,
+- **Players page from the save:** only players who could be targets (`world_page`, for page size): CA ≥ the squad bar − `WORLD_CA_MARGIN` (20),
+  or age ≤ 21 with PA ≥ bar − `WORLD_PA_MARGIN` (10), or a free agent with CA ≥ bar − `WORLD_FREE_CA_MARGIN` (40); the bar is the best XI's weakest
+  starter's CA (`squad_bar`), else the squad's median CA; players without a CA stay. The build line shows `players (kept of all)`. The page holds compact rows (attributes one letter each) and scores them in the browser,
   the same way as `score.py` (`scoreLevels` / `scoreAttrs` in template.html: keep the two in step). Rows score lazily: a row's
   scores are computed the first time anything reads them (`WorldRow` getters, `ensure`), so only rows shown, sorted on or filtered by a score cost anything;
   the filter input waits 60 ms after the last key. The history overlay loads
   `out/<save>/history/<uid % 128>.js`, written from every world file; `history/.stamp` (each world file's name, size and mtime,
   `HISTORY_VERSION`, shard count) lets a build skip rewriting them when nothing changed: bump `HISTORY_VERSION` when their format does. Toggles: `m` maybe
-  (persuadable chance ≥ 70%, `PERSUADABLE`; free agents: reputation ≤ 1.2× the managed club's), `h` home (the managed club's nation), `a` free agents only (off at first), `l` tiers below the managed
-  club's (a code with no tier passes).
+  (persuadable chance ≥ 70%, `PERSUADABLE`; free agents: reputation ≤ 1.2× the managed club's), `h` home (the managed club's nation), `a` free agents only (off at first), `l` the managed club's tier and
+  below (a code with no tier passes; `>=`, so a top-flight club still sees its own division).
 - **Positions** (`o`, players, squad and last pages; from the save only): a pitch of all 15 FM positions (ST; AML AMC AMR; ML MC MR; WBL DM WBR; DL DC DR; SW; GK: `PITCH` in template.html; instruction line on top, a clear (x) link below),
   each clicked (or arrows + enter while it's open; esc closes) off → 18+ (FM's natural) → 15+ (accomplished) → off; players must reach every one set (`x` clears). While any is set a
   **Pos** column shows their naturals (green) then 15–17s (yellow). Squad and last rows get their ratings from the latest world file,
