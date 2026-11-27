@@ -849,7 +849,8 @@ def xi_page(save_dir, w, cfg, managed):
         return BAND_NAMES[b] if b in (2, 3) else None
 
     def player(r, s, slot=None):
-        out = {"name": r["name"], "age": int(r["age"]) if r["age"] else None, "score": s}
+        out = {"name": r["name"], "age": int(r["age"]) if r["age"] else None, "score": s,
+               "ca": int(r["ca"]) if r.get("ca") else None, "pa": int(r["pa"]) if r.get("pa") else None}
         if slot is not None and (t := trainable(r, slot)):
             out["fam"] = t
         return out
@@ -1611,7 +1612,8 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
                     z = (v - av[0]) / av[1] * (1 if PLAYER_STATS[k][2] == "hi" else -1)
                 vals[k] = None if v is None else [round(v, 3), round(av[0], 3) if av else None, None if z is None else round(z, 2)]
             cells[when] = {"min": mins, "vals": vals, "poss": None if poss is None else round(poss, 1)}
-        starters.append({"slot": s["slot"], "name": s["player"]["name"], "group": g, "role": (s["roles"] or [""])[0], **cells})
+        starters.append({"slot": s["slot"], "name": s["player"]["name"], "group": g, "role": (s["roles"] or [""])[0],
+                        "ca": int(r["ca"]) if r.get("ca") else None, "pa": int(r["pa"]) if r.get("pa") else None, **cells})
 
     # Over and under-performers: goals vs xG, assists vs xA, rating vs what a player with the same attribute score usually got,
     # scored on the attributes of that season (the world file nearest its end), not today's
@@ -1657,7 +1659,8 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
             score = best_score(then, y_attrs) if then else None
             rows.append({"name": r["name"], "keeper": k, "min": int(a["minutes"]), "goals": a["goals"], "xg": a["expected_goals"],
                          "assists": a["assists"], "xa": a["expected_assists"], "rating": a["rating"], "score": score,
-                         "exp": fits[k][0] + fits[k][1] * score if score is not None and k in fits else None})
+                         "exp": fits[k][0] + fits[k][1] * score if score is not None and k in fits else None,
+                         "ca": int(r["ca"]) if r.get("ca") else None, "pa": int(r["pa"]) if r.get("pa") else None})
         perf[s["year"]] = rows
 
     # A few plain-English observations about the latest season shown

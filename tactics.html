@@ -202,6 +202,7 @@ function recent() {
       <td>${m.xgf == null ? "–" : `${m.xgf.toFixed(1)}–${m.xga.toFixed(1)}`}</td><td>${m.poss == null ? "–" : Math.round(m.poss) + "%"}</td></tr>`; }).join("")}</tbody></table>`;
 }
 
+const abilTag = r => r.ca != null ? ` <span class="sub" title="current / potential ability, FM's 1–200">CA ${r.ca} · PA ${r.pa ?? "?"}</span>` : "";
 function starters() {
   if (!T.starters.length) return `<div class="sub">No best XI: add an <b>xi</b> list to save.toml (see the best XI page).</div>`;
   return T.starters.map(s => {
@@ -215,7 +216,7 @@ function starters() {
       return `<td class="${few(when)}" title="${esc(tip)}"><span class="z ${zc(v[2])}">${v[0].toFixed(st.dec)}</span><span class="avg">${v[1] == null ? "" : v[1].toFixed(st.dec)}</span></td>`; };
     const head = k => { const st = T.stats[k], adj = T.possAdj.includes(k);
       return `<th title="${esc(st.tip + (adj ? "; possession-adjusted: per 50% possession" : ""))}">${esc(st.label)}${adj ? "⁎" : ""}</th>`; };
-    return `<div style="margin:8px 0 2px"><b>${esc(s.slot)}</b> · ${esc(s.name)} <span class="sub">${esc(s.role)} · ${esc(T.groups[s.group].name)}</span></div>
+    return `<div style="margin:8px 0 2px"><b>${esc(s.slot)}</b> · ${esc(s.name)}${abilTag(s)} <span class="sub">${esc(s.role)} · ${esc(T.groups[s.group].name)}</span></div>
       <table><thead><tr><th class="l">Season</th><th title="minutes; numbers from under ${T.reliable} are faded">Mins</th>${stats.map(head).join("")}</tr></thead><tbody>
       ${[["now", T.curLabel], ["last", T.lastLabel]].map(([w, l]) => `<tr><td class="l">${esc(l)}</td><td class="${few(w)}">${s[w].min}</td>${stats.map(k => cell(w, k)).join("")}</tr>`).join("")}</tbody></table>`;
   }).join("");
@@ -227,7 +228,7 @@ function perf(S) {
   const d = (a, b, dec, cls = "") => a == null || b == null ? `<td class="dim">–</td>` : `<td class="${cls}"><span class="z ${zc((a - b) / (dec === 2 ? 0.25 : 2))}">${(a - b >= 0 ? "+" : "−") + Math.abs(a - b).toFixed(dec)}</span></td>`;
   return `<table><thead><tr><th class="l">Player</th><th>Mins</th><th>Goals</th><th>xG</th><th title="goals minus xG">±</th><th>Assists</th><th>xA</th><th title="assists minus xA">±</th><th title="average rating; faded under ${T.reliable} minutes">Rating</th><th title="what players with the same best attribute score (on that season's attributes) usually get; fitted on players with ${T.reliable}+ minutes">Expected</th><th>±</th></tr></thead><tbody>
     ${rows.map(r => { const f = r.min < T.reliable ? "few" : "", ft = f ? ` title="from ${r.min} minutes, under ${T.reliable}: unreliable"` : "";
-      return `<tr><td>${esc(r.name)}${r.keeper ? ` <span class="sub">GK</span>` : ""}</td><td class="${f}"${ft}>${r.min}</td><td>${fx(r.goals, 0)}</td><td>${fx(r.xg, 1)}</td>${d(r.goals, r.xg, 1)}<td>${fx(r.assists, 0)}</td><td>${fx(r.xa, 1)}</td>${d(r.assists, r.xa, 1)}
+      return `<tr><td>${esc(r.name)}${r.keeper ? ` <span class="sub">GK</span>` : ""}${abilTag(r)}</td><td class="${f}"${ft}>${r.min}</td><td>${fx(r.goals, 0)}</td><td>${fx(r.xg, 1)}</td>${d(r.goals, r.xg, 1)}<td>${fx(r.assists, 0)}</td><td>${fx(r.xa, 1)}</td>${d(r.assists, r.xa, 1)}
       <td class="${f}"${ft}>${fx(r.rating, 2)}</td><td>${fx(r.exp, 2)}</td>${d(r.rating, r.exp, 2, f)}</tr>`; }).join("")}</tbody></table>`;
 }
 
