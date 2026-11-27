@@ -773,21 +773,21 @@ function showCompare(r) {
   detailRow = r; r.comparing = true;
   const num = (v, d) => v == null ? "–" : d ? v.toFixed(d) : String(Math.round(v));
   // one row: label, value for each, higher-is-better (true / false / null), formatter, colour range, decimals for the difference
-  const row = (label, av, bv, { hi = null, f = v => v ?? "–", range = null, d = 0, title = "" } = {}) => {
+  const row = (label, av, bv, { hi = null, f = v => v ?? "–", range = null, d = 0, df = null, title = "" } = {}) => {
     if (av == null && bv == null) return "";
     const win = hi == null || av == null || bv == null || av === bv ? 0 : (av > bv) === hi ? 1 : 2;
     const cell = (v, w) => `<td class="num ${v != null && range ? tier(v, range) : v == null ? "dim" : ""}${win === w ? " best" : ""}">${v == null ? "–" : f(v)}</td>`;
-    const diff = typeof av === "number" && typeof bv === "number" && av !== bv ? (bv > av ? "+" : "−") + num(Math.abs(bv - av), d) : "";
+    const diff = typeof av === "number" && typeof bv === "number" && av !== bv ? (bv > av ? "+" : "−") + (df ? df(Math.abs(bv - av)) : num(Math.abs(bv - av), d)) : "";
     return `<tr><td${title ? ` title="${title}"` : ""}>${label}</td>${cell(av, 1)}${cell(bv, 2)}<td class="num dim">${diff}</td></tr>`;
   };
   const head = (first) => `<thead><tr><th>${first}</th><th class="num a">${esc(a.name)}</th><th class="num b">${esc(b.name)}</th><th class="num dim" title="right minus left">diff</th></tr></thead>`;
   const text = (label, av, bv) => `<tr><td>${label}</td><td class="num text">${av == null ? "–" : esc(av)}</td><td class="num text">${bv == null ? "–" : esc(bv)}</td><td></td></tr>`;
   const money = v => v == null ? "–" : FMT.value(v), wage = v => v == null ? "–" : FMT.wage(v) + " p/w";
   const profile = text("Club", a.club, b.club) + row("Age", a.age, b.age) + text("Left foot", a.foot, b.foot) + text("Best position", a.best, b.best) +
-    row("Value", a.value, b.value, { f: money }) + row("Wage", a.wage, b.wage, { f: wage }) +
+    row("Value", a.value, b.value, { f: money, df: FMT.value }) + row("Wage", a.wage, b.wage, { f: wage, df: FMT.wage }) +
     row("CA", a.ca, b.ca, { hi: true, title: "current ability, FM's 1–200" }) + row("PA", a.pa, b.pa, { hi: true, title: "potential ability, FM's 1–200" }) +
     row("Best score", a.score, b.score, { hi: true, f: FMT.f1, range: RANGE.f1, d: 1, title: "the score at his best position" }) +
-    row("vs Age", a.vsAge, b.vsAge, { hi: true, f: FMT.pct, range: RANGE.pct, d: 2 }) +
+    row("vs Age", a.vsAge, b.vsAge, { hi: true, f: FMT.pct, range: RANGE.pct, df: v => Math.round(v * 100) + " pts" }) +
     row("%win", a.win, b.win, { hi: true, f: FMT.win, range: RANGE.win, d: 1 }) + row("GKpts", a.pts, b.pts, { hi: true, f: FMT.pts, range: RANGE.pts, d: 1 });
   const posRows = POSITIONS.map(k => row(k, a.scores[k], b.scores[k], { hi: true, f: FMT.f1, range: RANGE.f1, d: 1 })).join("");
   const wt = k => Math.max(WEIGHTS[a.best]?.[k] ?? 0, WEIGHTS[b.best]?.[k] ?? 0);
