@@ -2,7 +2,7 @@
 
 Scores Football Manager players on weighted attributes and tracks them over game time.
 FM has no data export, so the user takes screenshots of in-game player tables and an agent
-transcribes them to CSV. The managed club's own squad and staff can instead be read from the save file (`score.py import`). `score.py` turns those into eight numbered pages per save (keys 1–8; `PAGES` in score.py), plus two unnumbered ones:
+transcribes them to CSV. The managed club's own squad and staff can instead be read from the save file (`score.py import`). `score.py` turns those into nine numbered pages per save (keys 1–9; `PAGES` in score.py), plus two unnumbered ones:
 
 1. **squad**: the club the user manages. Columns include contract end, CA and PA (`squad_world_info`; the true numbers, from the latest world file). Above the table, a "Contracts running out" tile (see Scoring)
 2. **xi** (nav label "best XI"; `xi.html`; from the save only): the best XI tile (the squad's best players for the tactic's slots), then the sell list
@@ -20,6 +20,7 @@ transcribes them to CSV. The managed club's own squad and staff can instead be r
 8. **charts**: one division at a time (from the save, or league searches): role scores by position, and an attribute
    (a toggle: Acceleration, Pace, Stamina, Strength, Jumping Reach, Anticipation, Concentration) by position, with the squad overlaid;
    then %win vs minutes and vs rating, and %win by club
+9. **finance** (`finance.html`, `finance_page()`; from the save only): notes in plain English (each line with its number), income and expenditure per month against the division's median, balance and monthly net, this and last season (income, expenditure, wage bill, net transfers, net, wages as % of income with the division median and rank), wage budget against payroll (weekly and ×52), transfer budget remaining, running sponsorships (ending within 365 days flagged) against the division and the 10 clubs nearest in reputation, and a league comparison table. The division is the managed club's from the latest world file (all clubs with finance data when it has fewer than 4). fmsave labels income, expenditure, wage bill and net transfers unconfirmed (balance, net, budgets and payroll are checked against FM): the page marks them and says to check one month against FM's finance screen
 
 Unnumbered (`EXTRA_PAGES`), linked at the end of the nav only when there are screenshot batches:
 
@@ -43,8 +44,9 @@ Runs on macOS, Windows and Linux: stdlib Python 3.11+ only (`python3` here; on W
 | `saves/<save>/staff/*.csv` | Staff observations: `<YYYY-MM-DD>_<source>.csv` (`search-coach`). Append-only. |
 | `saves/<save>/world/*.csv.gz` | Every player in the game, one file per `import` (`<YYYY-MM-DD>.csv.gz`): the players page, and its history. `<YYYY-MM-DD>_staff.csv.gz` beside it: every staff member in the game (not read by any page yet). |
 | `saves/<save>/match/<date>/` | Match data from each `import` (skip with `--no-match`): only what the tactics page reads: `fixtures.csv.gz`, `team_match_stats.csv.gz`, `player_season_stats.csv.gz`, `player_season_history.csv.gz` (fewer columns), `tactics.json`. Filtered to the managed club's league (the competition its first team plays most) plus the club's own matches elsewhere. ~0.2 MB per import. |
+| `saves/<save>/finance/<date>/` | Finance from each `import` (skip with `--no-finance`): `finance.csv.gz`, `sponsorships.csv.gz`, `stadium.json`. See Reading the save file. |
 | `leagues/divisions.toml` | FM's database ids → codes: `[divisions]` a league → `ENG3`, `[nations]` a nation → `ESP` (FIFA codes). The same in every save. |
-| `fmsave_read.py` | Run by `import` under fmsave's Python 3.12 (via uv): reads the save once and writes its tables as CSV (and the match data, unless `--no-match`). |
+| `fmsave_read.py` | Run by `import` under fmsave's Python 3.12 (via uv): reads the save once and writes its tables as CSV (and the match data, unless `--no-match`; finance, unless `--no-finance`). |
 | `update.bat`, `watch.bat` | Windows double-click: `score.py --open squad import`, and `score.py watch`. They fall back from `python` to `py`, and stop with a plain message if neither is there. They set the console to UTF-8 (`chcp 65001`, `PYTHONUTF8=1`); `update.bat` pauses at the end so its output can be read. |
 | `weights/<name>.toml` | Position weights (`[outfield.*]`, `[gk]`), the %win and GKpts tests (`[win]`, `[gk_pts]`), age benchmarks, and staff scoring: `[staff_words]` (FM's words → numbers) and `[staff.<role>]` (the role's column label, then attribute weights). |
 | `weights/<name>_staff.md` | Notes on the staff weights: sources, FM27 key attributes, calibration. |
@@ -53,6 +55,7 @@ Runs on macOS, Windows and Linux: stdlib Python 3.11+ only (`python3` here; on W
 | `views/`, `player search filters/`, `staff search filters/`, `schedules/` | FM27 views, search filters and training schedules (`.fmf`), named like FM's own folders. |
 | `score.py` | `python3 score.py [--save S] [--open PAGE]` → `out/<save>/*.html`. Also `init` (first-time setup), `screenshots` (list new ones) `import` (read the save file) and `watch` (import and rebuild each time FM saves). Stdlib only. |
 | `template.html` | Every page but charts and tactics. Its `?` overlay is the reference for keys and filter syntax. |
+| `finance.html` | Page 9 (`finance_page()` in score.py): the managed club's money against its division, from `finance/<date>/`. |
 | `tactics.html` | Page 0 (`tactics_page()` in score.py): hand-drawn SVG scatter, sortable tables, from `match/<date>/`. |
 | `charts.html` | Page 6 (division dropdown shows league names from an embedded `DIV_NAMES` map: add new codes there too): hand-drawn SVG charts. |
 | `theme.css` | Omarchy / Tokyo Night theme, inlined into every page. |
@@ -133,6 +136,7 @@ The whole import takes about 1½ minutes (reading the save ~65–80 s, the rest 
   League North and South, both `ENG6`), unless their reputation is above its lowest coded league's ceiling (the 2nd-highest club reputation there when it has 4+ clubs, so one outlier doesn't raise it, else the highest; a nation with no table for that league has no ceiling: its clubs get the tier below): the save has no table for
   every league (a Danish save had none for the Premier League, Bundesliga or Ligue 1, nor for some clubs in Europe), so those show the nation's code alone (`ENG`). `import` names any one-nation league it finds with no code: add it to
   `[divisions]` (nation code + tier).
+- Finance goes to `finance/<date>/` (`write_finance`; `--no-finance` skips it): `finance.csv.gz` (every club fmsave keeps a series for, 57–335 clubs on the saves fmsave measured: one row per month: balance, transfer budget remaining, weekly wage budget and payroll, income and expenditure with and without transfers, wage bill, net transfers (positive = net spend), net; not `transfer_budget_allocated`, which isn't the board's budget), `sponsorships.csv.gz` (kind, start, end, total and annual value; an unlabelled kind shows as `Type <n>`; ended ones are left out on the page by `end` ≥ the game date), `stadium.json` (the managed club's home ground capacity, from fmsave's `home_club_uids`, when found). Money is × `money_rate`; clubs are named as in `world/`. A club's last row is the month before the game date's month. fmsave has no income breakdown by source (gate, TV, prize money) and no attendance. `fmsave_read.py` reads it in one task (`task_finance`), in the pool of 8 beside the others. Not yet run on a real save (written 2026-11-27 without one): check the first import's numbers.
 - These are every player's true attributes. This user plays with attribute masking off, so that's what FM shows them;
   someone playing with it on would see more here than in FM.
 - It stops if the save manages another club or is dated before the save's latest observation.

@@ -33,7 +33,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).parent
 CONFIG = ROOT / "config.toml"
-PAGES = ["squad", "xi", "tactics", "development", "targets", "players", "staff", "charts"]  # keys 1-8, in this order
+PAGES = ["squad", "xi", "tactics", "development", "targets", "players", "staff", "charts", "finance"]  # keys 1-9, in this order
 EXTRA_PAGES = ["last", "last_staff"]  # unnumbered: linked at the end of the nav only when there are screenshot batches
 PAGE_LABELS = {"xi": "best XI", "targets": "signings", "last": "latest", "last_staff": "latest staff"}  # nav labels that differ from the page's name (squad: save.toml's short_name)
 TILE_PAGES = ("xi", "targets", "development")  # pages of tiles (template.html renderTileList), no table
@@ -1040,7 +1040,7 @@ def _history_cache_load(folder, files):
     try:
         with gzip.open(folder / "cache.json.gz", "rt", encoding="utf-8") as f:
             c = json.load(f)
-    except (OSError, ValueError):
+    except (OSError, EOFError, ValueError, KeyError):  # a half-synced cache from OneDrive: rebuild it
         return None
     cur = [[f.name, (st := f.stat()).st_size, st.st_mtime_ns] for f in files]
     if c.get("v") != HISTORY_VERSION or not c.get("files") or c["files"] != cur[:len(c["files"])]:
@@ -1955,6 +1955,190 @@ def development_page(save_dir, w, cfg, managed, xi, squad=()):
             *decline_tiles(save_dir, w, managed, squad)]
 
 
+# --- the finance page: the managed club's money against its division, from finance/<date>/ ---
+
+FIN_WAGE_PCT = 70  # note: wages above this share of income (excluding transfers)
+FIN_NET_MONTHS = 6  # note: the net of this many latest months
+FIN_FALL_MONTHS = 3  # note: balance down this many months running
+FIN_EXPIRY_DAYS = 365  # note: sponsorships ending within this many days of the game date
+FIN_SIMILAR = 10  # sponsorship income against the median of this many clubs nearest the club's reputation
+FIN_MIN_PEERS = 4  # a division needs this many clubs with finance data to be the comparison; else every club with a series
+
+
+def fin_money(v, currency):
+    """-1234567 -> -£1.23M (a rounded sum, not FM's step rounding: these are totals, not wages or values)."""
+    if v is None:
+        return "–"
+    a = abs(v)
+    text = f"{a / 1e6:.2f}".rstrip("0").rstrip(".") + "M" if a >= 999950 else f"{a / 1e3:.1f}".rstrip("0").rstrip(".") + "K" if a >= 1e3 else f"{a:.0f}"
+    return ("-" if v < 0 else "") + currency + text
+
+
+def finance_page(save_dir, managed, currency="£"):
+    """The finance page's data, from the latest finance/<date>/ (written by `import`), the managed club's division from the latest world file.
+    None without finance data. Fields fmsave labels verified: balance, net, budgets, payroll; unconfirmed: income, expenditure, wage bill,
+    net transfers. The last row of a club's series is the month before the game date's month."""
+    import gzip
+    from datetime import date as Date
+    from statistics import median
+    dirs = sorted(d for d in (save_dir / "finance").glob("*") if (d / "finance.csv.gz").exists()) if (save_dir / "finance").is_dir() else []
+    if not dirs:
+        return None
+    fdir, game = dirs[-1], dirs[-1].name
+    gdate = Date.fromisoformat(game)
+    num = lambda v: int(float(v)) if v not in ("", None) else None
+
+    def gz_rows(path):
+        with gzip.open(path, "rt", newline="", encoding="utf-8") as f:
+            rd = csv.reader(f)
+            head = next(rd, [])
+            return [dict(zip(head, r)) for r in rd if r]
+
+    fin = gz_rows(fdir / "finance.csv.gz")
+    byclub = {}
+    for r in fin:
+        byclub.setdefault(r["club"], []).append(r)
+    for rows in byclub.values():
+        rows.sort(key=lambda r: r["month"])
+    if managed not in byclub:
+        return {"error": f"No finance series for {managed} in finance/{game} (fmsave only keeps one for the league nations the save tracks)."}
+    sponsors = {}
+    if (fdir / "sponsorships.csv.gz").exists():
+        for r in gz_rows(fdir / "sponsorships.csv.gz"):
+            sponsors.setdefault(r["club"], []).append(r)
+
+    # division and reputation: the latest world file
+    div, rep = "", {}
+    files = world_files(save_dir)
+    if files:
+        _, wrows = read_world(files[-1])
+        for r in wrows:
+            if r["club"] and r["club"] not in rep:
+                rep[r["club"]] = (r["div"], fnum(r["club_rep"]))
+        div = rep.get(managed, ("", None))[0]
+    same = [c for c in byclub if div and rep.get(c, ("",))[0] == div]
+    peers = same if len(same) >= FIN_MIN_PEERS and managed in same else list(byclub)
+    peer_label = f"{div} ({len(peers)} clubs)" if peers is same else f"all {len(peers)} clubs with finance data" + (f" (fewer than {FIN_MIN_PEERS} in {div})" if div else "")
+
+    season_of = lambda m: int(m[:4]) if int(m[5:7]) >= 7 else int(m[:4]) - 1
+    last_month = byclub[managed][-1]["month"]
+    cur = season_of(last_month)  # the season of the latest row: so far
+    sums = {}  # club -> season -> totals
+
+    def season_sums(club):
+        out = sums.setdefault(club, {})
+        if not out:
+            for r in byclub[club]:
+                t = out.setdefault(season_of(r["month"]), Counter())
+                t["n"] += 1
+                for k in ("income_excluding_transfers", "expenditure_excluding_transfers", "total_income", "total_expenditure", "wage_bill", "net_transfers", "net"):
+                    t[k] += num(r[k]) or 0
+        return out
+
+    def row_of(t):
+        inc = t["income_excluding_transfers"]
+        return {"n": t["n"], "income": inc, "expenditure": t["expenditure_excluding_transfers"], "totalIncome": t["total_income"],
+                "totalExpenditure": t["total_expenditure"], "wages": t["wage_bill"], "transfers": t["net_transfers"], "net": t["net"],
+                "wagePct": t["wage_bill"] / inc * 100 if inc > 0 else None}
+
+    seasons = []
+    for y in (cur, cur - 1):
+        mine = season_sums(managed).get(y)
+        if not mine:
+            continue
+        pcts = {c: row_of(season_sums(c)[y])["wagePct"] for c in peers if y in season_sums(c)}
+        pcts = {c: v for c, v in pcts.items() if v is not None}
+        me_pct = pcts.get(managed)
+        seasons.append({"label": f"{y}/{str(y + 1)[2:]}" + (f" so far ({mine['n']} months)" if y == cur and mine["n"] < 12 else ""), "year": y, **row_of(mine),
+                        "medWagePct": median(pcts.values()) if pcts else None,
+                        "rankWagePct": 1 + sum(v < me_pct for v in pcts.values()) if me_pct is not None else None, "nWagePct": len(pcts)})
+
+    # monthly lines: the club's, and the peers' median of income and expenditure (excluding transfers) per month
+    months = []
+    for r in byclub[managed]:
+        pi = [num(x["income_excluding_transfers"]) for c in peers if c != managed for x in byclub[c] if x["month"] == r["month"]]
+        pe = [num(x["expenditure_excluding_transfers"]) for c in peers if c != managed for x in byclub[c] if x["month"] == r["month"]]
+        months.append({"m": r["month"][:7], "inc": num(r["income_excluding_transfers"]), "exp": num(r["expenditure_excluding_transfers"]),
+                       "bal": num(r["balance"]), "net": num(r["net"]), "pinc": median(pi) if pi else None, "pexp": median(pe) if pe else None})
+    last = byclub[managed][-1]
+    budget = {"wageBudget": num(last["wage_budget_weekly"]), "payroll": num(last["wage_payroll_weekly"]),
+              "transferRemaining": num(last["transfer_budget_remaining"]), "balance": num(last["balance"])}
+    budget["headroom"] = budget["wageBudget"] - budget["payroll"] if None not in (budget["wageBudget"], budget["payroll"]) else None
+
+    # sponsorships: running contracts (end on or after the game date); an ended one can keep a non-zero annual value
+    running = lambda c: [r for r in sponsors.get(c, []) if r["end"] and r["end"] >= game and num(r["annual_value"])]
+    sp_total = lambda c: sum(num(r["annual_value"]) for r in running(c))
+    mine_sp = sorted(running(managed), key=lambda r: r["end"])
+    sp_rows = [{"kind": r["kind"], "annual": num(r["annual_value"]), "total": num(r["total_value"]), "start": r["start"], "end": r["end"],
+                "days": (Date.fromisoformat(r["end"]) - gdate).days} for r in mine_sp]
+    for r in sp_rows:
+        r["expiring"] = r["days"] <= FIN_EXPIRY_DAYS
+    my_sp = sp_total(managed)
+    sp_peers = [sp_total(c) for c in peers if c != managed and c in sponsors]
+    sp_med = median(sp_peers) if sp_peers else None
+    my_rep = rep.get(managed, ("", None))[1]
+    near = sorted((c for c in sponsors if c != managed and rep.get(c, ("", None))[1] is not None), key=lambda c: abs(rep[c][1] - my_rep))[:FIN_SIMILAR] if my_rep is not None else []
+    sp_sim = median(sp_total(c) for c in near) if len(near) >= 3 else None
+
+    # the league comparison table: each peer's latest season so far
+    table = []
+    for c in peers:
+        t = season_sums(c).get(cur)
+        if not t:
+            continue
+        lc = byclub[c][-1]
+        table.append({"club": c, "me": c == managed, **row_of(t), "balance": num(lc["balance"]), "wageBudget": num(lc["wage_budget_weekly"]),
+                      "payroll": num(lc["wage_payroll_weekly"]), "sponsors": sp_total(c) if c in sponsors else None})
+    table.sort(key=lambda r: (r["wagePct"] is None, r["wagePct"] or 0))
+
+    m = lambda v: fin_money(v, currency)
+    notes = [{"level": "info", "text": "Income, expenditure, wage bill and net transfers are fields fmsave labels unconfirmed; the notes on wages and income below rest on them. "
+                                      "Balance, net, the budgets and payroll are verified against FM's finance screen. Check one month against FM before acting."}]
+    cs = seasons[0] if seasons else None
+    if cs and cs["wagePct"] is not None:
+        pct, med, rank = cs["wagePct"], cs["medWagePct"], cs["rankWagePct"]
+        txt = (f"Wages are {pct:.0f}% of income (excluding transfers) in {cs['label']}" + (f"; division median {med:.0f}%, you rank {rank} of {cs['nWagePct']} (1 = lowest share)" if med is not None else "")
+               + f" [unconfirmed fields: wage bill {m(cs['wages'])}, income {m(cs['income'])}].")
+        notes.append({"level": "warn" if pct > FIN_WAGE_PCT else "ok", "text": txt + (f" Above the {FIN_WAGE_PCT}% line." if pct > FIN_WAGE_PCT else f" Under the {FIN_WAGE_PCT}% line.")})
+    rec = byclub[managed][-FIN_NET_MONTHS:]
+    tot = sum(num(r["net"]) or 0 for r in rec)
+    notes.append({"level": "warn" if tot < 0 else "ok", "text": f"Net over the last {len(rec)} months ({rec[0]['month'][:7]} to {rec[-1]['month'][:7]}): {m(tot)}" + (" (spending more than it earns, transfers included)." if tot < 0 else ".")})
+    bals = [x["bal"] for x in months if x["bal"] is not None]
+    run = 0
+    while run < len(bals) - 1 and bals[-1 - run] < bals[-2 - run]:
+        run += 1
+    if run >= FIN_FALL_MONTHS:
+        notes.append({"level": "warn", "text": f"Balance has fallen {run} months running: {m(bals[-1 - run])} to {m(bals[-1])}."})
+    else:
+        notes.append({"level": "ok", "text": f"Balance {m(bals[-1])}; it has fallen {run} month{'s' if run != 1 else ''} running (note at {FIN_FALL_MONTHS}+)."})
+    if bals[-1] < 0:
+        notes.append({"level": "warn", "text": f"Balance is negative: {m(bals[-1])}."})
+    if budget["headroom"] is not None:
+        if budget["headroom"] < 0:
+            notes.append({"level": "warn", "text": f"Payroll {m(budget['payroll'])} a week is above the wage budget {m(budget['wageBudget'])} a week, by {m(-budget['headroom'])}."})
+        else:
+            notes.append({"level": "ok", "text": f"Payroll {m(budget['payroll'])} a week, wage budget {m(budget['wageBudget'])} a week: {m(budget['headroom'])} a week of room."})
+    notes.append({"level": "ok" if (budget["transferRemaining"] or 0) > 0 else "warn", "text": f"Transfer budget remaining: {m(budget['transferRemaining'])}."})
+    soon = [r for r in sp_rows if r["expiring"]]
+    if soon:
+        share = sum(r["annual"] for r in soon) / my_sp * 100 if my_sp else 0
+        notes.append({"level": "warn", "text": f"{len(soon)} of {len(sp_rows)} sponsorships end within {FIN_EXPIRY_DAYS} days of {game}: " + ", ".join(f"{r['kind']} {m(r['annual'])} a year (ends {r['end']}, {r['days']} days)" for r in soon)
+                                               + f"; {share:.0f}% of the {m(my_sp)} a year in running contracts."})
+    elif sp_rows:
+        notes.append({"level": "ok", "text": f"No sponsorship ends within {FIN_EXPIRY_DAYS} days of {game}; the first ends {sp_rows[0]['end']} ({sp_rows[0]['days']} days)."})
+    else:
+        notes.append({"level": "warn", "text": f"No running sponsorship contracts at {game} (contracts ended before it are not counted)."})
+    if my_sp and sp_med is not None:
+        notes.append({"level": "warn" if my_sp < sp_med else "ok", "text": f"Running sponsorships {m(my_sp)} a year; median of the {len(sp_peers)} other clubs in the comparison {m(sp_med)}."})
+    if my_sp and sp_sim is not None:
+        notes.append({"level": "warn" if my_sp < sp_sim else "ok", "text": f"Against the {len(near)} clubs nearest your reputation ({my_rep:.0f}): median {m(sp_sim)} a year, yours {m(my_sp)}."})
+    ground = None
+    if (fdir / "stadium.json").exists():
+        ground = json.loads((fdir / "stadium.json").read_text(encoding="utf-8"))
+    return {"managed": managed, "date": game, "div": div, "peerLabel": peer_label, "lastMonth": last_month[:7], "months": months, "seasons": seasons,
+            "budget": budget, "sponsors": sp_rows, "spTotal": my_sp, "spMedian": sp_med, "spSimilar": sp_sim, "table": table, "ground": ground, "notes": notes}
+
+
 def build(save):
     """Every page's (columns, data), and the pages' extra tiles: (cfg, pages, extras), extras = {page: {"top": [...], "bottom": [...]}}."""
     save_dir = ROOT / "saves" / save
@@ -2053,6 +2237,7 @@ def build(save):
         "development": ([], development_page(save_dir, w, cfg, managed, xi, signed_up)
                         or [{"note": "Nothing to show yet: this page needs the save file (import) and an `xi` list in save.toml."}]),
         "tactics": ([], tactics_page(save_dir, w, cfg, managed, xi)),  # the team and starters against the league, from the match data
+        "finance": ([], finance_page(save_dir, managed, load_config().get("currency", "£"))),  # the club's money against its division, from finance/<date>/
     }
     ss = staff_signings(save_dir, cfg, w, club_staff, managed)
     extras = {
@@ -2087,7 +2272,7 @@ def write_pages(save, config, cfg, pages, extras=None):
     home = html.escape(cfg["short_name"])
     extras = extras or {}
     labels = {p: home if p == "squad" else PAGE_LABELS.get(p, p) for p in (*PAGES, *EXTRA_PAGES)}
-    keys = {p: str(i) for i, p in enumerate(PAGES, 1)}  # 1-8; the extra pages have no key
+    keys = {p: str(i) for i, p in enumerate(PAGES, 1)}  # 1-9; the extra pages have no key
     pagelist = " · ".join(f"{keys[p]} {labels[p]}" for p in PAGES)
     shown = [p for p in EXTRA_PAGES if len(pages[p]) > 2 and pages[p][2] and pages[p][1]]  # extra pages with screenshot batches
     for old in ("filters", "search"):  # pages since split or renamed: no stale copy left in out/
@@ -2107,7 +2292,7 @@ def write_pages(save, config, cfg, pages, extras=None):
         nav = "".join(f'<a href="{p}.html"{on if p == page else ""}>{keys[p]} {labels[p]}</a>' for p in PAGES)
         nav += "".join(f'<a class="extra" href="{p}.html"{on if p == page else ""}>{labels[p]}</a>' for p in EXTRA_PAGES if p in shown or p == page)
         data = dumps(round_chart(data) if page == "charts" else data).replace("</", "<\\/")  # a "</script>" in a name can't end the script
-        template = (ROOT / {"charts": "charts.html", "tactics": "tactics.html"}.get(page, "template.html")).read_text(encoding="utf-8")
+        template = (ROOT / {"charts": "charts.html", "tactics": "tactics.html", "finance": "finance.html"}.get(page, "template.html")).read_text(encoding="utf-8")
         page_html = (template.replace("__THEME__", theme).replace("__NAV__", nav)
                      .replace("__TITLE__", f"{home} · {labels[page]}").replace("__SAVE__", save)
                      .replace("__HOME__", home).replace("__PAGE__", page).replace("__SITE__", site)
@@ -2118,7 +2303,7 @@ def write_pages(save, config, cfg, pages, extras=None):
         (out / f"{page}.html").write_text(page_html, encoding="utf-8")
     write_world_history(save, out)
     print(f"[{save}] out/{save}/: " + ", ".join(f"{p} ({world_count(d) if isinstance(d, dict) and "total" in d else len(d["rows"]) if isinstance(d, dict) else sum(0 in r.get('batches', [0]) for r in d)})" for p, (_, d, *_) in pages.items()
-                                                 if p not in (*TILE_PAGES, "charts", "tactics")))
+                                                 if p not in (*TILE_PAGES, "charts", "tactics", "finance")))
     return out
 
 
@@ -2425,7 +2610,41 @@ def write_match(tmp, save_dir, date, players, divs, uid, reuse=None):
     return f"match/{date} ({', '.join(counts)})"
 
 
-def import_save(save, config, save_file=None, match=True):
+def write_finance(tmp, save_dir, date, clubs, uid, managed, rate):
+    """finance/<date>/: every club's monthly money rows (finance.csv.gz) and sponsorship contracts (sponsorships.csv.gz), with the club's
+    short name (the managed club under save.toml's name, as in world/) and money x money_rate; stadium.json: the managed club's home
+    ground, when fmsave_read.py found one. fmsave only keeps a series for the clubs of the league nations the save tracks."""
+    import gzip
+    f = tmp / "finance"
+    if not (f / "finance.csv").exists():
+        return ""
+    out = save_dir / "finance" / date
+    out.mkdir(parents=True, exist_ok=True)
+    name = lambda r: managed if r["club_uid"] == uid else clubs[r["club_uid"]]["short_name"] if r["club_uid"] in clubs else r["club_name"]
+    money_cols = ["balance", "transfer_budget_remaining", "wage_budget_weekly", "wage_payroll_weekly", "income_excluding_transfers", "net_transfers",
+                  "wage_bill", "net", "expenditure_excluding_transfers", "total_income", "total_expenditure"]
+    conv = lambda v: round(float(v) * rate) if v not in ("", None) else ""
+    fin = read_csv(f / "finance.csv")
+    with gzip.open(out / "finance.csv.gz", "wt", newline="", encoding="utf-8", compresslevel=6) as g:
+        wr = csv.writer(g, lineterminator="\n")
+        wr.writerow(["club_uid", "club", "month", *money_cols])
+        wr.writerows([r["club_uid"], name(r), r["month"], *(conv(r[c]) for c in money_cols)] for r in fin)
+    sp = read_csv(f / "sponsorships.csv") if (f / "sponsorships.csv").exists() else []
+    with gzip.open(out / "sponsorships.csv.gz", "wt", newline="", encoding="utf-8", compresslevel=6) as g:
+        wr = csv.writer(g, lineterminator="\n")
+        wr.writerow(["club_uid", "club", "kind", "start", "end", "total_value", "annual_value"])
+        wr.writerows([r["club_uid"], name(r), f"Type {r['kind_raw']}" if r["kind"] == "UNKNOWN" else r["kind"].replace("_", " ").capitalize(),
+                      r["start"], r["end"], conv(r["total_value"]), conv(r["annual_value"])] for r in sp)
+    ground = next((r for r in read_csv(f / "stadium.csv") if r["club_uid"] == uid), None) if (f / "stadium.csv").exists() else None
+    stadium = out / "stadium.json"
+    if ground:
+        stadium.write_text(json.dumps({"capacity": int(ground["total_capacity"] or 0), "seated": int(ground["seated_capacity"] or 0)}), encoding="utf-8")
+    else:
+        stadium.unlink(missing_ok=True)
+    return f"finance/{date} ({len(fin)} months, {len(sp)} sponsorships{', ground' if ground else ''})"
+
+
+def import_save(save, config, save_file=None, match=True, finance=True):
     """Read the FM save file with fmsave. The managed club's players and staff become a squad screen and a staff screen
     would (obs/<date>_<club>-save_{outfield,gk}.csv, staff/<date>_<club>-save.csv); every player in the game goes to
     world/<date>.csv.gz for the players page. All dated the game date."""
@@ -2454,6 +2673,8 @@ def import_save(save, config, save_file=None, match=True):
         shutil.copyfile(path, copy)
         prior = sorted(d for d in (save_dir / "match").glob("*") if (d / "player_season_history.csv.gz").exists()) if (save_dir / "match").is_dir() else []
         flags = ["--no-match"] if not match else [f"--reuse-history={prior[-1].name}"] if prior else []  # last season's history doesn't change
+        if not finance:
+            flags.append("--no-finance")
         r = subprocess.run([*cmd, "-I", str(ROOT / "fmsave_read.py"), str(copy), str(tmp), *flags], capture_output=True, text=True, encoding="utf-8")
         if r.returncode:
             raise SystemExit(f"Reading the save failed:\n{r.stderr.strip()[-2000:]}")
@@ -2485,6 +2706,7 @@ def import_save(save, config, save_file=None, match=True):
         (save_dir / "world").mkdir(exist_ok=True)
         staff_note = write_staff_world(tmp, save_dir, date, clubs, nations, rate, words)
         match_note = write_match(tmp, save_dir, date, players, divs, uid, prior[-1] if prior and json.loads((tmp / "reused_history.json").read_text()) else None) if match else ""
+        finance_note = write_finance(tmp, save_dir, date, clubs, club["club_uid"], managed, rate) if finance else ""
 
     uid = club["club_uid"]
     rating = lambda p: f"{season[p['uid']][2] / season[p['uid']][1]:.2f}" if season.get(p["uid"], [0, 0])[1] else ""
@@ -2559,7 +2781,7 @@ def import_save(save, config, save_file=None, match=True):
         wr.writerow([*WORLD_META, *map(fm_name, attrs)])
         wr.writerows(rows)
     written.append(f"world/{out.name} ({len(rows)}{f'; {nameless} without a name left out' if nameless else ''})")
-    written += [x for x in (staff_note, match_note) if x]
+    written += [x for x in (staff_note, match_note, finance_note) if x]
     for db, names in unnamed.items():
         print(f"League {db} ({', '.join(names)}, …) has no code: add it to leagues/divisions.toml's [divisions]")
 
@@ -2598,7 +2820,7 @@ def watch(save, config, args):
                 continue
             print(f"{time.strftime('%H:%M:%S')}  {path.name} changed: updating…")
             try:
-                import_save(save, config, args.file, not args.no_match)
+                import_save(save, config, args.file, not args.no_match, not args.no_finance)
                 cfg, pages, extras = build(save)
                 out = write_pages(save, config, cfg, pages, extras)
                 print(f"{time.strftime('%H:%M:%S')}  Done: {out}. Watching again.")
@@ -2639,9 +2861,11 @@ def main():
     ip = sub.add_parser("import", help="read the managed club's players and staff from the save file with fmsave, then score")
     ip.add_argument("--file", help="the .fm save file, if not save.toml's save_file")
     ip.add_argument("--no-match", action="store_true", help="skip the match data (match/<date>/): quicker")
+    ip.add_argument("--no-finance", action="store_true", help="skip the finance data (finance/<date>/)")
     wp = sub.add_parser("watch", help="keep watching the save file: import and rebuild each time FM saves (Ctrl+C to stop)")
     wp.add_argument("--file", help="the .fm save file, if not save.toml's save_file")
     wp.add_argument("--no-match", action="store_true", help="skip the match data: quicker")
+    wp.add_argument("--no-finance", action="store_true", help="skip the finance data")
     args = ap.parse_args()
     for stream in (sys.stdout, sys.stderr):  # a Windows console can't print every name (ğ): don't stop for that
         if hasattr(stream, "reconfigure"):
@@ -2658,7 +2882,7 @@ def main():
     if args.command == "watch":
         return watch(save, config, args)
     if args.command == "import":
-        import_save(save, config, args.file, not args.no_match)
+        import_save(save, config, args.file, not args.no_match, not args.no_finance)
     cfg, pages, extras = build(save)
     out = write_pages(save, config, cfg, pages, extras)
     if args.open:

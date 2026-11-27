@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>
+__THEME__
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
+  @media (max-width: 900px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+  .tile { margin-bottom: 12px; overflow-x: auto; }
+  .grid .tile { margin-bottom: 0; }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  th, td { padding: 4px 8px; white-space: nowrap; text-align: right; }
+  th { color: var(--dim); font-weight: 600; border-bottom: 1px solid var(--line); }
+  tbody td { border-bottom: 1px solid #262a3c; }
+  th:first-child, td:first-child, td.l, th.l { text-align: left; }
+  tr.me td { background: color-mix(in srgb, var(--orange) 14%, transparent); }
+  tr.me td:first-child { color: var(--orange); font-weight: 700; }
+  .unc { border-bottom: 1px dotted var(--yellow); cursor: help; } .unc::after { content: " ?"; color: var(--yellow); }
+  .banner { border: 1px solid var(--yellow); border-radius: 8px; padding: 6px 10px; margin-bottom: 12px; color: var(--fg); }
+  .banner b { color: var(--yellow); }
+  .notes { margin: 0; padding-left: 18px; } .notes li { margin: 5px 0; }
+  .notes li.warn::marker { color: var(--red); content: "▲ "; } .notes li.ok::marker { color: var(--green); content: "● "; } .notes li.info::marker { color: var(--yellow); content: "? "; }
+  .neg { color: var(--red); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .chip { border: 1px solid var(--line); border-radius: 999px; padding: 1px 10px; color: var(--dim); } .chip b { color: var(--fg); font-weight: 600; }
+  .legend { display: flex; flex-wrap: wrap; gap: 12px; color: var(--dim); font-size: 12px; margin: 4px 0; } .legend i { display: inline-block; width: 14px; height: 3px; margin-right: 5px; vertical-align: 3px; }
+  svg { display: block; width: 100%; overflow: visible; }
+  svg text { fill: var(--dim); font-size: 11px; } svg line.g { stroke: var(--line); } svg path { fill: none; stroke-width: 2; }
+  #help { display: none; position: fixed; inset: 0; background: #16161ee6; align-items: center; justify-content: center; z-index: 10; }
+  #help.show { display: flex; } #help .tile { width: min(520px, calc(100vw - 32px)); }
+  #help td { text-align: left; white-space: normal; } #help td:first-child { color: var(--cyan); white-space: nowrap; }
+  .helphint { color: var(--dim); text-decoration: none; white-space: nowrap; margin-left: auto; } .helphint b { color: var(--fg); font-weight: normal; }
+</style>
+</head>
+<body>
+<div class="bar">
+  <span class="pages">__NAV__</span>
+  <a class="helphint" href="#" id="helphint"><b>?</b> keys</a>
+</div>
+<div id="app"></div>
+<div id="help" role="dialog" aria-modal="true" aria-label="keyboard shortcuts"><div class="tile">
+  <div class="ttitle">keyboard shortcuts</div>
+  <table>
+    <tr><td><b>1</b> … <b>9</b></td><td>__PAGELIST__</td></tr>
+    <tr><td><b>?</b> / <b>esc</b></td><td>show / hide this</td></tr>
+  </table>
+</div></div>
+<script>
+const T = __DATA__, SITE = __SITE__, CUR = SITE.currency || "";
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const app = document.getElementById("app"), help = document.getElementById("help");
+const money = v => { if (v == null) return "–"; const a = Math.abs(v), t = a >= 999950 ? (a / 1e6).toFixed(2).replace(/\.?0+$/, "") + "M" : a >= 1e3 ? (a / 1e3).toFixed(1).replace(/\.0$/, "") + "K" : Math.round(a); return (v < 0 ? "−" : "") + CUR + t; };
+const mc = v => `<span class="${v < 0 ? "neg" : ""}">${money(v)}</span>`;
+const pct = v => v == null ? "–" : v.toFixed(0) + "%";
+const UNC = "fmsave labels this field unconfirmed: check it against FM's finance screen";
+const u = label => `<span class="unc" title="${UNC}">${label}</span>`;
+
+function render() {
+  if (!T || T.error) {
+    app.innerHTML = `<div class="tile"><div class="ttitle">No finance data: run import</div><div class="sub">${T ? esc(T.error) : "The finance page reads finance/&lt;date&gt;/ in the save's folder, which <b>score.py import</b> (update.bat) writes from the save file. (Skipped when the import ran with --no-finance.)"}</div></div>`;
+    return;
+  }
+  const b = T.budget;
+  app.innerHTML = `
+    <div class="banner"><b>Check before trusting:</b> fmsave labels these fields unconfirmed: check one month against FM's finance screen. Fields marked <span class="unc" title="${UNC}">like this</span> are unconfirmed (income, expenditure, wage bill, net transfers); balance, net, the wage and transfer budgets and payroll are verified. The last month shown is the month before the game date's month (${esc(T.lastMonth)}, game date ${esc(T.date)}).</div>
+    <div class="tile"><div class="ttitle">${esc(T.managed)} · money notes</div>
+      <div class="chips"><span class="chip">compared with <b>${esc(T.peerLabel)}</b></span><span class="chip">game date <b>${esc(T.date)}</b></span>${T.ground ? `<span class="chip">ground capacity <b>${T.ground.capacity.toLocaleString("en")}</b>${T.ground.seated ? ` (${T.ground.seated.toLocaleString("en")} seated)` : ""}</span>` : ""}</div>
+      <ul class="notes">${T.notes.map(n => `<li class="${n.level}">${esc(n.text)}</li>`).join("")}</ul></div>
+    <div class="grid">
+      <div class="tile"><div class="ttitle">${u("Income")} and ${u("expenditure")} per month</div><div class="sub">Excluding transfers. Solid = ${esc(T.managed)}, dashed = median of the other clubs in the comparison.</div>
+        <div class="legend"><span><i style="background:var(--green)"></i>income</span><span><i style="background:var(--red)"></i>expenditure</span></div><div id="ie"></div></div>
+      <div class="tile"><div class="ttitle">Balance at the end of each month</div><div class="sub">Verified field. Bars under the line: the month's net (verified).</div><div id="bal"></div></div>
+    </div>
+    <div class="tile"><div class="ttitle">Seasons</div><div class="sub">Sums of the monthly rows, in months fmsave has. Wages as a share of income excluding transfers; rank 1 = the lowest share in the comparison.</div>${seasons()}</div>
+    <div class="grid">
+      <div class="tile"><div class="ttitle">Wage and transfer budget</div><div class="sub">Verified. FM's screen shows these as the weekly figure × 52.</div>
+        <table><thead><tr><th class="l"></th><th>per week</th><th>per year (×52)</th></tr></thead><tbody>
+        <tr><td class="l">Wage budget</td><td>${money(b.wageBudget)}</td><td>${money(b.wageBudget == null ? null : b.wageBudget * 52)}</td></tr>
+        <tr><td class="l">Payroll</td><td>${money(b.payroll)}</td><td>${money(b.payroll == null ? null : b.payroll * 52)}</td></tr>
+        <tr><td class="l">Room</td><td>${mc(b.headroom)}</td><td>${mc(b.headroom == null ? null : b.headroom * 52)}</td></tr></tbody></table>
+        <div class="chips"><span class="chip">transfer budget remaining <b>${money(b.transferRemaining)}</b></span><span class="chip">balance <b>${money(b.balance)}</b></span></div></div>
+      <div class="tile"><div class="ttitle">Sponsorships</div><div class="sub">Running contracts at the game date. Orange: ends within 365 days. Annual total ${money(T.spTotal)}; ${T.spMedian == null ? "no comparison clubs" : `median of the comparison ${money(T.spMedian)}`}${T.spSimilar == null ? "" : `; clubs of similar reputation ${money(T.spSimilar)}`}.</div>${sponsors()}</div>
+    </div>
+    <div class="tile"><div class="ttitle">League comparison · latest season so far</div><div class="sub">Sorted by wage share, lowest first. ${esc(T.peerLabel)}.</div>${league()}</div>`;
+  chartIE(); chartBal();
+}
+
+function seasons() {
+  if (!T.seasons.length) return `<div class="sub">No rows.</div>`;
+  const rows = [["Total income", s => s.totalIncome, 1], ["Income excl. transfers", s => s.income, 1], ["Total expenditure", s => s.totalExpenditure, 1], ["Expenditure excl. transfers", s => s.expenditure, 1],
+    ["Wage bill", s => s.wages, 1], ["Net transfers (+ = spend)", s => s.transfers, 1], ["Net (verified)", s => s.net, 0]];
+  return `<table><thead><tr><th class="l"></th>${T.seasons.map(s => `<th>${esc(s.label)}</th>`).join("")}</tr></thead><tbody>
+    ${rows.map(([l, f, un]) => `<tr><td class="l">${un ? u(l) : l}</td>${T.seasons.map(s => `<td>${mc(f(s))}</td>`).join("")}</tr>`).join("")}
+    <tr><td class="l">${u("Wages % of income")}</td>${T.seasons.map(s => `<td>${pct(s.wagePct)}</td>`).join("")}</tr>
+    <tr><td class="l">Division median</td>${T.seasons.map(s => `<td>${pct(s.medWagePct)}</td>`).join("")}</tr>
+    <tr><td class="l">Rank of ${T.seasons[0].nWagePct}</td>${T.seasons.map(s => `<td>${s.rankWagePct ?? "–"}${s.rankWagePct ? " / " + s.nWagePct : ""}</td>`).join("")}</tr></tbody></table>`;
+}
+
+function sponsors() {
+  if (!T.sponsors.length) return `<div class="sub">No running contracts.</div>`;
+  return `<table><thead><tr><th class="l">Kind</th><th>per year</th><th>start</th><th>end</th><th>days left</th></tr></thead><tbody>${T.sponsors.map(s =>
+    `<tr style="${s.expiring ? "color:var(--orange)" : ""}"><td class="l">${esc(s.kind)}</td><td>${money(s.annual)}</td><td>${esc(s.start)}</td><td>${esc(s.end)}</td><td>${s.days}</td></tr>`).join("")}
+    <tr><td class="l"><b>Total</b></td><td><b>${money(T.spTotal)}</b></td><td></td><td></td><td></td></tr></tbody></table>`;
+}
+
+function league() {
+  return `<table><thead><tr><th class="l">Club</th><th>months</th><th>${u("income")}</th><th>${u("expenditure")}</th><th>${u("wage bill")}</th><th>${u("wages %")}</th><th>net</th><th>balance</th><th>wage budget /wk</th><th>payroll /wk</th><th>sponsors /yr</th></tr></thead><tbody>
+    ${T.table.map(r => `<tr class="${r.me ? "me" : ""}"><td>${esc(r.club)}</td><td>${r.n}</td><td>${money(r.income)}</td><td>${money(r.expenditure)}</td><td>${money(r.wages)}</td><td>${pct(r.wagePct)}</td><td>${mc(r.net)}</td><td>${mc(r.balance)}</td><td>${money(r.wageBudget)}</td><td>${money(r.payroll)}</td><td>${r.sponsors == null ? "–" : money(r.sponsors)}</td></tr>`).join("")}</tbody></table>`;
+}
+
+function frame(box, series, bars) {
+  const W = Math.round(box.clientWidth) || 460, H = Math.round(Math.min(300, W * 0.6)), L = 54, R = 8, Tp = 10, B = 24;
+  const vals = series.flatMap(s => s.v).concat(bars || []).filter(v => v != null);
+  let lo = Math.min(0, ...vals), hi = Math.max(0, ...vals);
+  if (hi === lo) hi = lo + 1;
+  const n = T.months.length, X = i => L + (n < 2 ? 0 : i / (n - 1)) * (W - L - R), Y = v => Tp + (hi - v) / (hi - lo) * (H - Tp - B);
+  const ticks = Array.from({ length: 5 }, (_, i) => lo + (hi - lo) * i / 4);
+  const step = Math.max(1, Math.ceil(n / Math.max(2, Math.floor((W - L) / 56))));
+  let svg = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img">`;
+  svg += ticks.map(t => `<line class="g" x1="${L}" x2="${W - R}" y1="${Y(t)}" y2="${Y(t)}"/><text x="${L - 4}" y="${Y(t) + 4}" text-anchor="end">${money(t)}</text>`).join("");
+  svg += T.months.map((m, i) => (i % step === 0 && n - 1 - i >= step * 0.6) || i === n - 1 ? `<text x="${X(i)}" y="${H - 6}" text-anchor="middle">${esc(m.m)}</text>` : "").join("");
+  if (bars) {
+    const bw = Math.max(2, (W - L - R) / Math.max(n, 1) * 0.6);
+    svg += T.months.map((m, i) => m.net == null ? "" : `<rect x="${X(i) - bw / 2}" y="${Math.min(Y(0), Y(m.net))}" width="${bw}" height="${Math.max(1, Math.abs(Y(m.net) - Y(0)))}" fill="var(--${m.net < 0 ? "red" : "green"})" fill-opacity=".45"><title>${esc(m.m)} net ${money(m.net)}</title></rect>`).join("");
+  }
+  for (const s of series) {
+    let d = "", pen = false;
+    s.v.forEach((v, i) => { if (v == null) { pen = false; return; } d += `${pen ? "L" : "M"}${X(i).toFixed(1)} ${Y(v).toFixed(1)}`; pen = true; });
+    svg += `<path d="${d}" stroke="var(--${s.c})" ${s.dash ? 'stroke-dasharray="5 4" stroke-opacity=".7"' : ""}/>`;
+    if (!s.dash) svg += s.v.map((v, i) => v == null ? "" : `<circle cx="${X(i)}" cy="${Y(v)}" r="2.5" fill="var(--${s.c})"><title>${esc(T.months[i].m)}: ${money(v)}</title></circle>`).join("");
+  }
+  box.innerHTML = svg + "</svg>";
+}
+const chartIE = () => frame(document.getElementById("ie"), [{ v: T.months.map(m => m.inc), c: "green" }, { v: T.months.map(m => m.exp), c: "red" },
+  { v: T.months.map(m => m.pinc), c: "green", dash: 1 }, { v: T.months.map(m => m.pexp), c: "red", dash: 1 }]);
+const chartBal = () => frame(document.getElementById("bal"), [{ v: T.months.map(m => m.bal), c: "blue" }], T.months.map(m => m.net));
+
+let rz = 0;
+window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { if (T && !T.error) { chartIE(); chartBal(); } }, 100); });
+document.addEventListener("keydown", e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === "?") { help.classList.toggle("show"); e.preventDefault(); return; }
+  if (help.classList.contains("show")) { if (e.key === "Escape") help.classList.remove("show"); return; }
+  if (SITE.pages[e.key] && SITE.pages[e.key] !== "finance") location.href = SITE.pages[e.key] + ".html";
+});
+help.addEventListener("click", e => { if (e.target === help) help.classList.remove("show"); });
+document.getElementById("helphint").addEventListener("click", e => { e.preventDefault(); help.classList.add("show"); });
+render();
+</script>
+</body>
+</html>
