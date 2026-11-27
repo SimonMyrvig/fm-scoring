@@ -191,19 +191,21 @@ Press the number keys to move between pages, and **?** on any page for its keybo
 
 | Key | Page | What's on it |
 |---|---|---|
-| 1 | Your squad | Every player at your club, scored for each position |
-| 2 | Players | Every player in the game, from your save file (or every other player you've screenshotted). Toggles narrow it to likely signings |
-| 3 | Latest | Just the players from your latest screenshots. If you only use your save file, it shows how your squad's attributes have changed lately |
-| 4 | Staff | Every staff member you've screenshotted, scored for each job |
-| 5 | Latest staff | Just the staff from your latest staff screenshots (or your own club's staff, if you only use your save file) |
-| 6 | Charts | Your squad against a whole league: scores, key attributes and ratings |
-| 7 | Best XI | Your best team for your tactic, who covers each spot, and players you could sell |
-| 8 | Targets | Players who would improve each spot in your team, young talents, and staff who would beat yours. Press **a** for free agents only, **e** for free agents and players on their last six months of contract |
-| 9 | Search | Minimum attributes to put into FM's player and staff searches to find better ones |
-| 0 | Tactics | How your team is playing, from your save's match data: chances created and conceded, recent matches, how you compare with the league, and who is over- or under-performing |
+| 1 | Your squad | Every player at your club, scored for each position, with their CA and PA, and contracts running out |
+| 2 | Best XI | Your best team for your tactic, who covers each spot, and players you could sell |
+| 3 | Tactics | How your team is playing, from your save's match data: form over the season, chances created and conceded, home and away, results against the top, middle and bottom of the table, points against expected points, where you rank in the league, and who is over- or under-performing |
+| 4 | Development | Your young players' pathway, players out on loan, who is improving and who is declining |
+| 5 | Signings | Players who would improve each spot in your team, and young talents. Press **a** for free agents only, **e** for free agents and players on their last six months of contract |
+| 6 | Players | Every player in the game, from your save file (or every other player you've screenshotted). Toggles narrow it to likely signings. At the bottom: minimum attributes to put into FM's player search |
+| 7 | Staff | Every staff member, scored for each job, staff who would beat yours, and minimums for FM's staff search |
+| 8 | Charts | Your squad against a whole league: scores, key attributes and ratings |
+| 9 | Finance | Your club's money from your save: income against spending, balance, wages as a share of income against your league, budgets, sponsorships, and what to watch |
 
-Click a column heading to sort by it, and double-click a player to see their history. Type in the box at the top
-to filter: for example, `age<=21 best=CB` shows centre-backs aged 21 and under.
+If you've added screenshots, **Latest** and **Latest staff** links appear at the end of the menu: just the players and staff from your latest screenshots.
+
+Click any column heading in any table to sort by it (click again to reverse). Double-click a player (or press Enter) to see their history:
+attributes, CA and PA over time, and season stats. Press **d** on one player, then open another, to compare the two side by side.
+Type in the box at the top to filter: for example, `age<=21 best=CB` shows centre-backs aged 21 and under, `pa>=140` players with a PA of 140 or more.
 
 To open the pages yourself, ask your assistant to "open my squad page".
 
