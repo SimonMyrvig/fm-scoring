@@ -2281,6 +2281,7 @@ def write_pages(save, config, cfg, pages, extras=None):
     site = dumps({"pages": {keys[p]: p for p in PAGES}, "tiles": list(TILE_PAGES), "currency": config.get("currency", "£"),
                   "gameDate": max(dates, default=None)})  # the latest game date: the history overlay's "years ago"
     theme = (ROOT / "theme.css").read_text(encoding="utf-8")
+    sort_js = "<script>\n" + (ROOT / "sort.js").read_text(encoding="utf-8") + "</script>"  # click-a-header sorting, every page
     w = load_toml(ROOT / "weights" / f"{cfg['weights']}.toml")
     weights = dumps({"GK": w["gk"], **w["outfield"], **w.get("staff", {})})  # for the history overlay
     win = dumps({a: [round(curve_value(pts, x), 2) for x in range(1, 19)]  # %win by level 1–18: the overlay's breakdown
@@ -2293,7 +2294,7 @@ def write_pages(save, config, cfg, pages, extras=None):
         nav += "".join(f'<a class="extra" href="{p}.html"{on if p == page else ""}>{labels[p]}</a>' for p in EXTRA_PAGES if p in shown or p == page)
         data = dumps(round_chart(data) if page == "charts" else data).replace("</", "<\\/")  # a "</script>" in a name can't end the script
         template = (ROOT / {"charts": "charts.html", "tactics": "tactics.html", "finance": "finance.html"}.get(page, "template.html")).read_text(encoding="utf-8")
-        page_html = (template.replace("__THEME__", theme).replace("__NAV__", nav)
+        page_html = (template.replace("__THEME__", theme).replace("__SORT__", sort_js).replace("__NAV__", nav)
                      .replace("__TITLE__", f"{home} · {labels[page]}").replace("__SAVE__", save)
                      .replace("__HOME__", home).replace("__PAGE__", page).replace("__SITE__", site)
                      .replace("__BATCHES__", dumps(batches[0] if batches else []))

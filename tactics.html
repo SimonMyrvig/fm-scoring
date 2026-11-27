@@ -78,7 +78,7 @@ function render() {
       <div class="tile"><div class="ttitle">Chances for and against</div><div class="sub">xG for per match (right = more) against xG against (up = fewer). Top right is best.</div><div id="scatter"></div></div>
       <div class="tile"><div class="ttitle">Recent matches</div><div class="sub">League and cup, newest first. xG when the match's stats were kept.</div>${recent()}</div>
     </div>
-    <div class="tile"><div class="ttitle">League comparison · ${esc(S.label)}</div><div class="sub">Per match. Green = among the best in the league for that number, red = among the worst (no colour where neither is better). Faded: clubs no longer in the league.</div><table id="metrics">${metrics(S)}</table></div>
+    <div class="tile"><div class="ttitle">League comparison · ${esc(S.label)}</div><div class="sub">Per match. Green = among the best in the league for that number, red = among the worst (no colour where neither is better). Faded: clubs no longer in the league.</div><table id="metrics" data-nosort>${metrics(S)}</table></div>
     <div class="grid">
       <div class="tile"><div class="ttitle">Your starters against their position</div><div class="sub">Your best XI, per 90 minutes, against the league's players at the same position (small number = league average). Green = well above average, red = well below. Coloured from ${T.min.now} minutes this season, ${T.min.last} last season; faded under ${T.reliable}. Defensive actions are per 50% of the opponents' possession and on-ball volume per 50% of the team's own, for them and the league alike (marked ⁎), so a low-possession side isn't flattered or undersold.</div>${starters()}</div>
       <div class="tile"><div class="ttitle">Over- and under-performers · ${esc(S.label)}</div><div class="sub">Squad players with ${T.perfMin}+ minutes (faded under ${T.reliable}). Goals against xG; rating against what players with the same attribute score usually get, ${T.perfSrc[S.year] ? `scored on their attributes of ${esc(T.perfSrc[S.year])}` : "<b>no expected rating</b>: no world file from within this season or soon after it"}.</div>${perf(S)}</div>
@@ -177,5 +177,5 @@ help.addEventListener("click", e => { if (e.target === help) help.classList.remo
 document.getElementById("helphint").addEventListener("click", e => { e.preventDefault(); help.classList.add("show"); });
 render();
 </script>
-</body>
+__SORT__</body>
 </html>
