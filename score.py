@@ -538,8 +538,8 @@ def world_page(save_dir, w, managed, xi=None):
         ca = int(r["ca"])
         if ca >= bar - WORLD_CA_MARGIN:
             return True
-        if not r["club"]:
-            return ca >= bar - WORLD_FREE_CA_MARGIN
+        if not r["club"] and ca >= bar - WORLD_FREE_CA_MARGIN:
+            return True
         return bool(r["age"]) and int(r["age"]) <= YOUNG_AGE and bool(r.get("pa")) and int(r["pa"]) >= bar - WORLD_PA_MARGIN
 
     out = [[int(r["uid"]), r["name"], clubs.setdefault(r["club"], len(clubs)), divs.setdefault(r["div"], len(divs)), r["nat"],
@@ -1549,7 +1549,7 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
 
     def match_stats(f):  # (home row, away row), or None when the match's stats weren't kept
         rows = stats.get((f["competition_id"], f["home_team_id"], f["away_team_id"], f["date"]))
-        if rows and f["home_team_id"] in rows and f["away_team_id"] in rows and fnum(rows[f["home_team_id"]].get("expected_goals")) is not None:
+        if rows and f["home_team_id"] in rows and f["away_team_id"] in rows and fnum(rows[f["home_team_id"]].get("expected_goals")) is not None and fnum(rows[f["away_team_id"]].get("expected_goals")) is not None:
             return rows[f["home_team_id"]], rows[f["away_team_id"]]
         return None
 
@@ -1701,7 +1701,7 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
         pool = pools.get(s["year"], {})
         wf = season_world(s["year"])
         perf_src[s["year"]] = wf.name[:10] if wf else None
-        y_attrs, y_rows = read_world(wf) if wf else ([], [])
+        y_attrs, y_rows = (read_world(wf) if wf == files[-1] else read_world.__wrapped__(wf)) if wf else ([], [])
         y_uid = by_uid if wf == files[-1] else {r["uid"]: r for r in y_rows}
         pts = [(best_score(y_uid[u], y_attrs), a["rating"], bool(y_uid[u]["keeper"])) for u, a in pool.items()
                if u in y_uid and a["rating"] and (a["minutes"] or 0) >= TACTICS_RELIABLE]
@@ -1827,7 +1827,7 @@ def contract_alerts(save_dir, managed, squad_rows, xi=None):
         return []
     out.sort(key=lambda x: (x["months"], x["name"]))
     return [{"kind": "contracts", "pos": "Contracts running out", "n": len(out), "rows": out,
-             "sub": f"contracts ending within 12 months of the latest save, soonest first; hints against the XI's CA bar ({bar})"}]
+             "sub": f"contracts ending within 12 months of the latest save, soonest first; hints against the XI's CA bar" + (f" ({bar})" if bar is not None else "")}]
 
 
 def squad_world_info(save_dir, managed, rows):
@@ -1896,7 +1896,7 @@ def loan_tiles(save_dir, managed, youth):
             verdict = "check"
         tile_rows.append({"name": r["name"], "age": num(r.get("age")), "ca": ca, "pa": pa, "club": r["club"], "div": r.get("div") or "",
                           "mins": mins, "rating": float(r["rating"]) if r.get("rating") else None, "change": change,
-                          "since": f"since {start}" if first else f"since {start}" if start != game else "this import", "contract": r.get("contract_end") or None,
+                          "since": f"at least since {start}" if first else f"since {start}" if start != game else "this import", "contract": r.get("contract_end") or None,
                           "verdict": verdict})
     tile_rows.sort(key=lambda x: -(x["pa"] or 0))
     tiles = []
@@ -1991,7 +1991,7 @@ def _trend_rows(save_dir, w, managed, squad):
                          "cdays": (datetime.date.fromisoformat(r["contract_end"]) - now).days if r.get("contract_end") else None,
                          "_pos": r.get("positions") or None, "_a": a}
     for ref, k in refs.items():
-        attrs_old, old = read_world(ref)
+        attrs_old, old = read_world(ref) if ref == files[-1] else read_world.__wrapped__(ref)  # older files aren't kept in the cache
         for r in old:
             o = out.get(r["uid"]) if r["uid"] in uids else None
             if o is None:
@@ -2007,7 +2007,7 @@ def _trend_rows(save_dir, w, managed, squad):
     for k, ca_ref in ca_refs.items():  # the window's file has no CA: CA from the oldest later file that has
         if ca_ref is None or ca_ref in refs:
             continue
-        for r in read_world(ca_ref)[1]:
+        for r in read_world.__wrapped__(ca_ref)[1]:
             o = out.get(r["uid"]) if r["uid"] in uids else None
             if o is not None and o.get(k) and r.get("ca") and o["ca"] is not None:
                 o[k]["ca"] = o["ca"] - int(r["ca"])
@@ -2230,13 +2230,15 @@ def finance_page(save_dir, managed, currency="£"):
     notes.append({"level": "warn" if tot < 0 else "ok", "text": f"Net over the last {len(rec)} months ({rec[0]['month'][:7]} to {rec[-1]['month'][:7]}): {m(tot)}" + (" (spending more than it earns, transfers included)." if tot < 0 else ".")})
     bals = [x["bal"] for x in months if x["bal"] is not None]
     run = 0
-    while run < len(bals) - 1 and bals[-1 - run] < bals[-2 - run]:
+    while bals and run < len(bals) - 1 and bals[-1 - run] < bals[-2 - run]:
         run += 1
-    if run >= FIN_FALL_MONTHS:
+    if not bals:
+        pass  # no balance recorded
+    elif run >= FIN_FALL_MONTHS:
         notes.append({"level": "warn", "text": f"Balance has fallen {run} months running: {m(bals[-1 - run])} to {m(bals[-1])}."})
     else:
         notes.append({"level": "ok", "text": f"Balance {m(bals[-1])}; it has fallen {run} month{'s' if run != 1 else ''} running (note at {FIN_FALL_MONTHS}+)."})
-    if bals[-1] < 0:
+    if bals and bals[-1] < 0:
         notes.append({"level": "warn", "text": f"Balance is negative: {m(bals[-1])}."})
     if budget["headroom"] is not None:
         if budget["headroom"] < 0:
@@ -2423,13 +2425,13 @@ def write_pages(save, config, cfg, pages, extras=None):
                      .replace("__TITLE__", f"{home} · {labels[page]}").replace("__SAVE__", save)
                      .replace("__HOME__", home).replace("__PAGE__", page).replace("__SITE__", site)
                      .replace("__BATCHES__", dumps(batches[0] if batches else []))
-                     .replace("__PAGELIST__", html.escape(pagelist))
+                     .replace("__PAGELIST__", pagelist)  # labels are escaped already
                      .replace("__EXTRAS__", dumps(extras.get(page, {})).replace("</", "<\\/"))
                      .replace("__COLS__", dumps(columns)).replace("__WEIGHTS__", weights).replace("__WIN__", win).replace("__PTS__", pts).replace("__DATA__", data))
         (out / f"{page}.html").write_text(page_html, encoding="utf-8")
     write_world_history(save, out)
     write_player_stats(save, out)
-    print(f"[{save}] out/{save}/: " + ", ".join(f"{p} ({world_count(d) if isinstance(d, dict) and "total" in d else len(d["rows"]) if isinstance(d, dict) else sum(0 in r.get('batches', [0]) for r in d)})" for p, (_, d, *_) in pages.items()
+    print(f"[{save}] out/{save}/: " + ", ".join(f"{p} ({world_count(d) if isinstance(d, dict) and 'total' in d else len(d['rows']) if isinstance(d, dict) else sum(0 in r.get('batches', [0]) for r in d)})" for p, (_, d, *_) in pages.items()
                                                  if p not in (*TILE_PAGES, "charts", "tactics", "finance")))
     return out
 

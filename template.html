@@ -937,7 +937,7 @@ TILE_RENDER.loans = f => `<div class="tile xi"><div class="ttitle">${esc(f.pos)}
     <tbody>${f.rows.map(c => `<tr><td>${esc(c.name)}${abilTag(c)}</td><td class="num">${c.age ?? "–"}</td><td class="wrap">${esc(c.club)} <span class="sub">${esc(c.div)}</span></td>
       <td class="num">${c.mins ?? "–"}</td><td class="num">${c.rating != null ? c.rating.toFixed(2) : "–"}</td>
       <td class="num ${c.change > 0 ? "t4" : c.change < 0 ? "t0" : "dim"}" title="${esc(c.since)}">${c.change == null ? "–" : (c.change > 0 ? "+" : "") + c.change} <span class="sub">${esc(c.since)}</span></td>
-      <td class="num">${cShort(c.contract)}</td><td class="${LOAN_CLASS[c.verdict]}">${esc(c.verdict)}</td></tr>`).join("")}</tbody></table></div>`;
+      <td class="num"${c.contract ? ` data-sort="${c.contract}"` : ""}>${cShort(c.contract)}</td><td class="${LOAN_CLASS[c.verdict]}">${esc(c.verdict)}</td></tr>`).join("")}</tbody></table></div>`;
 TILE_RENDER.loanCands = f => `<div class="tile xi"><div class="ttitle">${esc(f.pos)} <span class="sub">· ${f.n} players${f.n > f.rows.length ? `, best ${f.rows.length}` : ""}</span></div><div class="sub">${esc(f.sub)}</div><table>
     <thead><tr><th>Player <span class="sub">CA/PA</span></th><th class="num">Age</th><th>Best slot</th><th class="num" title="this season">Mins</th><th>Why</th></tr></thead>
     <tbody>${f.rows.map(c => `<tr><td>${esc(c.name)}${abilTag(c)}</td><td class="num">${c.age}</td><td>${c.slot ? esc(c.slot) : `<span class="dim">–</span>`}</td>
@@ -1007,7 +1007,7 @@ function xiMaybe(c) {  // the Maybe column: a free agent has no club to persuade
 const cShort = e => e ? MONTHS[+e.slice(5, 7) - 1] + " " + e.slice(2, 4) : "–";
 const warnTags = c => (c.warn || []).map(([t, tip]) => `<span class="warn" title="${esc(tip)}">⚠ ${esc(t)}</span>`).join("");
 const abilTag = c => c.ca != null ? `<span class="sub" title="current / potential ability, FM's 1–200"> ${c.ca}/${c.pa ?? "?"}</span>` : "";
-const contractCell = c => `<td class="num ${c.cdays != null && c.cdays <= 183 ? "t2" : ""}"${c.cend ? ` title="contract ends ${c.cend}"` : ""}>${cShort(c.cend)}${c.pre ? ` <span class="pre" title="contract ends within 6 months: he can sign a pre-contract with you, no fee">pre</span>` : ""}</td>`;
+const contractCell = c => `<td class="num ${c.cdays != null && c.cdays <= 183 ? "t2" : ""}"${c.cend ? ` data-sort="${c.cend}"` : ""}${c.cend ? ` title="contract ends ${c.cend}"` : ""}>${cShort(c.cend)}${c.pre ? ` <span class="pre" title="contract ends within 6 months: he can sign a pre-contract with you, no fee">pre</span>` : ""}</td>`;
 const askCell = c => `<td class="num${c.est != null && c.est > (c.wage || 0) ? "" : " dim"}" title="estimate: what a club of your reputation might pay him (not FM's number)">${c.est == null ? "–" : "~" + FMT.money(c.est)}</td>`;
 const candWho = c => `${xiWho(c)}${abilTag(c)}${warnTags(c)}`;
 function xiCandsTile(f) {
