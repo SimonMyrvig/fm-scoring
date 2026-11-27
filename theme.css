@@ -20,4 +20,9 @@
   #hint { display: none; align-items: center; gap: 10px; color: var(--dim); padding: 2px 4px 8px; }
   #hint button { font: inherit; color: var(--fg); background: transparent; border: 1px solid var(--line); border-radius: 999px; padding: 1px 12px; cursor: pointer; }
   .pages a.on { color: var(--desk); background: var(--blue); font-weight: 600; }
+  /* click-to-sort headers (sort.js); tables that sort themselves carry data-nosort */
+  table:not([data-nosort]) th { cursor: pointer; user-select: none; }
+  table:not([data-nosort]) th[data-sorted] { color: var(--cyan); }
+  table:not([data-nosort]) th[data-sorted="asc"]::after { content: " \25B2"; font-size: .7em; }
+  table:not([data-nosort]) th[data-sorted="desc"]::after { content: " \25BC"; font-size: .7em; }
   @media (max-width: 700px) { .bar { margin: -6px -6px 10px; padding: 6px; } .tile { padding: 10px; } }
