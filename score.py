@@ -1394,6 +1394,55 @@ def finishing_note(sh):
     return f"Best finisher: {part(best)}; worst: {worst['name']} {g} from {worst['xg']:.1f}."
 
 
+def poisson_xpts(xh, xa, cap=12):
+    """Expected points (home, away) of a match in which the teams score Poisson(xG) goals independently: 3 x P(win) + P(draw)."""
+    def pmf(m):
+        out, p = [], math.exp(-max(m, 1e-9))
+        for k in range(cap + 1):
+            out.append(p)
+            p *= m / (k + 1)
+        return out
+    ph, pa = pmf(xh), pmf(xa)
+    win = sum(ph[i] * pa[j] for i in range(cap + 1) for j in range(i))
+    lose = sum(ph[i] * pa[j] for j in range(cap + 1) for i in range(j))
+    draw = max(0.0, 1 - win - lose)  # the mass beyond `cap` goals counts as a draw: negligible
+    return 3 * win + draw, 3 * lose + draw
+
+
+def team_form(my_matches, standings, acc, me):
+    """The managed club's season for the tactics page: its league matches with stats in date order (`form`), the league averages
+    per team per match (`lg`) and the splits (home / away, and by the opponent's place in the final table: top, middle, bottom third)."""
+    my_matches = sorted(my_matches, key=lambda m: m["date"])
+    rank = {t["uid"]: i for i, t in enumerate(standings, 1)}
+    others = [t["uid"] for t in standings if t["uid"] != me]
+    k = len(others)
+    tier = {u: i * 3 // k for i, u in enumerate(others)} if k >= 3 else {}
+    for m in my_matches:
+        m["tier"] = tier.get(m["opp_uid"])
+        m["opp_rank"] = rank.get(m["opp_uid"])
+        del m["opp_uid"]
+
+    def line(label, ms, tip=""):
+        n = len(ms)
+        if not n:
+            return None
+        avg = lambda key: sum(m[key] for m in ms) / n
+        return {"label": label, "tip": tip, "n": n, "ppg": avg("pts"), "xpts": avg("xpts"), "xgf": avg("xgf"), "xga": avg("xga"), "gf": avg("gf"), "ga": avg("ga")}
+
+    def span(i):
+        rs = sorted(rank[u] for u in others if tier[u] == i)
+        return f"{ordinal(rs[0])}-{ordinal(rs[-1])}" if rs else ""
+    splits = [line("Home", [m for m in my_matches if m["home"]]), line("Away", [m for m in my_matches if not m["home"]])]
+    if tier:
+        splits += [line(f"{name} third", [m for m in my_matches if m["tier"] == i], f"opponents placed {span(i)} in the table (you excluded)")
+                   for i, name in enumerate(("Top", "Middle", "Bottom"))]
+    nt = sum(c["n"] for c in acc.values())
+    lg = {"xg": sum(c["xgf"] for c in acc.values()) / nt, "gf": sum(c["gf"] for c in acc.values()) / nt,
+          "poss": sum(c["poss"] for c in acc.values()) / max(1, sum(c["pn"] for c in acc.values())),
+          "ppg": sum(c["ptss"] for c in acc.values()) / nt} if nt else None
+    return {"form": my_matches, "lg": lg, "splits": [x for x in splits if x]}
+
+
 def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
     """The tactics page's data: how the managed club's team and starters compare with its league, from the latest
     match/<date>/ (written by `import`). None without it."""
@@ -1441,7 +1490,7 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
 
     seasons, poss_by_year = [], {}  # poss_by_year: {season: {club uid: mean league possession %}}
     for year in sorted({int(f["season_start_year"]) for f in league if played(f)}, reverse=True)[:3]:
-        acc, table = {}, {}
+        acc, table, my_matches = {}, {}, []
         for f in league:
             if int(f["season_start_year"]) != year or not played(f):
                 continue
@@ -1456,9 +1505,16 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
             if not ms:
                 continue
             h, a = ms
-            for uid, gf, gaa, x, o in ((f["home_club_uid"], hg, ag, h, a), (f["away_club_uid"], ag, hg, a, h)):
+            xph, xpa = poisson_xpts(fnum(h["expected_goals"]), fnum(a["expected_goals"]))
+            for uid, gf, gaa, x, o, xp in ((f["home_club_uid"], hg, ag, h, a, xph), (f["away_club_uid"], ag, hg, a, h, xpa)):
                 c = acc.setdefault(uid, Counter())
-                for k, v in (("n", 1), ("gf", gf), ("ga", gaa), ("xgf", fnum(x["expected_goals"])), ("xga", fnum(o["expected_goals"])),
+                pts_m = 3 if gf > gaa else 1 if gf == gaa else 0
+                if uid == me:
+                    opp = f["away_club_uid" if uid == f["home_club_uid"] else "home_club_uid"]
+                    my_matches.append({"date": f["date"], "home": uid == f["home_club_uid"], "opp_uid": opp, "opp": names.get(opp, opp), "gf": gf, "ga": gaa,
+                                       "xgf": round(fnum(x["expected_goals"]), 2), "xga": round(fnum(o["expected_goals"]), 2),
+                                       "poss": fnum(x["possession_percent"]), "pts": pts_m, "xpts": round(xp, 3)})
+                for k, v in (("xpts", xp), ("ptss", pts_m), ("n", 1), ("gf", gf), ("ga", gaa), ("xgf", fnum(x["expected_goals"])), ("xga", fnum(o["expected_goals"])),
                              ("sh", fnum(x["shots"])), ("sha", fnum(o["shots"])), ("sot", fnum(x["shots_on_target"])), ("poss", fnum(x["possession_percent"])),
                              ("pc", fnum(x["passes_completed"])), ("pa", fnum(x["passes_attempted"])), ("cross", fnum(x["crosses_attempted"])),
                              ("tkl", fnum(x["tackles_completed"])), ("corn", fnum(x["corners"])), ("pn", fnum(x["possession_percent"]) is not None)):
@@ -1473,10 +1529,11 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
                     "gxg": (c["gf"] - c["xgf"]) / n, "sh": c["sh"] / n, "sha": c["sha"] / n, "sot": c["sot"] / n, "xgs": c["xgf"] / c["sh"] if c["sh"] else None,
                     "poss": c["poss"] / n, "pass": 100 * c["pc"] / c["pa"] if c["pa"] else None, "cross": c["cross"] / n, "tkl": c["tkl"] / n, "corn": c["corn"] / n}
             clubs.append({"uid": uid, "name": names.get(uid, uid), "n": n, "now": uid in cur_clubs, "me": uid == me,
-                          "vals": {k: None if v is None else round(v, 4) for k, v in vals.items()}, "tot": {"gf": c["gf"], "xgf": round(c["xgf"], 2)}})
+                          "vals": {k: None if v is None else round(v, 4) for k, v in vals.items()}, "tot": {"gf": c["gf"], "xgf": round(c["xgf"], 2), "xpts": round(c["xpts"], 2), "pts": c["ptss"]}})
         standings = sorted(({"uid": u, "name": names.get(u, u), "me": u == me, **t, "pts": 3 * t["w"] + t["d"]} for u, t in table.items()),
                            key=lambda t: (-t["pts"], -(t["gf"] - t["ga"]), -t["gf"]))
-        seasons.append({"year": year, "label": season_label(year), "clubs": clubs, "table": standings})
+        seasons.append({"year": year, "label": season_label(year), "clubs": clubs, "table": standings,
+                        **team_form(my_matches, standings, acc, me)})
     if not seasons:
         return None
 
