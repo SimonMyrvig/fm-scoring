@@ -1,4 +1,4 @@
-# Player scoring weights for FM27, v2: fm27.toml's positions split into FB, CB, 6, wing, 10 and 9, weighted by hand
+# Player scoring weights for FM27, v2: fm27.toml's positions split into FB, CB, 6, wing, 10 and 9 (WB and 8 added since), weighted by hand
 # against harvestgreen22's FM27 attribute test (fm-arena thread 20925); worked out in fm27_positions.xlsx.
 # Needs Balance, Concentration, Agility, Natural Fitness and (FB, wing, 10) Crossing in the screenshot views.
 # Score = sum(attribute * weight) / sum(weights). Attributes not listed count as 0.
@@ -20,6 +20,25 @@ Strength = 2
 Tackling = 1
 Teamwork = 1
 "Work Rate" = 3
+
+# New, unvalidated: FB made more attacking (more Crossing, Dribbling, Stamina, Work Rate, Off The Ball; no Positioning, less Anticipation)
+[outfield.WB]
+Acceleration = 5
+Anticipation = 1
+Balance = 1
+Concentration = 1
+Crossing = 3
+Dribbling = 2
+"Jumping Reach" = 1
+"Natural Fitness" = 1
+"Off The Ball" = 2
+Pace = 5
+Passing = 1
+Stamina = 5
+Strength = 1
+Tackling = 1
+Teamwork = 1
+"Work Rate" = 4
 
 [outfield.CB]
 Acceleration = 5
@@ -52,6 +71,27 @@ Pace = 5
 Passing = 1
 Stamina = 4
 Strength = 1
+Teamwork = 1
+"Work Rate" = 3
+
+# New, unvalidated: a box-to-box central midfielder between 6 and 10 (more Passing, Decisions, Off The Ball, Tackling than 6)
+[outfield.8]
+Acceleration = 5
+Agility = 1
+Anticipation = 2
+Balance = 2
+Composure = 1
+Concentration = 1
+Decisions = 2
+Dribbling = 1
+"Jumping Reach" = 1
+"Natural Fitness" = 1
+"Off The Ball" = 2
+Pace = 5
+Passing = 2
+Stamina = 4
+Strength = 1
+Tackling = 1
 Teamwork = 1
 "Work Rate" = 3
 
@@ -455,3 +495,67 @@ Positioning         = [-0.19, -0.07, 0.07, 0.14]
 "Work Rate"         = [-0.16, -0.06, 0.06, 0.12]
 Strength            = [-0.08, -0.03, 0.03, 0.06]
 "One on Ones"       = [-0.06, -0.02, 0.02, 0.04]
+
+# Roles, for the filters page's XI (save.toml's `xi`: each slot's roles, in and out of possession): each role's three key
+# attributes, each added on top of the slot's position weights at XI_ROLE_WEIGHT (score.py). The role names are FM26/27's;
+# the key attributes are a fan site's reading and unverified: correct them from the key attributes on FM's in-game role cards.
+[roles]
+"Goalkeeper" = ["Handling", "Reflexes", "Positioning"]
+"Ball-Playing Goalkeeper" = ["Passing", "Kicking", "Decisions"]
+"Sweeper Keeper" = ["Rushing Out", "One on Ones", "Decisions"]
+"Line-Holding Keeper" = ["Reflexes", "Positioning", "Handling"]
+"Centre-Back" = ["Marking", "Tackling", "Positioning"]
+"Ball-Playing Centre-Back" = ["Passing", "Vision", "Decisions"]
+"No-Nonsense Centre-Back" = ["Heading", "Strength", "Tackling"]
+"Advanced Centre-Back" = ["Passing", "Dribbling", "Decisions"]
+"Wide Centre-Back" = ["Pace", "Passing", "Positioning"]
+"Overlapping Centre-Back" = ["Pace", "Stamina", "Crossing"]
+"Stopping Centre-Back" = ["Tackling", "Strength", "Decisions"]
+"Covering Centre-Back" = ["Pace", "Positioning", "Decisions"]
+"Full-Back" = ["Tackling", "Marking", "Positioning"]
+"Inside Full-Back" = ["Passing", "Positioning", "Decisions"]
+"Pressing Full-Back" = ["Work Rate", "Stamina", "Tackling"]
+"Holding Full-Back" = ["Positioning", "Marking", "Decisions"]
+"Wing-Back" = ["Stamina", "Work Rate", "Crossing"]
+"Advanced Wing-Back" = ["Crossing", "Pace", "Stamina"]
+"Inside Wing-Back" = ["Passing", "Decisions", "Stamina"]
+"Playmaking Wing-Back" = ["Passing", "Vision", "First Touch"]
+"Holding Wing-Back" = ["Positioning", "Marking", "Tackling"]
+"Pressing Wing-Back" = ["Work Rate", "Stamina", "Pace"]
+"Defensive Midfielder" = ["Tackling", "Positioning", "Decisions"]
+"Deep-Lying Playmaker" = ["Passing", "Vision", "Decisions"]
+"Half-Back" = ["Positioning", "Passing", "Decisions"]
+"Dropping Defensive Midfielder" = ["Positioning", "Marking", "Tackling"]
+"Screening Defensive Midfielder" = ["Positioning", "Decisions", "Marking"]
+"Pressing Defensive Midfielder" = ["Work Rate", "Tackling", "Stamina"]
+"Wide-Covering Defensive Midfielder" = ["Stamina", "Work Rate", "Positioning"]
+"Central Midfielder" = ["Passing", "Decisions", "Work Rate"]
+"Midfield Playmaker" = ["Passing", "Vision", "First Touch"]
+"Box-to-Box Midfielder" = ["Stamina", "Work Rate", "Off The Ball"]
+"Box-to-Box Playmaker" = ["Passing", "Stamina", "Vision"]
+"Channel Midfielder" = ["Off The Ball", "Dribbling", "Pace"]
+"Pressing Central Midfielder" = ["Work Rate", "Stamina", "Tackling"]
+"Screening Central Midfielder" = ["Positioning", "Decisions", "Marking"]
+"Wide Midfielder" = ["Work Rate", "Crossing", "Stamina"]
+"Tracking Wide Midfielder" = ["Work Rate", "Stamina", "Marking"]
+"Attacking Midfielder" = ["Passing", "Off The Ball", "First Touch"]
+"Advanced Playmaker" = ["Vision", "Passing", "First Touch"]
+"Free Role" = ["Vision", "Dribbling", "Off The Ball"]
+"Tracking Attacking Midfielder" = ["Work Rate", "Stamina", "Marking"]
+"Central Outlet Attacking Midfielder" = ["Off The Ball", "First Touch", "Pace"]
+"Winger" = ["Crossing", "Dribbling", "Pace"]
+"Inside Winger" = ["Dribbling", "Passing", "Off The Ball"]
+"Half-Space Winger" = ["Passing", "Off The Ball", "First Touch"]
+"Wide Playmaker" = ["Passing", "Vision", "First Touch"]
+"Wide Forward" = ["Finishing", "Off The Ball", "Pace"]
+"Inside Forward" = ["Finishing", "Dribbling", "Off The Ball"]
+"Tracking Winger" = ["Work Rate", "Stamina", "Marking"]
+"Wide Outlet Winger" = ["Pace", "Off The Ball", "First Touch"]
+"Centre Forward" = ["Finishing", "Off The Ball", "First Touch"]
+"Target Forward" = ["Heading", "Strength", "First Touch"]
+"Poacher" = ["Finishing", "Off The Ball", "Pace"]
+"Deep-Lying Forward" = ["First Touch", "Passing", "Strength"]
+"False Nine" = ["Passing", "Vision", "First Touch"]
+"Channel Forward" = ["Pace", "Off The Ball", "Work Rate"]
+"Second Striker" = ["Off The Ball", "Finishing", "First Touch"]
+"Tracking Centre Forward" = ["Work Rate", "Stamina", "Marking"]

@@ -12,6 +12,25 @@
 109201 = "ENG5"    # National League
 5123054 = "ENG6"   # National League North
 5123055 = "ENG6"   # National League South
+6 = "DEN1"         # Superliga
+7 = "DEN2"         # 1st Division
+8 = "DEN3"         # 2nd Division
+2000016262 = "DEN4" # 3rd Division
+17 = "FRA2"        # Ligue 2 (Ligue 1: no table in a Danish save)
+18 = "FRA3"        # National
+23 = "GER2"        # 2. Bundesliga (Bundesliga: no table in a Danish save)
+29 = "NED1"        # Eredivisie
+1300397 = "NOR1"   # Eliteserien
+1300398 = "NOR2"   # OBOS-ligaen
+60 = "POR1"        # Liga Portugal
+61 = "POR2"        # Liga Portugal 2
+45 = "SCO1"        # Premiership
+46 = "SCO2"        # Championship
+47 = "SCO3"        # League One
+48 = "SCO4"        # League Two
+50 = "SWE1"        # Allsvenskan
+52 = "SWE2"        # Superettan
+463479 = "TUR2"    # 1. Lig
 
 # [nations]: a nation's database id -> its FIFA code (clubs' and players' nations)
 [nations]

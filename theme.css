@@ -1,10 +1,23 @@
   /* Omarchy / Tokyo Night: shared by template.html and charts.html (score.py inlines it into each page) */
-  :root { --bg: #1a1b26; --desk: #16161e; --fg: #c0caf5; --line: #3b4261; --hover: #292e42; --dim: #565f89;
+  :root { --bg: #1a1b26; --desk: #16161e; --fg: #c0caf5; --line: #3b4261; --hover: #292e42; --dim: #8791bd;  /* 4.5:1+ on every background (WCAG AA) */
           --blue: #7aa2f7; --purple: #bb9af7; --cyan: #7dcfff;
           --green: #9ece6a; --yellow: #e0af68; --orange: #ff9e64; --red: #f7768e; }
   * { box-sizing: border-box; }
   body { margin: 0; padding: 10px; background: var(--desk); color: var(--fg);
-         font: 13px/1.6 "CaskaydiaMono Nerd Font", "Cascadia Mono", "JetBrains Mono", monospace; }
-  .bar { display: flex; align-items: center; gap: 16px; margin-bottom: 10px; }
-  .pages a { color: var(--dim); text-decoration: none; padding: 1px 8px; }
-  .pages a.on { color: var(--desk); background: var(--blue); font-weight: 700; }
+         font: 13px/1.6 "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+         font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; }
+  :root { --surface: #1c1e2b; --radius: 12px; --mono: "Cascadia Mono", "SF Mono", Consolas, "DejaVu Sans Mono", monospace; }
+  ::-webkit-scrollbar { width: 10px; height: 10px; } ::-webkit-scrollbar-thumb { background: var(--line); border-radius: 6px; border: 2px solid var(--surface); }
+  ::-webkit-scrollbar-track { background: transparent; }
+  .tile { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 18px; }
+  .ttitle { color: var(--cyan); font-weight: 700; font-size: 14px; letter-spacing: .01em; }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: -10px -10px 12px; padding: 10px; position: sticky; top: 0; z-index: 6; background: var(--desk); }
+  .pages { white-space: nowrap; overflow-x: auto; max-width: 100%; display: flex; gap: 4px; scrollbar-width: none; }
+  .pages::-webkit-scrollbar { display: none; }
+  .pages a { color: var(--dim); text-decoration: none; padding: 3px 12px; border-radius: 999px; white-space: nowrap; display: inline-block; transition: background .12s, color .12s; }
+  .pages a:hover { color: var(--fg); background: var(--hover); }
+  a:focus-visible, button:focus-visible, th:focus-visible, select:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+  #hint { display: none; align-items: center; gap: 10px; color: var(--dim); padding: 2px 4px 8px; }
+  #hint button { font: inherit; color: var(--fg); background: transparent; border: 1px solid var(--line); border-radius: 999px; padding: 1px 12px; cursor: pointer; }
+  .pages a.on { color: var(--desk); background: var(--blue); font-weight: 600; }
+  @media (max-width: 700px) { .bar { margin: -6px -6px 10px; padding: 6px; } .tile { padding: 10px; } }

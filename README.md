@@ -9,7 +9,9 @@ AI assistant (Claude Code or Codex) reads them for you and updates your pages. Y
 any data in yourself.
 
 There's a shortcut: the assistant can read your squad, your staff and every player in the game straight from FM's save
-file, with [fmsave](https://github.com/rhiever/fmsave). Save in FM and say **"update from my save"**. The save holds
+file, with [fmsave](https://github.com/rhiever/fmsave). Save in FM and say **"update from my save"**. On Windows you can instead
+double-click **`update.bat`** after saving, or **`watch.bat`**, which stays open and rebuilds the pages each time you save in FM
+(close its window to stop). The save holds
 every player's true attributes, which is what FM shows you if you play with attribute masking off. With it on, the
 players page shows more than your scouts know.
 
@@ -177,6 +179,8 @@ Whenever you want to add players, screenshot them in FM and tell your assistant 
 - **Your squad again later:** re-screenshot it every few months of game time to see who's improving. Or, if you
   gave your save file at setup, save in FM and say **"update from my save"**: no screenshots needed. That needs
   [uv](https://docs.astral.sh/uv/) installed (it fetches the save reader by itself).
+  On Windows, double-click `update.bat`, or leave `watch.bat` running. If Windows says Python wasn't found, install it
+  from python.org and tick "Add python.exe to PATH"; the scripts try `python`, then `py`.
 
 The assistant tells you about notable players each time. It's worth checking a few numbers against FM
 now and then, because a misread number is the most likely mistake.
@@ -189,11 +193,14 @@ Press the number keys to move between pages, and **?** on any page for its keybo
 |---|---|---|
 | 1 | Your squad | Every player at your club, scored for each position |
 | 2 | Players | Every player in the game, from your save file (or every other player you've screenshotted). Toggles narrow it to likely signings |
-| 3 | Last | Just the players from your latest screenshots |
+| 3 | Latest | Just the players from your latest screenshots. If you only use your save file, it shows how your squad's attributes have changed lately |
 | 4 | Staff | Every staff member you've screenshotted, scored for each job |
-| 5 | Last staff | Just the staff from your latest staff screenshots |
+| 5 | Latest staff | Just the staff from your latest staff screenshots (or your own club's staff, if you only use your save file) |
 | 6 | Charts | Your squad against a whole league: scores, key attributes and ratings |
-| 7 | Filters | Your best players per position and staff per job, and minimum attributes to search FM for better ones |
+| 7 | Best XI | Your best team for your tactic, who covers each spot, and players you could sell |
+| 8 | Targets | Players who would improve each spot in your team, young talents, and staff who would beat yours. Press **a** for free agents only, **e** for free agents and players on their last six months of contract |
+| 9 | Search | Minimum attributes to put into FM's player and staff searches to find better ones |
+| 0 | Tactics | How your team is playing, from your save's match data: chances created and conceded, recent matches, how you compare with the league, and who is over- or under-performing |
 
 Click a column heading to sort by it, and double-click a player to see their history. Type in the box at the top
 to filter: for example, `age<=21 best=CB` shows centre-backs aged 21 and under.

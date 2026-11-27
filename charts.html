@@ -4,26 +4,32 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>__TITLE__</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
 <style>
 __THEME__
-  .bar { flex-wrap: wrap; }
-  .seg { display: flex; gap: 2px; align-items: center; }
+  #clubs, #youth { overflow-x: auto; }
+  .helphint { color: var(--dim); text-decoration: none; white-space: nowrap; margin-left: auto; }
+  .helphint b { color: var(--fg); font-weight: normal; }
+  .legend + .helphint { margin-left: 0; }
+  #help { display: none; position: fixed; inset: 0; background: #16161ee6; align-items: center; justify-content: center; z-index: 10; }
+  #help.show { display: flex; }
+  #help .tile { width: min(520px, calc(100vw - 32px)); }
+  #help td { padding: 3px 10px; vertical-align: top; } #help td:first-child { color: var(--cyan); white-space: nowrap; }
+  @media (max-width: 700px) { body { padding: 6px; } .tile { padding: 8px; } #clubs th, #clubs td { padding: 3px 5px; } .legend { margin-left: 0; flex-wrap: wrap; } }
+  .seg { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; }
   .seg .lbl { color: var(--dim); margin-right: 4px; }
-  .seg button { font: inherit; color: var(--dim); background: transparent; border: 1px solid var(--line); padding: 0 8px; cursor: pointer; }
+  .seg button { font: inherit; color: var(--dim); background: transparent; border: 1px solid var(--line); border-radius: 999px; padding: 1px 12px; cursor: pointer; }
   .seg button.on { color: var(--desk); background: var(--cyan); border-color: var(--cyan); font-weight: 700; }
-  select { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); padding: 0 4px; }
+  select { font: inherit; color: var(--fg); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 2px 8px; }
   select:focus { outline: 1px solid var(--cyan); }
   .legend { display: flex; gap: 14px; color: var(--dim); margin-left: auto; }
+  .seg button.on { color: var(--desk); }
   .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: 0; }
-  .tile { background: var(--bg); border: 2px solid var(--blue); padding: 12px 14px; min-width: 0; }
-  .ttitle { color: var(--cyan); font-weight: 700; }
-  .tsub { color: var(--dim); font-size: 12px; margin-bottom: 4px; }
+  .tile { min-width: 0; }
+    .tsub { color: var(--dim); font-size: 12px; margin-bottom: 4px; }
   .tsub b { color: var(--fg); font-weight: normal; }
-  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 10px; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 14px; }
   @media (max-width: 900px) { .grid { grid-template-columns: minmax(0, 1fr); } }
-  svg { display: block; width: 100%; overflow: visible; font: 11px "JetBrains Mono", monospace; }
+  svg { display: block; width: 100%; overflow: visible; font: 11px var(--mono); }
   .axis text { fill: var(--dim); } .axis line, .axis path { stroke: var(--line); }
   .grid-line { stroke: var(--line); stroke-opacity: .45; }
   .row-label { fill: var(--purple); font-size: 12px; }
@@ -37,7 +43,7 @@ __THEME__
   .median-label { fill: var(--fg); font-size: 11px; font-weight: 600; paint-order: stroke; stroke: var(--bg); stroke-width: 3px; pointer-events: none; }
   .trend { stroke: var(--dim); stroke-width: 2; stroke-dasharray: 5 4; fill: none; }
   .squad-label { fill: var(--orange); font-size: 10px; pointer-events: none; }
-  #tip { position: fixed; pointer-events: none; background: var(--desk); border: 1px solid var(--line); padding: 6px 10px;
+  #tip { position: fixed; pointer-events: none; background: var(--desk); border: 1px solid var(--line); padding: 6px 10px; border-radius: 8px;
          display: none; z-index: 5; font-size: 12px; line-height: 1.5; white-space: nowrap; }
   #tip .nm { color: var(--fg); font-weight: 700; } #tip .d { color: var(--dim); }
   #clubs { margin-bottom: 10px; }
@@ -59,16 +65,26 @@ __THEME__
   <span class="seg"><span class="lbl">division</span><select id="division"></select></span>
   <span class="seg"><span class="lbl">club</span><select id="club"></select></span>
   <span class="seg" id="speed"><span class="lbl">attribute</span></span>
-  <span class="legend"><span><i style="background:var(--blue)"></i><span id="lLeague"></span> <span id="nLeague"></span></span><span><i style="background:var(--orange)"></i><span id="lClub"></span> <span id="nSquad"></span></span></span>
+  <span class="legend" title="blue: the division's players; orange: the highlighted club"><span><i style="background:var(--blue)"></i><span id="lLeague"></span> <span id="nLeague"></span></span><span><i style="background:var(--orange)"></i><span id="lClub"></span> <span id="nSquad"></span></span></span>
+  <a class="helphint" href="#" id="helphint"><b>?</b> keys</a>
 </div>
 <div class="grid">
-  <div class="tile"><div class="ttitle">Role score by position</div><div id="strip-score"></div></div>
-  <div class="tile"><div class="ttitle" id="t-strip-speed"></div><div id="strip-speed"></div></div>
+  <div class="tile"><div class="ttitle">Role score by position</div><div class="tsub">How to read: one row per position, one dot per player (each club's first team: top 18 outfield, top 3 keepers). Further right is better; the white tick is the division's median.</div><div id="strip-score"></div></div>
+  <div class="tile"><div class="ttitle" id="t-strip-speed"></div><div class="tsub">The same rows for one attribute (pick it above). The number beside each position is the division's median.</div><div id="strip-speed"></div></div>
 </div>
 <div class="grid" id="wins"></div>
 <div class="tile" id="clubs"></div>
 <div class="tile" id="youth"></div>
 <div id="tip"></div>
+<div id="help" role="dialog" aria-modal="true" aria-label="keyboard shortcuts"><div class="tile">
+  <div class="ttitle">keyboard shortcuts</div>
+  <table>
+    <tr><td><b>1</b> … <b>9</b>, <b>0</b></td><td>squad · players · latest · staff · latest staff · charts · best XI · targets · search · tactics</td></tr>
+    <tr><td><b>tab</b>, <b>enter</b></td><td>move between the dropdowns and buttons; enter or space presses one</td></tr>
+    <tr><td><b>?</b> / <b>esc</b></td><td>show / hide this</td></tr>
+  </table>
+  <div class="tsub" style="margin-top:8px">Hover a dot for the player. Click a club's row in the tables to highlight it.</div>
+</div></div>
 <script>
 const { positions: POSITIONS, players: DATA, managed: MANAGED, division: HOME_DIVISION } = __DATA__;
 // Divisions with a league-wide search: a few stray players from other searches don't make one
@@ -76,6 +92,12 @@ const MIN_DIVISION = 20, perDivision = {};
 for (const p of DATA) if (p.division) perDivision[p.division] = (perDivision[p.division] || 0) + 1;
 const DIVISIONS = Object.keys(perDivision).filter(d => perDivision[d] >= MIN_DIVISION).sort();
 const short = d => d.replace(/^Sky Bet /, "");
+// Division codes (leagues/divisions.toml) with their league's name; other names (from screenshots) show as they are
+const DIV_NAMES = { ENG1: "Premier League", ENG2: "Championship", ENG3: "League One", ENG4: "League Two", ENG5: "National League", ENG6: "National League North / South",
+  DEN1: "Superliga", DEN2: "1st Division", DEN3: "2nd Division", DEN4: "3rd Division", FRA2: "Ligue 2", FRA3: "National", GER2: "2. Bundesliga",
+  NED1: "Eredivisie", NOR1: "Eliteserien", NOR2: "OBOS-ligaen", POR1: "Liga Portugal", POR2: "Liga Portugal 2", SCO1: "Premiership", SCO2: "Championship",
+  SCO3: "League One", SCO4: "League Two", SWE1: "Allsvenskan", SWE2: "Superettan", TUR2: "1. Lig" };
+const divName = d => DIV_NAMES[d] ? `${d} ${DIV_NAMES[d]}` : short(d);
 // Divisions from leagues/ (shared searches, names anonymised), not this save's own
 const SHARED = new Set(DATA.filter(p => p.ref).map(p => p.division));
 const YOUTH = { 15: "15", 16: "16", 17: "17", all: "15–17" };  // the youth %win table's toggle
@@ -201,7 +223,7 @@ function scatter(spec) {
   const league = ps.filter(inLeague), rest = ps.filter(p => !p.hl), hl = ps.filter(p => p.hl);
   const f = fit(league.map(p => [spec.x(p), spec.y(p)]));
   tile.innerHTML = `<div class="ttitle">${spec.title}</div><div class="tsub">${rest.length} ${short(state.division)}${hl.length ? ` + ${hl.length} ${state.club}` : ""}` +
-    `${f ? ` · r = <b>${f.r.toFixed(2)}</b>` : ""}</div>`;
+    `${f ? ` · r = <b>${f.r.toFixed(2)}</b>` : ""}${spec.how ? ` · ${spec.how}` : ""}</div>`;
   if (!ps.length) return;
   const box = document.createElement("div"); tile.appendChild(box);
   const W = box.clientWidth, H = Math.max(240, Math.min(360, W * 0.62)), L = 40, B = 34, T = 14, R = 10;
@@ -212,8 +234,9 @@ function scatter(spec) {
   const y = linear(extent(ys, 0.06), [H - B, T]);
   axis(svg, x, true, H - B, H - B - T, spec.xl); axis(svg, y, false, L, W - L - R, spec.yl);
   if (f) {
-    const [a, b] = x.domain;
-    el("line", { x1: x(a), y1: y(f.icpt + f.slope * a), x2: x(b), y2: y(f.icpt + f.slope * b), class: "trend" }, svg);
+    const [a, b] = x.domain, cid = "clip" + Math.random().toString(36).slice(2, 8);  // the dashed line stays inside the plot
+    const cp = el("clipPath", { id: cid }, svg); el("rect", { x: L, y: T, width: W - L - R, height: H - B - T }, cp);
+    el("line", { x1: x(a), y1: y(f.icpt + f.slope * a), x2: x(b), y2: y(f.icpt + f.slope * b), class: "trend", "clip-path": `url(#${cid})` }, svg);
   }
   for (const p of [...rest, ...hl]) dot(svg, p, x(spec.x(p)), y(spec.y(p)));
   // Name the division's top three on this chart's y, and every club player: right of the dot, else left, else not at all
@@ -292,7 +315,7 @@ function render() {
   if (!clubs().includes(state.club)) state.club = MANAGED;
   VIEW = DATA.filter(p => inLeague(p) || isHl(p));
   for (const p of DATA) p.hl = isHl(p);
-  for (const [id, opts] of [["division", DIVISIONS.map(d => [d, short(d) + (SHARED.has(d) ? " (shared)" : "")])], ["club", clubs().map(c => [c, c])]]) {
+  for (const [id, opts] of [["division", DIVISIONS.map(d => [d, divName(d) + (SHARED.has(d) ? " (shared)" : "")])], ["club", clubs().map(c => [c, c])]]) {
     const s = document.getElementById(id);
     s.innerHTML = opts.map(([v, l]) => `<option value="${v}"${v === state[id] ? " selected" : ""}>${l}</option>`).join("");
     s.onchange = () => set(id, s.value);
@@ -301,11 +324,11 @@ function render() {
   for (const [id, opts, key] of [["speed", Object.entries(SPEEDS), "speed"]]) {
     const seg = document.getElementById(id); seg.querySelectorAll("button").forEach(b => b.remove());
     for (const [v, l] of opts) {
-      const b = document.createElement("button"); b.textContent = l; b.className = state[key] === v ? "on" : "";
+      const b = document.createElement("button"); b.textContent = l; b.className = state[key] === v ? "on" : ""; b.setAttribute("aria-pressed", state[key] === v);
       b.onclick = () => set(key, v); seg.appendChild(b);
     }
   }
-  document.getElementById("lLeague").textContent = short(state.division);
+  document.getElementById("lLeague").textContent = divName(state.division);
   document.getElementById("lClub").textContent = state.club;
   document.getElementById("nLeague").textContent = VIEW.filter(p => !p.hl).length;
   document.getElementById("nSquad").textContent = VIEW.filter(p => p.hl).length;
@@ -318,8 +341,8 @@ function render() {
   const rated = VIEW.some(p => p.rating != null);
   document.getElementById("wins").innerHTML = "";
   const win = p => p.win, mins = p => p.minutes;
-  if (rated) scatter({ title: "%win vs minutes (all outfield players)", x: mins, y: win, xl: "minutes", yl: "%win", into: "wins" });
-  if (rated) scatter({ title: "%win vs average rating (all outfield players)", x: rating, y: win, xl: "average rating", yl: "%win", into: "wins", xDomain: [5.8, 7.6], xStep: 0.2 });
+  if (rated) scatter({ title: "%win vs minutes (all outfield players)", x: mins, y: win, xl: "minutes", yl: "%win", into: "wins", how: "each dot is a player; r near 0 means minutes tell you little about %win" });
+  if (rated) scatter({ title: "%win vs average rating (all outfield players)", x: rating, y: win, xl: "average rating", yl: "%win", into: "wins", xDomain: [5.8, 7.6], xStep: 0.2, how: "does %win predict match rating? the dashed line is the best fit, r its strength (1 = perfect)" });
   clubTable("clubs");
   const age = state.youth === "all" ? (p => p.age >= 15 && p.age <= 17) : (p => p.age === +state.youth);
   clubTable("youth", age, `%win by club: ${YOUTH[state.youth]}-year-olds`,
@@ -327,8 +350,14 @@ function render() {
 }
 function set(k, v) { state[k] = v; save(); render(); }
 
+const help = document.getElementById("help");
+document.getElementById("helphint").addEventListener("click", e => { e.preventDefault(); help.classList.add("show"); });
+help.addEventListener("click", e => { if (e.target === help) help.classList.remove("show"); });
 document.addEventListener("keydown", e => {
   if (e.metaKey || e.ctrlKey || e.altKey || e.target.tagName === "SELECT") return;
+  if (e.target.tagName === "BUTTON" && (e.key === "Enter" || e.key === " ")) return;
+  if (e.key === "?") { help.classList.toggle("show"); e.preventDefault(); return; }
+  if (help.classList.contains("show")) { if (e.key === "Escape") help.classList.remove("show"); return; }
   if (SITE.pages[e.key] && SITE.pages[e.key] !== "charts") location.href = SITE.pages[e.key] + ".html";
 });
 let rt; addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(render, 150); });

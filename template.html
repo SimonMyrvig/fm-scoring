@@ -4,28 +4,35 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>__TITLE__</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
 <style>
 __THEME__
-  #filter { flex: 1; min-width: 0; font: inherit; color: var(--fg); background: transparent;
-            border: 0; border-bottom: 1px solid var(--line); padding: 2px 4px; outline: none; }
-  #filter:focus { border-bottom-color: var(--cyan); }
-  #filter.bad { border-bottom-color: var(--red); }
+  #filter { flex: 1 1 220px; min-width: 0; font: inherit; color: var(--fg); background: transparent;
+            border: 1px solid var(--line); border-radius: 999px; padding: 3px 14px; outline: none; background: var(--bg); }
+  #filter:focus { border-color: var(--cyan); }
+  #filter.bad { border-color: var(--red); }
   #filter::placeholder { color: var(--dim); }
   #count { color: var(--dim); }
   #batch { display: none; color: var(--dim); white-space: nowrap; cursor: pointer; user-select: none; }
   #batch b { color: var(--cyan); font-weight: normal; }
   #count.copied { color: var(--green); }
-  .tile { background: var(--bg); border: 2px solid var(--blue); padding: 12px 14px; overflow-x: auto; }
+  .tile { overflow-x: auto; }
+  #main { max-height: calc(100vh - 70px); overflow: auto; padding-top: 4px; }
   table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
-  th, td { padding: 5px 10px; white-space: nowrap; text-align: left; }
+  th, td { padding: 6px 10px; white-space: nowrap; text-align: left; }
+  @media (max-width: 700px) {
+    body { padding: 6px; } th, td { padding: 4px 6px; } .tile { padding: 8px; }
+    #filter { flex-basis: 100%; order: 5; }
+    .helphint { display: none; }
+    #pitch { right: auto; left: 0; }
+  }
   th.num, td.num { text-align: right; }
-  th { cursor: pointer; user-select: none; font-weight: normal; color: var(--purple); border-bottom: 1px solid var(--line); }
+  th { cursor: pointer; user-select: none; font-weight: 600; font-size: 12px; color: var(--purple); border-bottom: 1px solid var(--line); }
+  #main thead th { position: sticky; top: 0; z-index: 2; background: var(--surface); }
+  tbody td { border-bottom: 1px solid #262a3c; }
   th.sorted { color: var(--cyan); }
+  th[title] { text-decoration: underline dotted var(--line); text-underline-offset: 4px; }
   th.curcol { text-decoration: underline; text-underline-offset: 4px; }
   th.desc::after { content: " ↓"; } th.asc::after { content: " ↑"; }
-  tbody tr:nth-child(even) td { background: #1f2131; }
   tr:hover td, tr.currow td { background: var(--hover); }
   td.cur { outline: 1px solid var(--cyan); outline-offset: -1px; }
   td.text { color: var(--purple); }
@@ -34,13 +41,13 @@ __THEME__
   td.dim, .sub { color: var(--dim); }
   .t0 { color: var(--red); } .t1 { color: var(--orange); } .t2 { color: var(--yellow); }
   .t3 { color: var(--cyan); } .t4 { color: var(--green); }
-  .tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
   @media (max-width: 900px) { .tiles { grid-template-columns: minmax(0, 1fr); } }
-  .ttitle { color: var(--cyan); font-weight: 700; margin-bottom: 6px; }
+  .ttitle { margin-bottom: 8px; }
   .tiles th { cursor: default; vertical-align: bottom; }
   .tiles td.search { color: var(--cyan); font-weight: 700; }
-  .tiles tr.minor td { opacity: .45; }
-  #help, #detail { display: none; position: fixed; inset: 0; background: #16161ecc; align-items: center; justify-content: center; z-index: 10; }
+  .tiles tr.minor td { opacity: .65; }
+  #help, #detail { display: none; position: fixed; inset: 0; background: #16161ee6; align-items: center; justify-content: center; z-index: 10; }
   #help.show, #detail.show { display: flex; }
   #detail .tile { width: min(1000px, calc(100vw - 32px)); max-height: calc(100vh - 40px); overflow: auto; }
   #detail table + .ttitle { margin-top: 14px; }
@@ -62,40 +69,57 @@ __THEME__
   #detail .wt.nb { border-right: 0; }
   #detail th.group { text-align: center; color: var(--dim); font-weight: normal; }
   #detail th.ago { color: var(--dim); font-weight: normal; border-bottom: 0; padding-bottom: 0; }
-  #help .tile { width: min(620px, calc(100vw - 32px)); }
+  #help .tile { width: min(620px, calc(100vw - 32px)); max-height: calc(100vh - 40px); overflow: auto; }
+  #help td { white-space: normal; vertical-align: top; }
   #help td:first-child { color: var(--cyan); }
   #help b { color: var(--fg); font-weight: normal; }
   #help .sub { white-space: normal; padding-top: 10px; }
   .helphint { color: var(--dim); text-decoration: none; white-space: nowrap; }
   .helphint b { color: var(--fg); font-weight: normal; }
   .tiles td.wrap { white-space: normal; }
-  .tiles .section { grid-column: 1 / -1; color: var(--purple); font-weight: 700; padding: 8px 2px 0; }
+  .tiles .section { grid-column: 1 / -1; color: var(--purple); font-weight: 700; font-size: 16px; padding: 14px 2px 2px; border-bottom: 1px solid var(--line); }
   .tiles .section:first-child { padding-top: 0; }
   #toggles { display: none; gap: 6px; white-space: nowrap; }
-  #toggles button { font: inherit; font-size: 12px; color: var(--dim); background: transparent; border: 1px solid var(--line);
-                    padding: 1px 8px; cursor: pointer; }
-  #toggles button.on { color: var(--cyan); border-color: var(--cyan); }
+  #toggles button { font: inherit; font-size: 12px; color: var(--dim); background: transparent; border: 1px solid var(--line); border-radius: 999px;
+                    padding: 1px 12px; cursor: pointer; }
+  #toggles button.on { color: var(--desk); background: var(--cyan); border-color: var(--cyan); font-weight: 700; }
+  #toggles button.on u { color: var(--desk); }
+  #xifree { font: inherit; font-size: 12px; font-weight: normal; color: var(--dim); background: transparent; border: 1px solid var(--line); border-radius: 999px;
+            padding: 1px 12px; margin-left: 10px; cursor: pointer; }
+  #xifree.on, #xipre.on { color: var(--cyan); border-color: var(--cyan); }
+  #xipre { font: inherit; font-size: 12px; font-weight: normal; color: var(--dim); background: transparent; border: 1px solid var(--line); border-radius: 999px;
+           padding: 1px 12px; margin-left: 6px; cursor: pointer; }
+  #xipre u { text-decoration: none; color: var(--fg); }
+  .warn { color: var(--orange); font-size: 11px; margin-left: 6px; cursor: help; }
+  .pre { color: var(--green); font-size: 11px; cursor: help; }
+  .tiles .tile.xi { grid-column: 1 / -1; } .xi td.slot { white-space: normal; max-width: 280px; } .xi .roles { display: block; font-size: 11px; }
+  #xifree u { text-decoration: none; color: var(--fg); }
   #toggles button u { text-decoration: none; color: var(--fg); }
   /* Position filter: a button, and under it a little pitch of FM positions, each off / 18+ / 15+ */
   .tgroup { display: inline-flex; gap: 6px; }  /* the toggles and pos: spaced as one row of buttons */
   #posbox { display: none; position: relative; white-space: nowrap; }
-  #posbtn { font: inherit; font-size: 12px; color: var(--dim); background: transparent; border: 1px solid var(--line); padding: 1px 8px; cursor: pointer; }
-  #posbtn.on { color: var(--cyan); border-color: var(--cyan); }
+  #posbtn { font: inherit; font-size: 12px; color: var(--dim); background: transparent; border: 1px solid var(--line); border-radius: 999px; padding: 1px 12px; cursor: pointer; }
+  #posbtn.on { color: var(--desk); background: var(--cyan); border-color: var(--cyan); font-weight: 700; }
+  #posbtn.on u { color: var(--desk); }
+  #posbtn.on .pn { color: var(--desk); } #posbtn.on .pa { color: var(--desk); text-decoration: underline; }
   #posbtn u { text-decoration: none; color: var(--fg); }
   .pn { color: var(--green); } .pa { color: var(--yellow); }
   #pitch { display: none; position: absolute; top: calc(100% + 6px); right: 0; z-index: 5; background: var(--bg);
-           border: 2px solid var(--blue); padding: 10px 12px; }
+           border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; }
   #pitch.show { display: block; }
-  #pitch .grid { display: grid; grid-template-columns: repeat(3, 58px); gap: 8px; padding: 10px; justify-items: center;
-                 border: 1px solid var(--line); background: color-mix(in srgb, var(--green) 6%, transparent); }
-  #pitch .grid button { width: 52px; font: inherit; font-size: 12px; padding: 3px 0; cursor: pointer; color: var(--dim);
-                        background: transparent; border: 1px solid var(--line); }
+  #pitch .grid { display: grid; grid-template-columns: repeat(3, 58px); gap: 8px; padding: 10px; justify-items: center; justify-content: center;
+                 border: 1px solid var(--line); border-radius: 10px; background: color-mix(in srgb, var(--green) 6%, transparent); }
+  #pitch .grid button { width: 48px; font: inherit; font-size: 12px; padding: 3px 0; cursor: pointer; color: var(--dim);
+                        background: transparent; border: 1px solid var(--line); border-radius: 8px; }
   #pitch .grid button:hover { border-color: var(--fg); }
   #pitch .grid button.cur { outline: 2px solid var(--cyan); outline-offset: 2px; }
   #pitch .grid button.s18 { background: var(--green); border-color: var(--green); color: var(--desk); font-weight: 700; }
   #pitch .grid button.s15 { background: var(--yellow); border-color: var(--yellow); color: var(--desk); font-weight: 700; }
   #pitch .sub { font-size: 11px; margin-top: 8px; line-height: 1.5; }
   #pitch .sub a { color: var(--cyan); cursor: pointer; }
+  #pitch .instr { color: var(--fg); font-size: 12px; margin-bottom: 6px; white-space: nowrap; }
+  #pitch .instr b { font-weight: normal; }
+  #loading td { color: var(--dim); padding: 20px 10px; }
   #pager { display: none; color: var(--dim); padding: 10px 10px 2px; user-select: none; }
   #pager a { color: var(--cyan); cursor: pointer; }
   #pager b { color: var(--fg); font-weight: normal; }
@@ -104,25 +128,26 @@ __THEME__
 <body>
 <div class="bar">
   <span class="pages">__NAV__</span>
-  <input id="filter" placeholder="/ filter  e.g. age<=24 best=CB vs>=90 left=yes" spellcheck="false" autocomplete="off">
+  <input id="filter" aria-label="filter rows" placeholder="/ filter  e.g. age<=24 best=CB vs>=90 left=yes" spellcheck="false" autocomplete="off">
   <span class="tgroup"><span id="toggles"></span>
   <span id="posbox"><button id="posbtn"></button><div id="pitch"></div></span></span>
   <span id="count"></span>
   <span id="batch" title="b: older batch · B: newer"></span>
   <a class="helphint" href="#" id="helphint"><b>?</b> keyboard shortcuts</a>
 </div>
+<div id="hint"><span>Click a column to sort · Enter or double-click a player for history · <b>?</b> for all keys</span><button id="hintx" aria-label="dismiss hint">got it</button></div>
 <div class="tile" id="main">
   <table>
     <thead><tr id="head"></tr></thead>
-    <tbody id="body"></tbody>
+    <tbody id="body"><tr id="loading"><td colspan="20">Loading players…</td></tr></tbody>
   </table>
   <div id="pager"></div>
 </div>
-<div id="detail"><div class="tile" id="detailbody"></div></div>
-<div id="help"><div class="tile">
+<div id="detail" role="dialog" aria-modal="true" aria-label="history"><div class="tile" id="detailbody"></div></div>
+<div id="help" role="dialog" aria-modal="true" aria-label="keyboard shortcuts"><div class="tile">
   <div class="ttitle">keyboard shortcuts</div>
   <table>
-    <tr><td><b>1</b> … <b>7</b></td><td>__HOME__ · players · last screenshots · staff · last staff screenshots · charts · filters</td></tr>
+    <tr><td><b>1</b> … <b>9</b>, <b>0</b></td><td>__HOME__ · players · latest (screenshots, else your squad's changes) · staff · latest staff · charts · best XI · targets · search · tactics</td></tr>
     <tr><td><b>← ↑ ↓ →</b></td><td>move the cell cursor</td></tr>
     <tr><td><b>enter</b></td><td>player (or staff) history over time (or double-click a row; <b>esc</b> closes)</td></tr>
     <tr><td><b>s</b> (in history)</td><td>%win (or GKpts) table: outline in orange the player's levels when first observed (where they started); again to hide</td></tr>
@@ -131,9 +156,10 @@ __THEME__
     <tr><td><b>/</b> or <b>f</b></td><td>filter box (<b>enter</b> / <b>esc</b> to leave it)</td></tr>
     <tr><td><b>esc</b></td><td>clear the filter</td></tr>
     <tr><td><b>n</b> / <b>p</b></td><td>next / previous page of 100 rows</td></tr>
-    <tr><td><b>m</b> <b>e</b> <b>l</b></td><td>players page from the save (your own players are on the squad page): maybe, i.e. likely persuadable (≥ 70%) · clubs in England (and English free agents) · divisions below yours</td></tr>
-    <tr><td><b>o</b></td><td>positions: a little pitch; click a position for FM's natural (rating 18+), again for accomplished (15+), again for off. Players must cover every position set; a <b>Pos</b> column shows their naturals (green) and 15–17s (yellow). on the pitch, <b>← ↑ ↓ →</b> move and <b>enter</b> clicks. <b>x</b> clears, <b>esc</b> closes. From the save (import)</td></tr>
-    <tr><td><b>b</b> / <b>B</b></td><td>last screenshots pages: the previous / next of the last few batches (or click the batch name)</td></tr>
+    <tr><td><b>m</b> <b>h</b> <b>a</b> <b>e</b> <b>l</b></td><td>players page from the save (your own players are on the squad page): maybe, i.e. likely persuadable (≥ 70%) · home: clubs in your club's nation (and its free agents) · free agents only (off at first) · <b>e</b>xpiring: contract ends within 12 months of the game date (off at first; or filter <b>contract&lt;=6</b>, in months left; also <b>ca</b> <b>pa</b> <b>potgap</b>) · divisions below yours. Targets page: <b>a</b> shows only free agents as XI signings, <b>e</b> only free agents and contracts ending within 6 months (pre-contract)</td></tr>
+    <tr><td><b>o</b></td><td>positions: a little pitch of all 15 of FM's positions; click one for natural (rating 18+), again for accomplished (15+), again for off. Players must cover every position set; a <b>Pos</b> column shows their naturals (green) and 15–17s (yellow). on the pitch, <b>← ↑ ↓ →</b> move and <b>enter</b> clicks. <b>x</b> (or the <b>clear</b> link) clears, <b>esc</b> closes. From the save (import)</td></tr>
+    <tr><td><b>b</b> / <b>B</b></td><td>latest pages: the previous / next of the last few batches (or click the batch name)</td></tr>
+    <tr><td><b>tab</b>, <b>enter</b></td><td>buttons and links work with the keyboard too: tab to one, enter or space presses it. While this help or a player's history is open, the other keys wait</td></tr>
     <tr><td><b>?</b></td><td>show / hide this</td></tr>
     <tr><td colspan="2" class="sub">filters: <b>col:text</b> contains · <b>col=x</b> · <b>col!=x</b> · <b>col&lt;n</b> <b>col&lt;=n</b> <b>col&gt;n</b> <b>col&gt;=n</b><br>
       money: <b>wage&lt;=1k</b> <b>value&lt;=500k</b> (value = top of FM's range) · plain words match name / club / division (<b>div=eng4</b>), or <b>loan-in</b> / <b>loan-out</b> / <b>trial</b> / <b>u18</b> · e.g. <b>club:gent age&lt;=24 best!=GK vs&gt;=90 left=yes</b></td></tr>
@@ -141,7 +167,7 @@ __THEME__
 </div></div>
 <script>
 const PAGE = "__PAGE__", SITE = __SITE__, PAGES = SITE.pages;
-const TABLE = PAGE !== "filters";  // the other pages are tiles, with no table to filter or move around
+const TILES = ["xi", "targets", "search"], TABLE = !TILES.includes(PAGE);  // score.py TILE_PAGES: tiles, with no table to filter or move around
 const DATA = __DATA__;
 const BATCHES = __BATCHES__;  // last pages: the recent batches' labels, newest first; each row's `batches` says which it's in
 let batch = 0;
@@ -162,7 +188,7 @@ const FMT = {
   pts: v => Math.abs(v) < 0.05 ? "0.0" : (v > 0 ? "+" : "−") + Math.abs(v).toFixed(1),  // keeper pts: league points a season vs a level-12 keeper
 };
 // Colour bands: value range mapped to red → green in five steps (t0–t4)
-const RANGE = { f1: [6, 13], f2: [6.5, 7.1], pct: [0.6, 1.0], attr: [5, 15], win: [-90, -10], pts: [-4, 5] };  // f2: average match rating
+const RANGE = { delta: [-1, 1], f1: [6, 13], f2: [6.5, 7.1], pct: [0.6, 1.0], attr: [5, 15], win: [-90, -10], pts: [-4, 5] };  // f2: average match rating
 const COLS = __COLS__;
 const WEIGHTS = __WEIGHTS__;  // { position or staff role: { attribute: weight } }
 const WIN = __WIN__;  // { attribute: %win at levels 1–18 }, biggest effect first
@@ -182,45 +208,92 @@ const ptsValue = (p, x) => {
 };
 const FOOT = [[20, "Very Strong"], [15, "Strong"], [12, "Fairly Strong"], [9, "Reasonable"], [5, "Weak"], [1, "Very Weak"]];
 const footWord = v => v == null ? null : FOOT.find(([lo]) => v >= lo)?.[1] ?? null;
-const decodeAttrs = s => {  // "MKO-…": one letter per attribute, A = 1 … T = 20, - = unknown
+const decodeAttrs = s => {  // "MKO-…": one letter per attribute, A = 1 … T = 20, - = unknown (the history overlay's object form)
   const a = {};
   for (let i = 0; i < s.length; i++) if (s[i] !== "-") a[WORLD.attrs[i]] = s.charCodeAt(i) - 64;
   return a;
 };
-function scoreAttrs(attrs, keeper, age) {  // score.py's player_row: positions, best, vs Age, %win, GKpts
-  const S = WORLD.scoring, out = {};
-  for (const k of keeper ? ["GK"] : POSITIONS.filter(k => k !== "GK")) {
+// Scoring, hoisted: everything that doesn't depend on the player is built once (WORLD.scoring and the weights don't change)
+const SCORE = !WORLD ? null : (() => {
+  const S = WORLD.scoring, at = Object.fromEntries(WORLD.attrs.map((a, i) => [a, i]));
+  const pos = {};  // position -> { i: attribute indexes, w: weights, tot } in the weights file's order (the sums add up the same way as score.py's)
+  for (const k of POSITIONS) {
     const w = WEIGHTS[k];
-    let sum = 0, tot = 0, ok = !!w;
-    for (const a in w) { if (attrs[a] == null) { ok = false; break; } sum += attrs[a] * w[a]; tot += w[a]; }
-    if (ok) out[k] = sum / tot;
+    if (!w) continue;
+    const names = Object.keys(w);
+    if (names.some(a => !(a in at))) continue;  // an attribute the save doesn't have: never scored
+    let tot = 0;
+    for (const a of names) tot += w[a];
+    pos[k] = { i: names.map(a => at[a]), w: names.map(a => w[a]), tot };
   }
-  const keys = POSITIONS.filter(k => k in out);  // in the weights file's order, as score.py breaks ties (Object.keys puts "6" first)
+  const levels = f => Float64Array.from({ length: 21 }, (_, x) => x ? f(x) : 0);  // level 1–20 -> value
+  const table = (o, f) => Object.entries(o).filter(([a]) => a in at).map(([a, p]) => [at[a], levels(x => f(p, x))]);
+  const ages = Object.keys(S.age).map(Number), lo = Math.min(...ages), hi = Math.max(...ages);
+  return { pos, outfield: POSITIONS.filter(k => k !== "GK" && pos[k]), gk: pos.GK ? ["GK"] : [], lo, hi, age: S.age,
+           win: Object.keys(S.win).length ? table(S.win, curveValue) : null, pts: Object.keys(S.gk_pts).length ? table(S.gk_pts, ptsValue) : null };
+})();
+const LEVELS = WORLD ? new Int8Array(WORLD.attrs.length) : null;  // scratch: one player's levels (0 = unknown)
+// score.py's player_row from a player's levels in LEVELS: positions, best, vs Age, %win, GKpts
+function scoreLevels(keeper, age) {
+  const C = SCORE, v = LEVELS, out = {};
+  for (const k of keeper ? C.gk : C.outfield) {
+    const { i, w, tot } = C.pos[k];
+    let sum = 0, j = 0;
+    for (; j < i.length; j++) { const x = v[i[j]]; if (!x) break; sum += x * w[j]; }
+    if (j === i.length) out[k] = sum / tot;
+  }
+  const keys = (keeper ? C.gk : C.outfield).filter(k => k in out);  // in the weights file's order, as score.py breaks ties (Object.keys puts "6" first)
   if (!keys.length) return out;
   out.best = keys.reduce((a, b) => out[b] > out[a] ? b : a);
   out.score = out[out.best];
-  const ages = Object.keys(S.age).map(Number), lo = Math.min(...ages), hi = Math.max(...ages);
-  out.vsAge = out.score / S.age[Math.min(Math.max(age ?? lo, lo), hi)];
-  out.win = keeper || !Object.keys(S.win).length ? null : Object.entries(S.win).reduce((t, [a, p]) => attrs[a] == null ? t : t + curveValue(p, attrs[a]), 0);
-  out.pts = keeper && Object.keys(S.gk_pts).length ? Object.entries(S.gk_pts).reduce((t, [a, p]) => attrs[a] == null ? t : t + ptsValue(p, attrs[a]), 0) : null;
+  out.vsAge = out.score / C.age[Math.min(Math.max(age ?? C.lo, C.lo), C.hi)];
+  out.win = keeper || !C.win ? null : C.win.reduce((t, [i, tb]) => v[i] ? t + tb[v[i]] : t, 0);
+  out.pts = keeper && C.pts ? C.pts.reduce((t, [i, tb]) => v[i] ? t + tb[v[i]] : t, 0) : null;
   return out;
 }
-const ROWS = !WORLD ? DATA : WORLD.rows.map(([uid, name, ci, di, nat, age, foot, wage, value, rep, keeper, minutes, rating, s, pers, pos, loanFrom]) => ({
-  uid, name, pos, loan: loanFrom ? "in" : null, loanFrom: typeof loanFrom === "string" ? loanFrom : null, club: WORLD.clubs[ci] || "Free agent", div: WORLD.divs[di] || null, nat, age, foot, wage, value, valueLo: value, rep,
-  keeper: !!keeper, minutes, rating, s, pers: pers == null ? null : pers / 100, left: foot == null ? null : foot >= 12 ? "yes" : "no", ...scoreAttrs(decodeAttrs(s), !!keeper, age),
-}));
-// Positions (from the save: score.py FM_POSITIONS): FM's 1–20 rating for each, one letter each (A = 1 … T = 20)
-const POS_CODES = ["GK", "SW", "DL", "DC", "DR", "DM", "ML", "MC", "MR", "AML", "AMC", "AMR", "ST", "WBL", "WBR"];
-const PITCH = [[null, "ST", null], ["AML", "AMC", "AMR"], [null, "DM", null], ["DL", "DC", "DR"]];  // the pop-over, top = attack
-const NATURAL = 18, ACCOMPLISHED = 15;  // FM's natural and accomplished (fmsave's bands)
-const posRating = (r, code) => r.pos ? r.pos.charCodeAt(POS_CODES.indexOf(code)) - 64 : null;
-for (const r of ROWS) {  // the Pos column: naturals, then 15–17s, each best first
-  if (!r.pos) continue;
+function scoreString(s, keeper, age) {  // from the compact one-letter-each form
+  for (let i = 0; i < s.length; i++) LEVELS[i] = s.charCodeAt(i) - 64 > 0 ? s.charCodeAt(i) - 64 : 0;
+  return scoreLevels(keeper, age);
+}
+function scoreAttrs(attrs, keeper, age) {  // from {attribute: level} (the history overlay)
+  WORLD.attrs.forEach((a, i) => { LEVELS[i] = attrs[a] ?? 0; });
+  return scoreLevels(keeper, age);
+}
+// The Pos column's naturals, then 15–17s, each best first (below: POS_CODES, NATURAL, ACCOMPLISHED)
+const posInfo = (r, o) => {  // into o (the row itself, or a world row's scores)
   const at = (lo, hi) => POS_CODES.map((c, i) => [c, r.pos.charCodeAt(i) - 64]).filter(([, v]) => v >= lo && v <= hi).sort((a, b) => b[1] - a[1]).map(([c]) => c);
   const n = at(NATURAL, 20), a = at(ACCOMPLISHED, NATURAL - 1);
-  r.posText = [...n, ...a.map(c => c.toLowerCase())].join(" ");
-  r.posHtml = `<span class="pn">${n.join(" ")}</span>${n.length && a.length ? " " : ""}<span class="pa">${a.join(" ")}</span>`;
+  o.posText = [...n, ...a.map(c => c.toLowerCase())].join(" ");
+  o.posHtml = `<span class="pn">${n.join(" ")}</span>${n.length && a.length ? " " : ""}<span class="pa">${a.join(" ")}</span>`;
+};
+// A world row scores lazily: 128k rows, but only those shown, sorted on or filtered by a score need one. Its score fields (and
+// posText / posHtml) are getters on the prototype that score the row on first read (into r.sc), so everything else just reads r.win.
+class WorldRow {
+  constructor(uid, name, pos, loanFrom, club, div, nat, age, foot, wage, value, rep, keeper, minutes, rating, s, pers, cdays, ca, pa) {
+    this.uid = uid; this.name = name; this.pos = pos; this.loan = loanFrom ? "in" : null; this.loanFrom = typeof loanFrom === "string" ? loanFrom : null;
+    this.club = club; this.div = div; this.nat = nat; this.age = age; this.foot = foot; this.wage = wage; this.value = value; this.valueLo = value; this.rep = rep;
+    this.keeper = keeper; this.minutes = minutes; this.rating = rating; this.s = s; this.pers = pers; this.left = foot == null ? null : foot >= 12 ? "yes" : "no";
+    this.cdays = cdays ?? null; this.contract = cdays == null ? null : Math.round(cdays / 30.4375 * 10) / 10;  // days / months from the game date to the contract's end
+    this.ca = ca ?? null; this.pa = pa ?? null; this.potGap = ca != null && pa != null ? pa - ca : null;
+    this.sc = null;
+  }
 }
+const ensure = r => {  // score a world row (once): r.sc = { positions, best, score, vsAge, win, pts, posText, posHtml }
+  if (r.sc) return r;
+  r.sc = scoreString(r.s, r.keeper, r.age);
+  if (r.pos) posInfo(r, r.sc);
+  return r;
+};
+if (WORLD) for (const k of [...POSITIONS, "best", "score", "vsAge", "win", "pts", "posText", "posHtml"])
+  Object.defineProperty(WorldRow.prototype, k, { configurable: true, get() { return (this.sc || ensure(this).sc)[k]; } });
+const ROWS = !WORLD ? DATA : WORLD.rows.map(([uid, name, ci, di, nat, age, foot, wage, value, rep, keeper, minutes, rating, s, pers, pos, loanFrom, cdays, ca, pa]) =>
+  new WorldRow(uid, name, pos, loanFrom, WORLD.clubs[ci] || "Free agent", WORLD.divs[di] || null, nat, age, foot, wage, value, rep, !!keeper, minutes, rating, s, pers == null ? null : pers / 100, cdays, ca, pa));
+// Positions (from the save: score.py FM_POSITIONS): FM's 1–20 rating for each, one letter each (A = 1 … T = 20)
+const POS_CODES = ["GK", "SW", "DL", "DC", "DR", "DM", "ML", "MC", "MR", "AML", "AMC", "AMR", "ST", "WBL", "WBR"];
+const PITCH = [[null, "ST", null], ["AML", "AMC", "AMR"], ["ML", "MC", "MR"], ["WBL", "DM", "WBR"], ["DL", "DC", "DR"], [null, "SW", null], [null, "GK", null]];  // the pop-over, top = attack: all 15 of FM's positions
+const NATURAL = 18, ACCOMPLISHED = 15;  // FM's natural and accomplished (fmsave's bands)
+const posRating = (r, code) => r.pos ? r.pos.charCodeAt(POS_CODES.indexOf(code)) - 64 : null;
+if (!WORLD) for (const r of ROWS) if (r.pos) posInfo(r, r);  // (world rows: lazily, in ensure)
 const HAS_POS = ROWS.some(r => r.pos);
 const POS_COL = { key: "posText", label: "Pos" };
 let posSel = {};  // { "AML": 15, "DC": 18 }: players need at least that rating in every one
@@ -230,16 +303,18 @@ const tierOf = d => { const m = /^[A-Z]{3}(\d+)/.exec(d || ""); return m ? +m[1]
 const MY_TIER = WORLD && tierOf(WORLD.myDiv);
 const PERSUADABLE = 0.7;  // the maybe toggle: Pers at least this (score.py persuadable(): the model)
 const TOGGLES = !WORLD ? [] : [
-  { key: "pers", hint: "m", label: "<u>m</u>aybe", title: `persuadable: likely to consider a transfer to ${WORLD.managed} (≥ 70%; free agents: reputation up to 1.2× the club's)`,
-    test: r => r.pers != null ? r.pers >= PERSUADABLE : r.club !== "Free agent" || WORLD.cap == null || r.rep <= WORLD.cap },
-  { key: "eng", hint: "e", label: "<u>E</u>ngland", title: "clubs in England's leagues, and English free agents", test: r => r.div ? r.div.startsWith("ENG") : r.nat === "ENG" },
-  { key: "lower", hint: "l", label: "<u>l</u>ower divs", title: `divisions below ${WORLD.myDiv || "yours"}`, test: r => { const t = tierOf(r.div); return t == null || MY_TIER == null || t > MY_TIER; } },
+  { key: "pers", hint: "m", label: "<u>m</u>aybe", title: `maybe: likely to consider joining you (≥ 70% chance of considering a transfer to ${WORLD.managed}; free agents: reputation up to 1.2× the club's)`,
+    test: r => r.pers != null ? r.pers >= PERSUADABLE : WORLD.cap == null || r.rep <= WORLD.cap },
+  { key: "home", hint: "h", label: `<u>h</u>ome (${WORLD.myNat})`, title: `home (${WORLD.myNat}): clubs and free agents in your country`, test: r => r.div ? r.div.startsWith(WORLD.myNat) : r.nat === WORLD.myNat },
+  { key: "free", hint: "a", on: false, label: "free <u>a</u>gents", title: "free agents: only players without a club", test: r => r.club === "Free agent" },
+  { key: "exp", hint: "e", on: false, label: "<u>e</u>xpiring", title: "expiring: contract ends within 12 months of the game date", test: r => r.cdays != null && r.cdays <= 365 },
+  { key: "lower", hint: "l", label: "<u>l</u>ower divs", title: `lower divs: only divisions below ${WORLD.myDiv || "yours"}`, test: r => { const t = tierOf(r.div); return t == null || MY_TIER == null || t > MY_TIER; } },
 ];
-let toggles = Object.fromEntries(TOGGLES.map(t => [t.key, true]));
+let toggles = Object.fromEntries(TOGGLES.map(t => [t.key, t.on ?? true]));
 const PAGE_ROWS = 100;
 let pageStart = 0, base = [];
 const input = document.getElementById("filter"), help = document.getElementById("help"), detail = document.getElementById("detail");
-const DEFAULT_SORT = COLS.some(c => c.key === "vsAge") ? "vsAge" : COLS.find(c => c.num && c.fmt)?.key;
+const DEFAULT_SORT = COLS.find(c => c.default)?.key ?? (COLS.some(c => c.key === "vsAge") ? "vsAge" : COLS.find(c => c.num && c.fmt)?.key);
 let sortKey = DEFAULT_SORT, dir = -1, cur = { r: 0, c: 0 }, view = [];
 
 try {
@@ -271,7 +346,7 @@ function parseFilter(q) {
     const m = tok.match(/^([^:=<>!]+)(<=|>=|!=|<|>|=|:)(.*)$/);
     if (!m) {
       const t = tok.replace(/"/g, "").toLowerCase();
-      return r => `${r.name} ${r.club || ""} ${r.div || ""} ${r.team || ""} ${r.loan ? loanLabel(r).replace(" ", "-") : ""}`.toLowerCase().includes(t);
+      return r => (r.hay ??= `${r.name} ${r.club || ""} ${r.div || ""} ${r.team || ""} ${r.loan ? loanLabel(r).replace(" ", "-") : ""}`.toLowerCase()).includes(t);  // r.hay: lowercased once per row
     }
     const col = findCol(m[1]), op = m[2], raw = m[3].replace(/"/g, "");
     if (!col || raw === "") { bad = true; return () => true; }
@@ -294,6 +369,12 @@ function parseFilter(q) {
   return { tests, bad };
 }
 
+// Contract end from days after the game date: "Jun 31" (June 2031)
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const cdateFull = d => new Date(Date.parse(WORLD.date) + d * 864e5).toISOString().slice(0, 10);
+const cdateShort = d => { const t = cdateFull(d); return MONTHS[+t.slice(5, 7) - 1] + " " + t.slice(2, 4); };
+const COLLATOR = new Intl.Collator();  // = localeCompare, without looking the locale up on every comparison
+
 // Filter and sort: on a new filter, sort or toggle (not on cursor moves: 40k+ rows on the players page)
 function refresh() {
   const { tests, bad } = parseFilter(input.value);
@@ -305,11 +386,13 @@ function refresh() {
   const ci = COLS.indexOf(POS_COL);
   if (need.length && ci < 0) { COLS.splice(1, 0, POS_COL); if (cur.c >= 1) cur.c++; }
   if (!need.length && ci >= 0) { COLS.splice(ci, 1); if (cur.c >= ci) cur.c = Math.max(0, cur.c - 1); if (sortKey === POS_COL.key) sortKey = DEFAULT_SORT; }
-  view = base.filter(r => need.every(([c, lo]) => posRating(r, c) >= lo) && tests.every(t => t(r))).sort((a, b) => {
-    const x = a[sortKey], y = b[sortKey];
+  const rows = base.filter(r => need.every(([c, lo]) => posRating(r, c) >= lo) && tests.every(t => t(r)));
+  const keys = rows.map(r => r[sortKey]);  // read each row's key once (a world row scores on its first read)
+  view = Array.from(rows.keys()).sort((i, j) => {
+    const x = keys[i], y = keys[j];
     if (x == null || y == null) return (x == null) - (y == null);  // blanks always last
-    return (typeof x === "number" ? x - y : String(x).localeCompare(String(y))) * dir;
-  });
+    return (typeof x === "number" ? x - y : COLLATOR.compare(String(x), String(y))) * dir;
+  }).map(i => rows[i]);
 }
 
 function render(again = true) {
@@ -318,28 +401,30 @@ function render(again = true) {
   cur.c = Math.max(0, Math.min(cur.c, COLS.length - 1));
   pageStart = Math.floor(cur.r / PAGE_ROWS) * PAGE_ROWS;  // the page of PAGE_ROWS rows the cursor is on
   const shown = view.slice(pageStart, pageStart + PAGE_ROWS), n = x => x.toLocaleString("en-GB");
-  document.getElementById("count").textContent = view.length > PAGE_ROWS ?
-    `${n(pageStart + 1)}–${n(pageStart + shown.length)} of ${n(view.length)}/${n(base.length)}` : `${n(view.length)}/${n(base.length)}`;
+  // "1–100 of 700 (3,434 before toggles)": the rows shown, those that pass, and what's left out by the toggles (or by the filter, with no toggles)
+  const before = TOGGLES.length ? (ROWS.length !== base.length ? `${n(ROWS.length)} before toggles` : "") : (base.length !== view.length ? `${n(base.length)} before the filter` : "");
+  document.getElementById("count").textContent = (view.length > PAGE_ROWS ? `${n(pageStart + 1)}–${n(pageStart + shown.length)} of ${n(view.length)}` : `${n(view.length)} ${view.length === 1 ? "row" : "rows"}`) + (before ? ` (${before})` : "");
   const pager = document.getElementById("pager"), pages = Math.ceil(view.length / PAGE_ROWS), pg = pageStart / PAGE_ROWS + 1;
   pager.style.display = pages > 1 ? "block" : "none";
   pager.innerHTML = `page <b>${pg}</b> of ${pages}` + (pg < pages ? ` · <a data-step="1"><b>n</b> next</a>` : "") + (pg > 1 ? ` · <a data-step="-1"><b>p</b> previous</a>` : "");
   const tg = document.getElementById("toggles");
   tg.style.display = TOGGLES.length ? "inline-flex" : "none";
-  tg.innerHTML = TOGGLES.map(t => `<button data-t="${t.key}" class="${toggles[t.key] ? "on" : ""}" title="${t.title} (${t.hint})">${t.label}</button>`).join("");
+  tg.innerHTML = TOGGLES.map(t => `<button data-t="${t.key}" class="${toggles[t.key] ? "on" : ""}" aria-pressed="${!!toggles[t.key]}" title="${t.title} (key ${t.hint})">${t.label}</button>`).join("");
   renderPos();
   if (BATCHES.length) {
     const el = document.getElementById("batch");
     el.style.display = "inline";
-    el.innerHTML = BATCHES.length > 1 ? `${batch + 1}/${BATCHES.length} <b>b</b>` : "";
+    el.innerHTML = esc(BATCHES[batch]) + (BATCHES.length > 1 ? ` · ${batch + 1}/${BATCHES.length} <b>b</b>` : "");
     el.title = `${BATCHES[batch]} · b: older batch · B: newer`;
   }
   document.getElementById("head").innerHTML = COLS.map((c, ci) =>
-    `<th data-key="${c.key}" class="${c.num ? "num" : ""} ${c.key === sortKey ? "sorted " + (dir > 0 ? "asc" : "desc") : ""} ${ci === cur.c ? "curcol" : ""}">${c.label}</th>`).join("");
-  document.getElementById("body").innerHTML = shown.map((r, i) => { const ri = pageStart + i; return `<tr class="${ri === cur.r ? "currow" : ""}">` + COLS.map((c, ci) => {
+    `<th data-key="${c.key}" class="${c.num ? "num" : ""} ${c.key === sortKey ? "sorted " + (dir > 0 ? "asc" : "desc") : ""} ${ci === cur.c ? "curcol" : ""}"${c.title ? ` title="${esc(c.title)}"` : ""}${c.key === sortKey ? ` aria-sort="${dir > 0 ? "ascending" : "descending"}"` : ""}>${c.label}</th>`).join("");
+  document.getElementById("body").innerHTML = !shown.length ? `<tr id="loading"><td colspan="${COLS.length}">No rows match${input.value ? " this filter" : ""}.</td></tr>` : shown.map((r, i) => { const ri = pageStart + i; return `<tr class="${ri === cur.r ? "currow" : ""}">` + COLS.map((c, ci) => {
     const v = r[c.key], at = ri === cur.r && ci === cur.c ? " cur" : "";
     if (v == null) return `<td class="${c.num ? "num " : ""}dim${at}">–</td>`;
     if (c.fmt === "money") return `<td class="num${at}">${FMT.wage(v)}</td>`;
     if (c.fmt === "range") return `<td class="num${at}">${r.valueLo === v ? FMT.value(v) : FMT.value(r.valueLo) + "–" + FMT.value(v)}</td>`;
+    if (c.fmt === "cdate") return `<td class="num ${v <= 6 ? "t0" : v <= 12 ? "t2" : ""}${at}" title="${esc(cdateFull(r.cdays))}: ${v} months left">${cdateShort(r.cdays)}</td>`;
     if (c.fmt === "yesno") return `<td class="${v === "yes" ? "t4" : "dim"}${at}">${v}</td>`;
     if (c.fmt) return `<td class="num ${tier(v, RANGE[c.fmt])}${at}">${FMT[c.fmt](v)}</td>`;
     if (c.key === "posText") return `<td class="${at}">${r.posHtml}</td>`;
@@ -357,11 +442,12 @@ function renderPos() {
   box.style.display = HAS_POS && TABLE ? "inline-block" : "none";
   if (!HAS_POS) return;
   btn.className = sel.length ? "on" : "";
-  btn.title = "positions: players who cover every one set (o)";
+  btn.title = "positions: only players who can play every position you set (o)";
+  btn.setAttribute("aria-pressed", sel.length ? "true" : "false"); btn.setAttribute("aria-expanded", pitch.classList.contains("show") ? "true" : "false");
   btn.innerHTML = `p<u>o</u>s` + (sel.length ? ": " + sel.map(([c, lo]) => `<span class="${lo >= NATURAL ? "pn" : "pa"}">${c}${lo}</span>`).join(" ") : "");
-  pitch.innerHTML = `<div class="grid">${PITCH.flat().map(c => c == null ? "<span></span>" :
+  pitch.innerHTML = `<div class="instr">click: <span class="pn">18+ natural</span> · again: <span class="pa">15+</span> · again: off</div><div class="grid">${PITCH.flat().map(c => c == null ? "<span></span>" :
     `<button data-pos="${c}" class="${posSel[c] ? "s" + posSel[c] : ""}${c === posCur ? " cur" : ""}">${c}</button>`).join("")}</div>
-    <div class="sub"><span class="pn">natural</span> · <span class="pa">accomplished</span></div>`;
+    <div class="sub">${sel.length ? `<a data-clear="1">clear (<b>x</b>)</a> · ` : ""}esc closes</div>`;
 }
 function cyclePos(c) {
   const next = { undefined: NATURAL, [NATURAL]: ACCOMPLISHED, [ACCOMPLISHED]: undefined }[posSel[c]];
@@ -396,6 +482,8 @@ function sortBy(ci) {
 
 document.addEventListener("keydown", e => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const ae = document.activeElement;
+  if (ae && (ae.tagName === "BUTTON" || ae.tagName === "SELECT" || ae.tagName === "A") && (e.key === "Enter" || e.key === " ")) return;  // Enter / Space press the focused button
   if (document.activeElement === input) {
     if (e.key === "Escape" || e.key === "Enter") input.blur();
     return;
@@ -406,7 +494,10 @@ document.addEventListener("keydown", e => {
     return;
   }
   if (e.key === "?") { help.classList.toggle("show"); e.preventDefault(); return; }
-  if (e.key === "Escape" && help.classList.contains("show")) { help.classList.remove("show"); return; }
+  if (help.classList.contains("show")) {  // the help has the keyboard: only esc closes it
+    if (e.key === "Escape") { help.classList.remove("show"); e.preventDefault(); }
+    return;
+  }
   if (pitch.classList.contains("show")) {  // the pitch has the keyboard: arrows move, enter clicks, esc (or o) closes
     const mv = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
     if (mv) movePos(...mv);
@@ -418,6 +509,7 @@ document.addEventListener("keydown", e => {
     return;
   }
   if (PAGES[e.key] && PAGES[e.key] !== PAGE) { location.href = PAGES[e.key] + ".html"; return; }
+  if (PAGE === "targets" && (e.key === "a" || e.key === "e")) { xiMode = xiMode === e.key ? "" : e.key; renderTiles(); e.preventDefault(); return; }
   if (!TABLE) return;
   const move = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
   const jump = { n: 1, p: -1 }[e.key];
@@ -557,12 +649,12 @@ function winBreakdown(r, last, key) {
       <tbody>${rows}</tbody></table>`;
 }
 
-// Filters page: DATA is a section heading, one entry per position, another heading, one per staff role (filters() and staff_filters() in score.py); staff values come with FM's words as labels
-function renderFilters() {
-  input.style.visibility = "hidden";
+// Tile pages (best XI, targets, search): DATA is a list of tiles and section headings (xi_page(), filters() and staff_filters() in score.py); staff values come with FM's words as labels
+function renderTiles() {
+  input.style.display = "none";
   const main = document.getElementById("main");
   main.className = "tiles";
-  main.innerHTML = DATA.map(f => f.section ? `<div class="section">${f.section}</div>` : f.medians ? medianTile(f) : `<div class="tile">
+  main.innerHTML = DATA.map(f => f.note ? `<div class="tile xi note">${esc(f.note)}</div>` : f.section ? `<div class="section">${f.section}${f.xi ? ` <button id="xifree" class="${xiMode === "a" ? "on" : ""}" title="signings: free agents only (a)">free <u>a</u>gents only</button><button id="xipre" class="${xiMode === "e" ? "on" : ""}" title="signings: free agents and contracts ending within 6 months, who can sign a pre-contract for no fee (e)">pr<u>e</u>-contract / free</button>` : ""}</div>` : f.medians ? medianTile(f) : f.xi ? xiTile(f) : f.xiCands ? xiCandsTile(f) : f.sell ? sellTile(f) : f.young ? youngTile(f) : f.staffCands ? staffCandsTile(f) : `<div class="tile">
     <div class="ttitle">${f.pos}${f.title ? ` <span class="sub">· ${f.title}</span>` : ""}</div>
     <table>
       <thead><tr><th>Attribute</th><th class="num wt">Wt</th>${f.players.map(p =>
@@ -570,6 +662,83 @@ function renderFilters() {
       <tbody>${f.rows.map(r => `<tr class="${r.min == null ? "minor" : ""}"><td>${r.attr}</td><td class="num wt">×${r.weight}</td>${r.values.map((v, i) =>
         `<td class="num ${tier(v, RANGE.attr)}">${r.labels ? r.labels[i] : v}</td>`).join("")}<td class="num search">${r.min == null ? "–" : r.min}</td></tr>`).join("")}</tbody>
     </table></div>`).join("");
+}
+// The XI tiles (xi_page() in score.py): the squad's best XI for save.toml's xi, then per group of like slots the signings who'd beat its weakest starter
+let xiMode = "";  // the XI signings: "a" free agents only, "e" free agents and pre-contracts (contract ends within 6 months), "" everyone
+document.addEventListener("click", e => {
+  const b = PAGE === "targets" && e.target.closest("#xifree, #xipre");
+  if (b) { const k = b.id === "xifree" ? "a" : "e"; xiMode = xiMode === k ? "" : k; renderTiles(); }
+});
+const xiWho = p => p ? `${esc(p.name)}<span class="sub"> ${p.age ?? ""}</span>` : `<span class="sub">–</span>`;
+const XI_POS = { GK: "goalkeeper", CB: "centre-back", FB: "full-back", WB: "wing-back", "6": "defensive midfielder (6)", "8": "central midfielder (8)",
+  wing: "winger", "10": "attacking midfielder (10)", "9": "striker (9)" };  // the weights file's positions, in words
+function xiTile(f) {
+  const budget = [f.budget != null ? `${FMT.money(f.budget)} fee` : "", f.wages != null ? `${FMT.money(f.wages)} a week` : ""].filter(Boolean).join(", ");
+  const cell = p => p ? `<td>${xiWho(p)}</td><td class="num ${tier(p.score, RANGE.f1)}">${p.score.toFixed(1)}</td>` : `<td class="dim">–</td><td class="num dim">–</td>`;
+  return `<div class="tile xi"><div class="ttitle">${esc(f.pos)}${f.name ? " · " + esc(f.name) : ""} <span class="sub">· ${f.n} players in your squad, not counting those out on loan</span></div>
+    ${budget ? `<div class="sub">Budget: ${esc(budget)}${f.fit ? ` · wage <b>estimates</b> (~) are a fit of every wage in the game on ability, reputation and age (n=${f.fit.n.toLocaleString("en-GB")}, R² ${f.fit.r2}; typically off by a factor of ${Math.exp(f.fit.rmse).toFixed(1)}); a signing's wage counts as the larger of his current wage and the estimate` : ""}</div>` : ""}<table>
+    <thead><tr><th>Slot</th><th>Starter</th><th class="num" title="the position's weights plus the slot's roles' key attributes, on FM's 1–20 scale">Score</th><th>Next best</th><th class="num" title="the best player not in the XI who can play the slot">Score</th>
+      <th class="num" title="starter minus next best; red above 1.5: thin cover">Gap</th></tr></thead>
+    <tbody>${f.slots.map(s => {
+      const gap = s.player && s.backup ? s.player.score - s.backup.score : null;
+      return `<tr><td class="slot" title="scored on ${esc(XI_POS[s.pos] || s.pos)} weights${s.roles.length ? "; roles: " + esc(s.roles.join(" / ")) : ""}">${esc(s.slot)}${s.roles.length ? `<span class="sub roles">${esc(s.roles.join(" / "))}</span>` : ""}</td>
+      ${s.player ? cell(s.player) : `<td class="dim" colspan="2">no eligible player</td>`}${cell(s.backup)}
+      <td class="num ${gap != null && gap > 1.5 ? "t0" : "dim"}">${gap == null ? "–" : gap.toFixed(1)}</td></tr>`;
+    }).join("")}</tbody>
+  </table></div>`;
+}
+function xiMaybe(c) {  // the Maybe column: a free agent has no club to persuade; unknown where the model wasn't fitted
+  if (c.club === "Free agent") return `<td class="num t4" title="a free agent: no club to persuade">free</td>`;
+  if (c.pers == null) return `<td class="num dim" title="unknown: the model of who'd consider joining you was fitted on English and Scottish clubs">–</td>`;
+  return `<td class="num ${c.pers >= 70 ? "t4" : c.pers >= 30 ? "t2" : "t0"}" title="chance they'd consider a transfer to you">${c.pers}%</td>`;
+}
+// Candidate rows: contract end ("Jun 31"), CA/PA, a "pre" marker (contract ends within 6 months: a pre-contract, no fee), hidden-attribute warnings
+const cShort = e => e ? MONTHS[+e.slice(5, 7) - 1] + " " + e.slice(2, 4) : "–";
+const warnTags = c => (c.warn || []).map(([t, tip]) => `<span class="warn" title="${esc(tip)}">⚠ ${esc(t)}</span>`).join("");
+const abilTag = c => c.ca != null ? `<span class="sub" title="current / potential ability, FM's 1–200"> ${c.ca}/${c.pa ?? "?"}</span>` : "";
+const contractCell = c => `<td class="num ${c.cdays != null && c.cdays <= 183 ? "t2" : ""}"${c.cend ? ` title="contract ends ${c.cend}"` : ""}>${cShort(c.cend)}${c.pre ? ` <span class="pre" title="contract ends within 6 months: he can sign a pre-contract with you, no fee">pre</span>` : ""}</td>`;
+const askCell = c => `<td class="num${c.est != null && c.est > (c.wage || 0) ? "" : " dim"}" title="estimate: what a club of your reputation might pay him (not FM's number)">${c.est == null ? "–" : "~" + FMT.money(c.est)}</td>`;
+const candWho = c => `${xiWho(c)}${abilTag(c)}${warnTags(c)}`;
+function xiCandsTile(f) {
+  const rows = xiMode === "a" ? f.free : xiMode === "e" ? f.pre : f.rows;
+  const body = rows.length ? rows.map(c => `<tr><td>${candWho(c)}</td><td class="wrap">${esc(c.club)} <span class="sub">${esc(c.div || "")}</span></td>${contractCell(c)}
+      <td class="num">${c.wage == null ? "–" : FMT.money(c.wage)}</td>${askCell(c)}<td class="num">${c.pre ? `<span class="dim" title="pre-contract: no fee">no fee</span>` : FMT.money(c.value)}</td>
+      <td class="num ${tier(c.score, RANGE.f1)}">${c.score.toFixed(1)}</td><td class="num">+${c.gain.toFixed(1)}</td>${xiMaybe(c)}</tr>`).join("")
+    : `<tr><td colspan="9" class="dim">${xiMode === "a" ? "no free agent" : xiMode === "e" ? "no free agent or expiring contract" : "no one in the save"} beats your starter${xiMode ? "" : " within the budget"}</td></tr>`;
+  return `<div class="tile"><div class="ttitle">${esc(f.pos)} <span class="sub">· ${esc(f.title)}</span></div>
+    <div class="sub">${esc(f.sub)} · ${xiMode === "a" ? `${f.nFree} free agents` : xiMode === "e" ? `${f.nPre} free agents or contracts ending within 6 months` : `${f.n} players`}, best ${rows.length}</div><table>
+    <thead><tr><th>Player <span class="sub">CA/PA</span></th><th>Club</th><th class="num" title="contract end; pre = within 6 months">Contract</th><th class="num">Wage</th>
+      <th class="num" title="estimate of what he'd ask a club of your reputation (fitted on every wage in the game); the budget check uses the larger of this and his wage">Ask</th><th class="num">Value</th>
+      <th class="num" title="the position's weights plus the slot's roles' key attributes, on FM's 1–20 scale">Score</th><th class="num" title="score minus your weakest starter in this group">Gain</th>
+      <th class="num" title="chance they'd consider joining you (the maybe toggle's model); free = a free agent; – = unknown">Maybe</th></tr></thead>
+    <tbody>${body}</tbody></table></div>`;
+}
+// The sell list: squad players in no slot's XI nor first reserve (xi_page() in score.py)
+function sellTile(f) {
+  return `<div class="tile xi"><div class="ttitle">${esc(f.pos)} <span class="sub">· ${f.n} players, top ${f.rows.length} by value · ${esc(f.sub)}</span></div><table>
+    <thead><tr><th>Player <span class="sub">CA/PA</span></th><th class="num">Age</th><th class="num">Value</th><th class="num">Wage</th><th class="num">Contract</th><th>Note</th></tr></thead>
+    <tbody>${f.rows.map(c => `<tr><td>${esc(c.name)}${abilTag(c)}</td><td class="num">${c.age ?? "–"}</td><td class="num">${c.value ? FMT.money(c.value) : "–"}</td>
+      <td class="num">${c.wage ? FMT.money(c.wage) : "–"}</td>${contractCell(c)}<td class="${c.kind === "keep" ? "t4" : c.kind === "sell" ? "t1" : "dim"}">${esc(c.note)}</td></tr>`).join("")
+      || `<tr><td colspan="6" class="dim">everyone is in the XI or first reserve</td></tr>`}</tbody></table></div>`;
+}
+// Young talents: the best potential in the pool up to the age limit (xi_page() in score.py)
+function youngTile(f) {
+  return `<div class="tile xi"><div class="ttitle">${esc(f.pos)} <span class="sub">· ${f.n} players, top ${f.rows.length} · ${esc(f.sub)}</span></div><table>
+    <thead><tr><th>Player <span class="sub">CA/PA</span></th><th class="num">Age</th><th>Club</th><th>Fits</th><th class="num" title="his score at that slot group">Score</th><th class="num">Contract</th><th class="num">Wage</th>
+      <th class="num" title="estimate of what he'd ask a club of your reputation">Ask</th><th class="num">Value</th><th class="num" title="chance they'd consider joining you">Maybe</th></tr></thead>
+    <tbody>${f.rows.map(c => `<tr><td>${esc(c.name)}${abilTag(c)}${warnTags(c)}</td><td class="num">${c.age ?? "–"}</td><td class="wrap">${esc(c.club)} <span class="sub">${esc(c.div || "")}</span></td>
+      <td class="wrap">${esc(c.slot)}</td><td class="num ${tier(c.score, RANGE.f1)}">${c.score.toFixed(1)}</td>${contractCell(c)}<td class="num">${c.wage == null ? "–" : FMT.money(c.wage)}</td>${askCell(c)}
+      <td class="num">${c.pre ? `<span class="dim" title="pre-contract: no fee">no fee</span>` : FMT.money(c.value)}</td>${xiMaybe(c)}</tr>`).join("")
+      || `<tr><td colspan="10" class="dim">no one that young is good enough within the budget</td></tr>`}</tbody></table></div>`;
+}
+// Staff signings: per role, the best staff in the game who'd beat yours, within the wage budget (staff_signings() in score.py)
+function staffCandsTile(f) {
+  return `<div class="tile"><div class="ttitle">${esc(f.pos)}${f.title ? ` <span class="sub">· ${esc(f.title)}</span>` : ""}</div>
+    <div class="sub">${esc(f.sub)}</div><table>
+    <thead><tr><th>Name</th><th>Club</th><th class="num">Age</th><th class="num">Score</th><th class="num">Wage</th><th class="num">Contract</th></tr></thead>
+    <tbody>${f.rows.map(c => `<tr><td>${esc(c.name)}${c.job ? ` <span class="sub">${esc(c.job)}</span>` : ""}${c.ca != null ? ` <span class="sub" title="current / potential ability">${c.ca}/${c.pa ?? "?"}</span>` : ""}</td>
+      <td class="wrap">${c.free ? `<span class="t4">free agent</span>` : esc(c.club)}</td><td class="num">${c.age ?? "–"}</td><td class="num ${tier(c.score, RANGE.f1)}">${c.score.toFixed(1)}</td>
+      <td class="num">${c.wage == null ? "–" : FMT.money(c.wage)}</td>${contractCell(c)}</tr>`).join("")}</tbody></table></div>`;
 }
 // The filters page's first tile: each division's median of the charts page's attributes (division_medians() in score.py)
 function medianTile(f) {
@@ -607,7 +776,8 @@ document.addEventListener("copy", e => {
   clearTimeout(count.timer);
   count.timer = setTimeout(() => { count.classList.remove("copied"); render(false); }, 1200);
 });
-input.addEventListener("input", () => { cur.r = 0; render(); });
+let typing = 0;  // the filter re-runs 60 ms after the last keystroke: 128k rows on the players page
+input.addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(() => { cur.r = 0; render(); }, 60); });
 function cycleBatch(step) {
   batch = (batch + step + BATCHES.length) % BATCHES.length;
   cur.r = 0;
@@ -619,8 +789,15 @@ document.getElementById("pager").addEventListener("click", e => { const a = e.ta
 help.addEventListener("click", e => { if (e.target === help) help.classList.remove("show"); });
 detail.addEventListener("click", e => { if (e.target === detail) detail.classList.remove("show"); });
 document.getElementById("helphint").addEventListener("click", e => { e.preventDefault(); help.classList.add("show"); });
+try {  // a one-line hint on the first visit, until dismissed
+  if (TABLE && !localStorage.getItem("fm:hint")) document.getElementById("hint").style.display = "flex";
+} catch (e) {}
+document.getElementById("hintx").addEventListener("click", () => {
+  document.getElementById("hint").style.display = "none";
+  try { localStorage.setItem("fm:hint", "1"); } catch (e) {}
+});
 if (PAGE.endsWith("staff")) input.placeholder = "/ filter  e.g. job:coach PosTct>=12 personality:prof";
-if (PAGE === "filters") renderFilters(); else render();
+if (TABLE) render(); else renderTiles();
 </script>
 </body>
 </html>

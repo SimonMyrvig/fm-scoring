@@ -1,34 +1,143 @@
 """Read an FM save file with fmsave (https://github.com/rhiever/fmsave) and write the tables `score.py import` uses.
 
-    uvx --python 3.12 --with "fmsave>=0.12.6" python fmsave_read.py SAVE.fm OUT_DIR
+    uvx --python 3.12 --with "fmsave>=0.12.6" python fmsave_read.py SAVE.fm OUT_DIR [--no-match | --match-since=YYYY-MM-DD]
 
 Runs under fmsave's Python (3.12+), not score.py's: score.py stays stdlib-only and runs this as its own program.
-Reads the save once and writes OUT_DIR/info.json plus one CSV per table (fmsave's own columns), so a whole-world
-read takes seconds rather than a minute of separate `fmsave export` calls.
+Writes OUT_DIR/info.json plus one CSV per table (fmsave's own columns). fmsave parses each table separately (about
+15-35 s each for a big save), so the tables are read by several processes at once, each opening the save itself.
+Match data (OUT_DIR/match/) is read only without --no-match, and, with --match-since, only if the game date is 7+ days after it.
 """
+import csv
 import json
 import sys
+from concurrent.futures import ProcessPoolExecutor
+from datetime import date
 from pathlib import Path
 
 import fmsave
 
-TABLES = ["managed_clubs", "players", "player_season_stats", "staff", "clubs", "nations", "competitions"]
+MATCH_EVERY_DAYS = 7
+# The only player-stat columns anything reads (score.py: SUM_COLS and what season_pool / import use)
+STAT_COLS = ["player_uid", "player_name", "kind", "club_uid", "competition_reference", "season_year", "average_rating", "rated_appearances",
+             "minutes", "starts", "goals", "assists", "expected_goals", "expected_assists", "shots", "key_passes", "progressive_passes",
+             "crosses_completed", "dribbles", "tackles_completed", "interceptions", "possession_won", "clearances", "headers_won",
+             "expected_goals_prevented", "passes_attempted", "passes_completed", "goals_allowed", "shots_on_target_faced"]
+TEAM_COLS = ["competition_id", "home_team_id", "away_team_id", "date", "team_id", "expected_goals", "shots", "shots_on_target",
+             "possession_percent", "passes_attempted", "passes_completed", "crosses_attempted", "tackles_completed", "corners"]
 
 
-def main(save, out):
-    out = Path(out)
-    out.mkdir(parents=True, exist_ok=True)
-    with fmsave.open(save) as s:
-        info = s.info
-        (out / "info.json").write_text(json.dumps({"game_date": info.game_date.isoformat(), "build": info.build,
-                                                   "known_build": info.known_build}), encoding="utf-8")
-        for name in TABLES:
+def write_cols(table, path, cols, test=None):
+    """Like table.write_csv, but only `cols` (fmsave's tables have ~100) and only the rows that pass `test`."""
+    def cell(v):
+        return "" if v is None else ("true" if v else "false") if isinstance(v, bool) else v
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        wr = csv.writer(f, lineterminator="\n")
+        wr.writerow(cols)
+        for r in table:
+            if test is None or test(r):
+                wr.writerow([cell(getattr(r, c, None)) for c in cols])
+
+
+def open_save(save):
+    import warnings
+    warnings.simplefilter("ignore")  # fmsave's build warnings: score.py prints its own
+    return fmsave.open(save)
+
+
+def task_players(save, out):
+    with open_save(save) as s:
+        s.managed_clubs().write_csv(out / "managed_clubs.csv")
+        s.players().write_csv(out / "players.csv")
+
+
+def task_stats(save, out):
+    """This season's 'overall' (minutes, rating) and 'league' rows of players who played: all score.py uses."""
+    with open_save(save) as s:
+        write_cols(s.player_season_stats(), out / "player_season_stats.csv", STAT_COLS, lambda r: r.kind in ("overall", "league") and r.minutes)
+
+
+def task_staff(save, out, names):
+    with open_save(save) as s:
+        for name in names:
             getattr(s, name)().write_csv(out / f"{name}.csv")
-        # league tables: competition -> its clubs' first teams (cups and youth leagues are told apart in score.py)
+
+
+def task_leagues(save, out, match):
+    """League tables (competition -> its clubs' first teams; cups and youth leagues are told apart in score.py) and, for
+    match data, fixtures of this season and last in competitions with a table (score.py cuts them to coded leagues)."""
+    with open_save(save) as s:
         rows = [{"competition_id": t.competition_id, "teams": [{"club_uid": r.club_uid, "team_slot": r.team_slot} for r in t.rows]}
                 for t in s.league_tables()]
         (out / "league_tables.json").write_text(json.dumps(rows), encoding="utf-8")
+        if match:
+            comps = {t["competition_id"] for t in rows}
+            fixtures = s.fixtures()
+            cur = max((f.season_start_year for f in fixtures if f.played and f.season_start_year is not None), default=None)
+            if cur is not None:
+                fixtures.filter(lambda f: f.season_start_year is not None and f.season_start_year >= cur - 1 and f.competition_id in comps) \
+                    .write_csv(out / "match" / "fixtures.csv")
+
+
+def task_team_stats(save, out):
+    with open_save(save) as s:
+        write_cols(s.team_match_stats(), out / "match" / "team_match_stats.csv", TEAM_COLS)
+        m = out / "match"
+        s.tactics().write_csv(m / "tactics_raw.csv")
+    tactics = []  # every stored tactic: name, mentality and per slot the positions and roles in and out of possession
+    with open(m / "tactics_raw.csv", newline="", encoding="utf-8") as f:
+        for r in csv.DictReader(f):
+            tactics.append({"club_uid": r["club_uid"], "club": r["club_name"], "team_slot": r["team_slot"], "index": r["index"],
+                            "name": r["name"], "style": r["style_name"], "mentality": r["mentality"],
+                            "slots": [{"slot": x["number"], "in_positions": x["in_possession_positions"], "in_role": x["in_possession_role"],
+                                       "out_positions": x["out_of_possession_positions"], "out_role": x["out_of_possession_role"]}
+                                      for x in json.loads(r["slots"])]})
+    (m / "tactics_raw.csv").unlink()
+    (m / "tactics.json").write_text(json.dumps(tactics, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def task_history(save, out, cur):
+    """League rows of this season and last (the 'overall' kind doesn't exist here); score.py cuts it to the right players."""
+    with open_save(save) as s:
+        s.player_season_history().filter(lambda h: h.kind == "league" and h.season_year is not None and h.season_year >= cur - 1) \
+            .write_csv(out / "match" / "player_season_history_raw.csv")
+
+
+def main(save, out, *flags):
+    csv.field_size_limit(2**30)
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    with open_save(save) as s:
+        info = s.info
+        game_date = info.game_date
+        (out / "info.json").write_text(json.dumps({"game_date": game_date.isoformat(), "build": info.build,
+                                                   "known_build": info.known_build}), encoding="utf-8")
+    match = "--no-match" not in flags
+    # --reuse-history=YYYY-MM-DD: the date of an earlier import's match data. Its history (completed seasons: they don't change) is
+    # reused, and not read again (the slowest table), when that import was in the same season: score.py then copies the file.
+    reuse = next((f.split("=", 1)[1] for f in flags if f.startswith("--reuse-history=")), "")
+    since = next((f.split("=", 1)[1] for f in flags if f.startswith("--match-since=")), "")
+    if match and since and (game_date - date.fromisoformat(since)).days < MATCH_EVERY_DAYS:
+        match = False
+    if match:
+        (out / "match").mkdir(exist_ok=True)
+    # the game's season: starts in July (FM's player_season_history.season_year is the starting year)
+    cur = game_date.year if game_date.month >= 7 else game_date.year - 1
+    reused = False
+    if match and reuse:
+        d = date.fromisoformat(reuse)
+        reused = (d.year if d.month >= 7 else d.year - 1) == cur
+    (out / "reused_history.json").write_text(json.dumps(reused), encoding="utf-8")
+    with ProcessPoolExecutor(max_workers=7) as ex:
+        jobs = [ex.submit(task_players, save, out), ex.submit(task_stats, save, out),
+                ex.submit(task_staff, save, out, ("staff", "clubs", "nations", "competitions")),
+                ex.submit(task_staff, save, out, ("staff_candidates",)), ex.submit(task_leagues, save, out, match)]
+        if match:
+            jobs.append(ex.submit(task_team_stats, save, out))
+            if not reused:
+                jobs.append(ex.submit(task_history, save, out, cur))
+        for j in jobs:
+            j.result()  # raises what a task raised
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:3])
+    main(*sys.argv[1:])

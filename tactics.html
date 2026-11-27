@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>
+__THEME__
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
+  @media (max-width: 900px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+  .tile { margin-bottom: 12px; overflow-x: auto; }
+  .grid .tile { margin-bottom: 0; }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  th, td { padding: 4px 8px; white-space: nowrap; text-align: right; }
+  th { color: var(--dim); font-weight: 600; border-bottom: 1px solid var(--line); }
+  tbody td { border-bottom: 1px solid #262a3c; }
+  th:first-child, td:first-child, td.l, th.l { text-align: left; }
+  #metrics th { cursor: pointer; user-select: none; } #metrics th.sorted { color: var(--cyan); }
+  tr.me td { background: color-mix(in srgb, var(--orange) 14%, transparent); }
+  tr.me td:first-child { color: var(--orange); font-weight: 700; }
+  tr.gone td { opacity: .55; }
+  .notes { margin: 0; padding-left: 18px; } .notes li { margin: 4px 0; }
+  .badge { display: inline-block; min-width: 22px; text-align: center; border-radius: 6px; font-weight: 700; color: var(--desk); padding: 0 6px; }
+  .bw { background: var(--green); } .bd { background: var(--yellow); } .bl { background: var(--red); }
+  .z { border-radius: 6px; padding: 1px 6px; }
+  .z4 { background: color-mix(in srgb, var(--green) 35%, transparent); } .z3 { background: color-mix(in srgb, var(--green) 16%, transparent); }
+  .z1 { background: color-mix(in srgb, var(--red) 16%, transparent); } .z0 { background: color-mix(in srgb, var(--red) 35%, transparent); }
+  .avg { color: var(--dim); font-size: 11px; margin-left: 4px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .chip { border: 1px solid var(--line); border-radius: 999px; padding: 1px 10px; color: var(--dim); }
+  .chip b { color: var(--fg); font-weight: 600; }
+  svg { display: block; width: 100%; overflow: visible; }
+  svg text { fill: var(--dim); font-size: 11px; } svg .lbl { fill: var(--fg); } svg .me { fill: var(--orange); font-weight: 700; }
+  svg line { stroke: var(--line); }
+  .seg button { font: inherit; font-size: 12px; color: var(--dim); background: transparent; border: 1px solid var(--line); border-radius: 999px; padding: 1px 12px; cursor: pointer; }
+  .seg button.on { color: var(--desk); background: var(--cyan); border-color: var(--cyan); font-weight: 700; }
+  #help { display: none; position: fixed; inset: 0; background: #16161ee6; align-items: center; justify-content: center; z-index: 10; }
+  #help.show { display: flex; } #help .tile { width: min(520px, calc(100vw - 32px)); }
+  #help td { text-align: left; white-space: normal; } #help td:first-child { color: var(--cyan); white-space: nowrap; }
+  .helphint { color: var(--dim); text-decoration: none; white-space: nowrap; margin-left: auto; } .helphint b { color: var(--fg); font-weight: normal; }
+</style>
+</head>
+<body>
+<div class="bar">
+  <span class="pages">__NAV__</span>
+  <span class="seg" id="seasons"></span>
+  <a class="helphint" href="#" id="helphint"><b>?</b> keys</a>
+</div>
+<div id="app"></div>
+<div id="help" role="dialog" aria-modal="true" aria-label="keyboard shortcuts"><div class="tile">
+  <div class="ttitle">keyboard shortcuts</div>
+  <table>
+    <tr><td><b>1</b> … <b>9</b>, <b>0</b></td><td>squad · players · latest · staff · latest staff · charts · best XI · targets · search · tactics</td></tr>
+    <tr><td><b>?</b> / <b>esc</b></td><td>show / hide this</td></tr>
+  </table>
+  <div class="sub" style="margin-top:8px">Click a column of the league comparison to sort it. Hover a number for what it means.</div>
+</div></div>
+<script>
+const T = __DATA__, SITE = __SITE__;
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const app = document.getElementById("app"), help = document.getElementById("help");
+let season = 0, sortKey = "xgd", sortDir = -1;
+const fx = (v, d) => v == null ? "–" : v.toFixed(d);
+const zc = z => z == null ? "" : z >= 1 ? "z4" : z >= 0.3 ? "z3" : z > -0.3 ? "" : z > -1 ? "z1" : "z0";
+
+function render() {
+  if (!T) { app.innerHTML = `<div class="tile"><div class="ttitle">No match data yet</div><div class="sub">The tactics page reads the match data the import writes (saves/…/match/). Run update.bat (or <b>score.py import</b>) after saving in FM, with at least ${5} league matches played.</div></div>`; return; }
+  const S = T.seasons[season];
+  document.getElementById("seasons").innerHTML = T.seasons.length > 1 ? T.seasons.map((s, i) => `<button class="${i === season ? "on" : ""}" data-s="${i}">${esc(s.label)}</button>`).join("") : "";
+  const me = S.clubs.find(c => c.me);
+  const tac = T.tactic ? `<div class="chips"><span class="chip">tactic <b>${esc(T.tactic.name)}</b></span>${T.tactic.style ? `<span class="chip">style <b>${esc(T.tactic.style)}</b></span>` : ""}${T.tactic.mentality ? `<span class="chip">mentality <b>${esc(T.tactic.mentality)}</b></span>` : ""}<span class="chip">from the save of <b>${esc(T.date)}</b></span></div>` : "";
+  app.innerHTML = `
+    <div class="tile"><div class="ttitle">${esc(T.managed)} · ${esc(S.label)} at a glance</div>${tac}
+      <ul class="notes">${T.notes.map(n => `<li>${esc(n)}</li>`).join("")}</ul>
+      ${T.curN < 5 ? `<div class="sub">This season (${esc(T.curLabel)}): only ${T.curN} league match${T.curN === 1 ? "" : "es"} so far; it shows here from 5.</div>` : ""}</div>
+    <div class="grid">
+      <div class="tile"><div class="ttitle">Chances for and against</div><div class="sub">xG for per match (right = more) against xG against (up = fewer). Top right is best.</div><div id="scatter"></div></div>
+      <div class="tile"><div class="ttitle">Recent matches</div><div class="sub">League and cup, newest first. xG when the match's stats were kept.</div>${recent()}</div>
+    </div>
+    <div class="tile"><div class="ttitle">League comparison · ${esc(S.label)}</div><div class="sub">Per match. Green = among the best in the league for that number, red = among the worst (no colour where neither is better). Faded: clubs no longer in the league.</div><table id="metrics">${metrics(S)}</table></div>
+    <div class="grid">
+      <div class="tile"><div class="ttitle">Your starters against their position</div><div class="sub">Your best XI, per 90 minutes, against the league's players at the same position (small number = league average). Green = well above average, red = well below. Coloured from ${T.min.now} minutes this season, ${T.min.last} last season.</div>${starters()}</div>
+      <div class="tile"><div class="ttitle">Over- and under-performers · ${esc(S.label)}</div><div class="sub">Squad players with ${T.perfMin}+ minutes. Goals against xG; rating against what players with the same attribute score usually get.</div>${perf(S)}</div>
+    </div>
+    <div class="tile"><div class="ttitle">Table · ${esc(S.label)}</div>${table(S)}</div>`;
+  scatter(S);
+}
+
+function metrics(S) {
+  const rows = [...S.clubs].sort((a, b) => ((a.vals[sortKey] ?? -1e9) - (b.vals[sortKey] ?? -1e9)) * sortDir);
+  const rank = {};
+  for (const m of T.metrics) {
+    if (!m.better) continue;
+    const vs = S.clubs.map(c => c.vals[m.key]).filter(v => v != null).sort((a, b) => m.better === "hi" ? b - a : a - b);
+    rank[m.key] = v => { const i = vs.indexOf(v), n = vs.length; return i < n / 4 ? "z4" : i < n / 2.5 ? "z3" : i >= n - n / 4 ? "z0" : i >= n - n / 2.5 ? "z1" : ""; };
+  }
+  return `<thead><tr><th class="l">Club</th><th title="matches with stats">M</th>${T.metrics.map(m => `<th data-k="${m.key}" title="${esc(m.tip)}" class="${m.key === sortKey ? "sorted" : ""}">${esc(m.label)}${m.key === sortKey ? (sortDir < 0 ? " ↓" : " ↑") : ""}</th>`).join("")}</tr></thead>
+    <tbody>${rows.map(c => `<tr class="${c.me ? "me" : ""} ${c.now ? "" : "gone"}"><td>${esc(c.name)}</td><td>${c.n}</td>${T.metrics.map(m => {
+      const v = c.vals[m.key];
+      return `<td>${v == null ? "–" : `<span class="z ${rank[m.key] ? rank[m.key](v) : ""}">${v.toFixed(m.dec)}</span>`}</td>`; }).join("")}</tr>`).join("")}</tbody>`;
+}
+
+function recent() {
+  if (!T.recent.length) return `<div class="sub">No matches yet.</div>`;
+  return `<table><thead><tr><th class="l">Date</th><th class="l">Opponent</th><th></th><th>Score</th><th title="expected goals for – against">xG</th><th title="possession">Poss</th></tr></thead><tbody>${T.recent.map(m => {
+    const r = m.gf > m.ga ? ["W", "bw"] : m.gf < m.ga ? ["L", "bl"] : ["D", "bd"];
+    return `<tr><td class="l">${esc(m.date)}</td><td class="l">${esc(m.opp)} <span class="sub">${m.home ? "home" : "away"}${m.cup ? " · cup" : ""}</span></td><td><span class="badge ${r[1]}">${r[0]}</span></td><td>${m.gf}–${m.ga}</td>
+      <td>${m.xgf == null ? "–" : `${m.xgf.toFixed(1)}–${m.xga.toFixed(1)}`}</td><td>${m.poss == null ? "–" : Math.round(m.poss) + "%"}</td></tr>`; }).join("")}</tbody></table>`;
+}
+
+function starters() {
+  if (!T.starters.length) return `<div class="sub">No best XI: add an <b>xi</b> list to save.toml (see the best XI page).</div>`;
+  return T.starters.map(s => {
+    const stats = T.groups[s.group].stats;
+    const cell = (when, k) => { const v = s[when].vals[k]; if (!v) return `<td class="dim">–</td>`;
+      const st = T.stats[k]; return `<td title="${esc(st.tip)}; league average ${v[1] == null ? "–" : v[1].toFixed(st.dec)}"><span class="z ${zc(v[2])}">${v[0].toFixed(st.dec)}</span><span class="avg">${v[1] == null ? "" : v[1].toFixed(st.dec)}</span></td>`; };
+    return `<div style="margin:8px 0 2px"><b>${esc(s.slot)}</b> · ${esc(s.name)} <span class="sub">${esc(s.role)} · ${esc(T.groups[s.group].name)}</span></div>
+      <table><thead><tr><th class="l">Season</th><th>Mins</th>${stats.map(k => `<th title="${esc(T.stats[k].tip)}">${esc(T.stats[k].label)}</th>`).join("")}</tr></thead><tbody>
+      ${[["now", T.curLabel], ["last", T.lastLabel]].map(([w, l]) => `<tr><td class="l">${esc(l)}</td><td>${s[w].min}</td>${stats.map(k => cell(w, k)).join("")}</tr>`).join("")}</tbody></table>`;
+  }).join("");
+}
+
+function perf(S) {
+  const rows = (T.perf[S.year] || []).slice().sort((a, b) => b.min - a.min);
+  if (!rows.length) return `<div class="sub">No one with ${T.perfMin}+ minutes.</div>`;
+  const d = (a, b, dec) => a == null || b == null ? `<td class="dim">–</td>` : `<td><span class="z ${zc((a - b) / (dec === 2 ? 0.25 : 2))}">${(a - b >= 0 ? "+" : "−") + Math.abs(a - b).toFixed(dec)}</span></td>`;
+  return `<table><thead><tr><th class="l">Player</th><th>Mins</th><th>Goals</th><th>xG</th><th title="goals minus xG">±</th><th>Assists</th><th>xA</th><th title="assists minus xA">±</th><th>Rating</th><th title="what players with the same best attribute score usually get">Expected</th><th>±</th></tr></thead><tbody>
+    ${rows.map(r => `<tr><td>${esc(r.name)}${r.keeper ? ` <span class="sub">GK</span>` : ""}</td><td>${r.min}</td><td>${fx(r.goals, 0)}</td><td>${fx(r.xg, 1)}</td>${d(r.goals, r.xg, 1)}<td>${fx(r.assists, 0)}</td><td>${fx(r.xa, 1)}</td>${d(r.assists, r.xa, 1)}
+      <td>${fx(r.rating, 2)}</td><td>${fx(r.exp, 2)}</td>${d(r.rating, r.exp, 2)}</tr>`).join("")}</tbody></table>`;
+}
+
+function table(S) {
+  return `<table><thead><tr><th>#</th><th class="l">Club</th><th>P</th><th>W</th><th>D</th><th>L</th><th>GF</th><th>GA</th><th>GD</th><th>Pts</th><th title="xG difference per match">xGD</th></tr></thead><tbody>
+    ${S.table.map((t, i) => { const c = S.clubs.find(c => c.uid === t.uid); const x = c?.vals.xgd;
+      return `<tr class="${t.me ? "me" : ""}"><td>${i + 1}</td><td class="l">${esc(t.name)}</td><td>${t.p}</td><td>${t.w}</td><td>${t.d}</td><td>${t.l}</td><td>${t.gf}</td><td>${t.ga}</td><td>${t.gf - t.ga >= 0 ? "+" : ""}${t.gf - t.ga}</td><td><b>${t.pts}</b></td><td>${x == null ? "–" : (x >= 0 ? "+" : "") + x.toFixed(2)}</td></tr>`; }).join("")}</tbody></table>`;
+}
+
+let lastScatter = null, rzTimer = 0;
+window.addEventListener("resize", () => { clearTimeout(rzTimer); rzTimer = setTimeout(() => { if (lastScatter) scatter(lastScatter); }, 100); });
+function scatter(S) {
+  const pts = S.clubs.filter(c => c.vals.xgf != null && c.vals.xga != null), P = 36;
+  const box = document.getElementById("scatter"), W = Math.round(box.clientWidth) || 460, H = Math.round(Math.min(340, W * 0.65));
+  lastScatter = S;
+  const xs = pts.map(c => c.vals.xgf), ys = pts.map(c => c.vals.xga);
+  const pad = (a, b) => [a - (b - a) * 0.08 - 0.01, b + (b - a) * 0.08 + 0.01];
+  const [x0, x1] = pad(Math.min(...xs), Math.max(...xs)), [y0, y1] = pad(Math.min(...ys), Math.max(...ys));
+  const X = v => P + (v - x0) / (x1 - x0) * (W - P - 10), Y = v => 10 + (v - y0) / (y1 - y0) * (H - P - 10);  // fewer against = higher
+  const mx = xs.reduce((a, b) => a + b, 0) / xs.length, my = ys.reduce((a, b) => a + b, 0) / ys.length;
+  box.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="xG for against xG against, per club">
+    <line x1="${X(mx)}" x2="${X(mx)}" y1="10" y2="${H - P}" stroke-dasharray="4 4"/><line x1="${P}" x2="${W - 10}" y1="${Y(my)}" y2="${Y(my)}" stroke-dasharray="4 4"/>
+    <text x="${W - 10}" y="${H - 8}" text-anchor="end">xG for per match →</text><text x="4" y="${H - P + 14}">↑ fewer against</text>
+    ${pts.map(c => `<g><title>${esc(c.name)}: xG for ${c.vals.xgf.toFixed(2)}, against ${c.vals.xga.toFixed(2)}</title><circle cx="${X(c.vals.xgf)}" cy="${Y(c.vals.xga)}" r="${c.me ? 7 : 5}" fill="var(--${c.me ? "orange" : "blue"})" fill-opacity="${c.now ? 0.9 : 0.4}"/>
+      <text x="${X(c.vals.xgf) + (X(c.vals.xgf) > P + (W - P - 10) * 0.65 ? -8 : 8)}" y="${Y(c.vals.xga) + 4}" text-anchor="${X(c.vals.xgf) > P + (W - P - 10) * 0.65 ? "end" : "start"}" class="${c.me ? "me" : "lbl"}">${esc(c.name)}</text></g>`).join("")}</svg>`;
+}
+
+document.addEventListener("click", e => {
+  const s = e.target.closest("[data-s]"), h = e.target.closest("#metrics th[data-k]");
+  if (s) { season = +s.dataset.s; render(); }
+  if (h) { const k = h.dataset.k; if (k === sortKey) sortDir = -sortDir; else { sortKey = k; sortDir = T.metrics.find(m => m.key === k).better === "lo" ? 1 : -1; } render(); }
+});
+document.addEventListener("keydown", e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === "?") { help.classList.toggle("show"); e.preventDefault(); return; }
+  if (help.classList.contains("show")) { if (e.key === "Escape") help.classList.remove("show"); return; }
+  if (SITE.pages[e.key] && SITE.pages[e.key] !== "tactics") location.href = SITE.pages[e.key] + ".html";
+});
+help.addEventListener("click", e => { if (e.target === help) help.classList.remove("show"); });
+document.getElementById("helphint").addEventListener("click", e => { e.preventDefault(); help.classList.add("show"); });
+render();
+</script>
+</body>
+</html>
