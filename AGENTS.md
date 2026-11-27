@@ -2,30 +2,34 @@
 
 Scores Football Manager players on weighted attributes and tracks them over game time.
 FM has no data export, so the user takes screenshots of in-game player tables and an agent
-transcribes them to CSV. The managed club's own squad and staff can instead be read from the save file (`score.py import`). `score.py` turns those into ten pages per save (keys 1–9, then 0; `PAGES` in score.py):
+transcribes them to CSV. The managed club's own squad and staff can instead be read from the save file (`score.py import`). `score.py` turns those into eight numbered pages per save (keys 1–8; `PAGES` in score.py), plus two unnumbered ones:
 
-1. **squad**: the club the user manages
-2. **players**: every player in the game but the managed club's, from the save file (`world/`), with toggles, on by default: maybe
-   (likely persuadable: ≥ 70% chance they'd consider a transfer to the managed club; where the chance is unknown, no more famous than the club), good enough (`g`: CA within 5 of the best XI's weakest starter, or age ≤ 21 with PA ≥ 5 above it; hidden without a best XI), home (clubs in the managed club's nation's leagues, and its free agents), and the managed club's tier and below (`l`; home is off at first for a top-flight club). Saved toggles carry version `tv: 4`; older saved ones are ignored.
-   100 rows per page (`n` / `p`); `o` filters by FM position ratings. Without a save file: every other player they've screenshotted
-3. **last** (nav label "latest"): just the players from the most recent set of screenshots (e.g. one transfer search); `b` / `B` step back
-   through the last 3 sets (earlier `last_batch` / `last_names` values, from the `saves/` repo's history of save.toml).
-   With no screenshot batch (everything from the save file) it shows `squad_changes()`: the squad with each player's attribute changes (see Scoring)
-4. **staff**: every staff member observed, scored for each role (manager, coach groups, scout, physio…)
-5. **last_staff** (nav label "latest staff"): just the staff from the most recent set of staff screenshots; `b` / `B` likewise for the last 3.
-   With no staff screenshot batch it shows the club's own staff
-6. **charts**: one division at a time (from the save, or league searches): role scores by position, and an attribute
-   (a toggle: Acceleration, Pace, Stamina, Strength, Jumping Reach, Anticipation, Concentration) by position, with the squad overlaid;
-   then %win vs minutes and vs rating, and %win by club
-7. **xi** (nav label "best XI"; `xi.html`; from the save only): the best XI tile (the squad's best players for the tactic's slots), then the sell list
-8. **targets** (`targets.html`): per slot group, the signings who'd beat the weakest starter; then young talents; then "Staff who'd beat yours" (staff signings). `a` shows free agents only, `e` pre-contract and free
-9. **search** (`search.html`): the %win filter (each division's median of the charts page's attributes, its clubs' top 18 outfield, and the squad's); then "Player search minimums" per position (the squad's best players and suggested minimums for FM's player search); then "Staff search minimums" per role,
-   the club's best staff and suggested minimums (as FM's words) for FM's staff search
-0. **tactics** (`tactics.html`, `tactics_page()`; from the save's `match/<date>/` data): notes in plain English, an xG for vs against scatter, recent matches, a league comparison table (per-match team metrics, sortable),
+1. **squad**: the club the user manages. Columns include contract end, CA and PA (`squad_world_info`; the true numbers, from the latest world file). Above the table, a "Contracts running out" tile (see Scoring)
+2. **xi** (nav label "best XI"; `xi.html`; from the save only): the best XI tile (the squad's best players for the tactic's slots), then the sell list
+3. **tactics** (`tactics.html`, `tactics_page()`; from the save's `match/<date>/` data): notes in plain English, an xG for vs against scatter, recent matches, a league comparison table (per-match team metrics, sortable),
    the best XI's starters per 90 against the league average at their position, over/under-performers (goals vs xG; rating vs expected from attribute score), and the league table.
    The first team is the managed club's `team_id` with the most fixtures (a club's reserves and youth teams have their own `team_id`)
+4. **development** (`development.html`, `development_page()`; from the save only): the youth pathway tile, out-on-loan tiles, risers and fallers, and the decline watch
+5. **targets** (nav label "signings"; `targets.html`): per slot group, the signings who'd beat the weakest starter; then young talents. `a` shows free agents only, `e` pre-contract and free
+6. **players**: every player in the game but the managed club's, from the save file (`world/`), with toggles, on by default: maybe
+   (likely persuadable: ≥ 70% chance they'd consider a transfer to the managed club; where the chance is unknown, no more famous than the club), good enough (`g`: CA within 5 of the best XI's weakest starter, or age ≤ 21 with PA ≥ 5 above it; hidden without a best XI), home (clubs in the managed club's nation's leagues, and its free agents), and the managed club's tier and below (`l`; home is off at first for a top-flight club). Saved toggles carry version `tv: 4`; older saved ones are ignored.
+   100 rows per page (`n` / `p`); `o` filters by FM position ratings; `v` shows every column. Without a save file: every other player they've screenshotted.
+   Below the table, a collapsed "FM search helpers" section (what the old search page held): the %win filter (each division's median of the charts page's attributes, its clubs' top 18 outfield, and the squad's), then "Player search minimums" per position (the squad's best players and suggested minimums for FM's player search)
+7. **staff**: every staff member observed, scored for each role (manager, coach groups, scout, physio…). Below the table: "Staff who'd beat yours" (staff signings), then a collapsed "FM staff search minimums" per role,
+   the club's best staff and suggested minimums (as FM's words) for FM's staff search
+8. **charts**: one division at a time (from the save, or league searches): role scores by position, and an attribute
+   (a toggle: Acceleration, Pace, Stamina, Strength, Jumping Reach, Anticipation, Concentration) by position, with the squad overlaid;
+   then %win vs minutes and vs rating, and %win by club
 
-Pages 7–9 are tile pages (`TILE_PAGES`: `renderTiles` in template.html, no table).
+Unnumbered (`EXTRA_PAGES`), linked at the end of the nav only when there are screenshot batches:
+
+- **last** (nav label "latest"): just the players from the most recent set of screenshots (e.g. one transfer search); `b` / `B` step back
+  through the last 3 sets (earlier `last_batch` / `last_names` values, from the `saves/` repo's history of save.toml).
+  With no screenshot batch (everything from the save file) the page holds only a note and is not linked
+- **last_staff** (nav label "latest staff"): just the staff from the most recent set of staff screenshots; `b` / `B` likewise for the last 3.
+  With no staff screenshot batch it holds only a note and is not linked
+
+Pages xi, targets and development are tile pages (`TILE_PAGES`: `renderTileList` in template.html, no table). `build()` also leaves stale `filters.html` and `search.html` out of `out/`.
 
 Runs on macOS, Windows and Linux: stdlib Python 3.11+ only (`python3` here; on Windows it may be `python` or `py`).
 
@@ -34,11 +38,11 @@ Runs on macOS, Windows and Linux: stdlib Python 3.11+ only (`python3` here; on W
 | Path | Purpose |
 |---|---|
 | `config.toml` | This computer's settings: `active_save` (the save being worked on; only ever touch that save), `screenshots_dir`, `currency`, optional `money_rate` and `fmsave_python` (for `import`). Gitignored; `python3 score.py init` writes it, `config.example.toml` shows it. |
-| `saves/<save>/save.toml` | `weights` (→ `weights/<name>.toml`), `managed_club` (exactly as FM shows it), `short_name` (page 1 label), `division` (the managed club's, as FM shows it; the charts page's default without a save file), `save_file` (the `.fm` file `import` reads; optional), `last_batch` (obs files for page 3), `last_staff_batch` (staff files for page 5), `last_staff_names` (staff already observed to add to page 5), `intake_kept` (intake players kept: they join the squad), `released` (players gone since the latest squad screen) `signed` (players joined since) `recalled` (back from loan since), `staff_released` (staff let go since) and `aliases` (a name FM cut off in an obs file → the full name). |
+| `saves/<save>/save.toml` | `weights` (→ `weights/<name>.toml`), `managed_club` (exactly as FM shows it), `short_name` (squad page label), `division` (the managed club's, as FM shows it; the charts page's default without a save file), `save_file` (the `.fm` file `import` reads; optional), `last_batch` (obs files for the last page), `last_staff_batch` (staff files for the last_staff page), `last_staff_names` (staff already observed to add to the last_staff page), `intake_kept` (intake players kept: they join the squad), `released` (players gone since the latest squad screen) `signed` (players joined since) `recalled` (back from loan since), `staff_released` (staff let go since) and `aliases` (a name FM cut off in an obs file → the full name). |
 | `saves/<save>/obs/*.csv` | Observations: `<YYYY-MM-DD>_<source>_<view>.csv`, one per screenshot set. Append-only. |
 | `saves/<save>/staff/*.csv` | Staff observations: `<YYYY-MM-DD>_<source>.csv` (`search-coach`). Append-only. |
 | `saves/<save>/world/*.csv.gz` | Every player in the game, one file per `import` (`<YYYY-MM-DD>.csv.gz`): the players page, and its history. `<YYYY-MM-DD>_staff.csv.gz` beside it: every staff member in the game (not read by any page yet). |
-| `saves/<save>/match/<date>/` | Match data from each `import` (skip with `--no-match`): only what the tactics page (0) reads: `fixtures.csv.gz`, `team_match_stats.csv.gz`, `player_season_stats.csv.gz`, `player_season_history.csv.gz` (fewer columns), `tactics.json`. Filtered to the managed club's league (the competition its first team plays most) plus the club's own matches elsewhere. ~0.2 MB per import. |
+| `saves/<save>/match/<date>/` | Match data from each `import` (skip with `--no-match`): only what the tactics page reads: `fixtures.csv.gz`, `team_match_stats.csv.gz`, `player_season_stats.csv.gz`, `player_season_history.csv.gz` (fewer columns), `tactics.json`. Filtered to the managed club's league (the competition its first team plays most) plus the club's own matches elsewhere. ~0.2 MB per import. |
 | `leagues/divisions.toml` | FM's database ids → codes: `[divisions]` a league → `ENG3`, `[nations]` a nation → `ESP` (FIFA codes). The same in every save. |
 | `fmsave_read.py` | Run by `import` under fmsave's Python 3.12 (via uv): reads the save once and writes its tables as CSV (and the match data, unless `--no-match`). |
 | `update.bat`, `watch.bat` | Windows double-click: `score.py --open squad import`, and `score.py watch`. They fall back from `python` to `py`, and stop with a plain message if neither is there. They set the console to UTF-8 (`chcp 65001`, `PYTHONUTF8=1`); `update.bat` pauses at the end so its output can be read. |
@@ -94,7 +98,7 @@ The user says something like "new screenshots".
    - Spot-check rows against the image; misreads are the main risk.
 5. Set `last_batch` in `save.toml` to the file(s) from this update, and remove any `last_names`.
    If the screenshot is just a list of names of players already observed (e.g. a shortlist), set
-   `last_names = [...]` instead (names exactly as in the obs files): page 3 then shows only them.
+   `last_names = [...]` instead (names exactly as in the obs files): the last page then shows only them.
 6. Run `python3 score.py --open last` and commit the save data: `git -C saves add -A && git -C saves commit -m "<save>: <what> <date>"`.
 7. Report notable players: top of the new batch, big changes since a player's previous observation.
 
@@ -157,11 +161,11 @@ attributes. Same steps as players (date, crest check, `score.py screenshots`), b
   Set Set Pieces · GK Goalkeeping. The text is small: crop the screenshot to read it, with whatever's installed: `sips -c H W --cropOffset Y X in --out crop.png`
   (macOS), `magick in -crop WxH+X+Y crop.png` (ImageMagick, any OS), or Pillow if it's there. Write crops to a temp folder, not the repo.
 - The user saying staff have gone ("released X", "removed all staff except Y"): add them to `staff_released = [...]` in save.toml
-  (names as in the staff files); they show as `left <club>` and drop off the search page. Don't edit staff files. Empty it when a new screen of the club's staff comes in.
+  (names as in the staff files); they show as `left <club>` and drop off the staff page's search minimums. Don't edit staff files. Empty it when a new screen of the club's staff comes in.
 - Set `last_staff_batch` in `save.toml` and remove any `last_staff_names` (the user's "add X to last staff": names exactly as in the staff files), run `python3 score.py --open last_staff`, commit.
 - Scoring: words → range midpoints (`[staff_words]`: Good = 13, Average = 10.5…), role score = Σ(value × weight) / Σ(weights).
   Each `[staff.<label>]` table in the weights file is a role: the label is its column, and `[staff_names]` gives its
-  full name (shown on the search page). A new role needs both.
+  full name (shown in the staff search minimums). A new role needs both.
 
 ## Starting a new save
 
@@ -210,12 +214,12 @@ If FM renames an attribute, use the new name in the CSV header and in the weight
   scores are computed the first time anything reads them (`WorldRow` getters, `ensure`), so only rows shown, sorted on or filtered by a score cost anything;
   the filter input waits 60 ms after the last key. The history overlay loads
   `out/<save>/history/<uid % 128>.js`, written from every world file; `history/.stamp` (each world file's name, size and mtime,
-  `HISTORY_VERSION`, shard count) lets a build skip rewriting them when nothing changed: bump `HISTORY_VERSION` when their format does. Toggles: `m` maybe
+  `HISTORY_VERSION` = 3, shard count) lets a build skip rewriting them when nothing changed: bump `HISTORY_VERSION` when their format does. `history/cache.json.gz` (`_history_cache_load`) keeps the per-uid history with the files it covers; when those are an unchanged prefix of the world files (name, size, mtime), only newer files are read. A copy synced from another computer has other mtimes, so the first build there rereads everything (~20 s). Toggles: `m` maybe
   (persuadable chance ≥ 70%, `PERSUADABLE`; free agents: reputation ≤ 1.2× the managed club's), `h` home (the managed club's nation), `a` free agents only (off at first), `l` the managed club's tier and
   below (a code with no tier passes; `>=`, so a top-flight club still sees its own division).
 - **Positions** (`o`, players, squad and last pages; from the save only): a pitch of all 15 FM positions (ST; AML AMC AMR; ML MC MR; WBL DM WBR; DL DC DR; SW; GK: `PITCH` in template.html; instruction line on top, a clear (x) link below),
-  each clicked (or arrows + enter while it's open; esc closes) off → 18+ (FM's natural) → 15+ (accomplished) → off; players must reach every one set (`x` clears). While any is set a
-  **Pos** column shows their naturals (green) then 15–17s (yellow). Squad and last rows get their ratings from the latest world file,
+  each clicked (or arrows + enter while it's open; esc closes) off → 18+ (natural) → 13+ (accomplished) → off; players must reach every one set (`x` clears). While any is set a
+  **Pos** column shows their naturals (green) then 13–17s (light green). Squad and last rows get their ratings from the latest world file,
   matched on name and club (`world_positions`), so a screenshot-only player, or one whose name or club differs from the save's, has none.
 - **Persuadable chance** (the maybe toggle; not shown as a column): the chance a player would consider a transfer to the managed club, FM's
   "Player's interest: Transfer only, Persuadable" (`persuadable()` in score.py). 0% above 1.2× the managed club's reputation
@@ -244,12 +248,21 @@ If FM renames an attribute, use the new name in the CSV header and in the weight
 - **Youth intake:** players in the newest obs files whose source contains `intake` (e.g. `search-youth-intake`) are
   candidates, not the squad: they show only on last until a squad screen shows them (then they're squad, or gone) or
   they're in `intake_kept` (the user's "keep X").
-- **Latest page without screenshots** (`squad_changes()`): the squad with each player's attribute changes since their observation at least `CHANGES_DAYS` (28) days before their latest (else their first); columns **Δ best** (change in best score; default sort) and **Changes**.
-- **Search page (9):** first the %win filter: each division's median of the charts page's 7 attributes over the same
+- **Latest page without screenshots:** with no screenshot batch the last page holds only a note and isn't linked. `squad_changes()` (the squad's attribute changes since their observation at least `CHANGES_DAYS` (28) days before their latest) is still in score.py but no page calls it.
+- **FM search helpers** (bottom of the players page): first the %win filter: each division's median of the charts page's 7 attributes over the same
   first-team players as the charts' strips, then the managed club's (`division_medians`). Then "Player search minimums": the squad's top 3 per position (top 1 for GK). **Search ≥** = their rounded average
   for attributes weighted ≥ 2 (`SEARCH_MIN_WEIGHT`), for use as minimums in FM's search.
-- **XI and signings** (best XI page 7 and targets page 8; from the save only): save.toml's `xi` lists the tactic's slots: a label,
-  the weights position it's scored on (`score`), FM positions the player must be rated 15+ in, any one (`fm`), and its roles in
+- **Position familiarity** (`BANDS`, `BAND_NAMES`, `FAMILIARITY`, `FM_NEIGH`, `POS_FM`; FM's 1–20 position ratings in bands, the FM community's reading, not confirmed against FM27's UI; `BANDS` is in step with template.html): natural 18+ (5), accomplished 13–17 (4), competent 10–12 (3), unconvincing 5–9 (2), awkward 2–4 (1), ineffectual 1 (0). A weights position maps to FM positions (`POS_FM`); `pos_band` takes the best band over them, and over `FM_NEIGH`'s neighbours one band lower (a natural MC counts as accomplished at DM). `FAMILIARITY` is the factor on a position score: natural and accomplished 1.0, competent 0.97, unconvincing 0.93 (a judgement call; the page tags them "trainable"), awkward or worse not playable. No ratings: full factor. `playable_score()` gives Best / score: the highest raw × factor over playable positions (an equal natural wins), or the raw top with `bestOff` when none is playable (`set_best()` applies it to the squad rows and their history; score cells stay raw, yellow / orange cells show the factor). XI slots and signings use the same bands (`zone_band` over the slot's `fm`), not a flat 15+.
+- **Development page** (`development_page()`; tiles, in order):
+  - **Youth pathway** (`youth_tile()`, from `xi_page`): the club's players up to `YOUTH_MAX_AGE` (21), loaned-out ones too, each against the starter of the XI slot he fits best, with a verdict from `YOUTH_VERDICTS`: ready (within `YOUTH_READY_GAP` = 0.3 of the starter and playable), close (within `YOUTH_CLOSE_GAP` = 1.0, and ≤ `YOUTH_CLOSE_AGE` = 19 or PA ≥ the starter's CA), develop, loan (≥ `YOUTH_LOAN_MIN_AGE` = 18, under `YOUTH_LOAN_MINUTES` = 450 minutes, too far off), unlikely. Top `YOUTH_LIST` (25).
+  - **Out on loan** (`loan_tiles()`): the club's players on loan elsewhere (`loan_from`), with minutes, rating, CA change since the loan began (walks back through the world files) and a verdict: working (450+ minutes or CA up 2+), few minutes (under 270), check. Then a tile of players the youth pathway marks for a loan, or 18+ and still developing with under 450 minutes.
+  - **Risers and fallers** (`trend_tiles()`, `_trend_rows()`): the club's players (loan-ins flagged) with CA and best-score change against the world files nearest each of `TREND_WINDOWS` (90, 365 days) before the latest (the oldest file when none is that old; a window with no CA in its file uses the next file that has one), ranked over the longest: `TREND_RISERS` (8) risers, `TREND_FALLERS` (5) fallers, `TREND_CHANGES` (6) attributes named per row. Needs 2+ world files.
+  - **Decline watch** (`decline_tiles()`): players aged `DECLINE_AGE` (29)+ whose CA fell by `DECLINE_CA` (-2) or more, or best score by `DECLINE_SCORE` (-0.2), over the longest window; hint "let contract run down" with `DECLINE_SELL_MONTHS` (12) months or fewer left, else "sell while value holds".
+  `_TREND_CACHE` keeps the last result in memory, keyed on every world file's name, size and mtime (so `watch` rebuilds after an import).
+- **Contract alerts** (squad page, `contract_alerts()`): one tile of the club's own players (loaned out ones too, not loan-ins) whose contract ends within `CONTRACT_ALERT_DAYS` (366) of the latest world file, soonest first, with CA / PA and a hint: aged 29+: "let go?" below the squad's median score, else "renew short"; younger: "renew: could start" (CA ≥ the bar − 3), "renew: top prospect" (PA ≥ bar + 15), "renew if cheap" (PA ≥ bar), else "let go"; the bar is `squad_bar()` (best XI's weakest starter's CA, else the squad's median CA).
+- **Tactics page details:** a starter's per-90 numbers are possession-adjusted (`TACTICS_POSS_ADJ`, `player_stat()`): actions without the ball (`tkl`, `int`, `clr`, `won`) × 50 / the opponents' possession %, volume actions on the ball (`prog`, `kp`, `cross`, `drb`, `shots`, `xg`, `xa`) × 50 / the team's own: per 50% possession. Minutes: `TACTICS_MIN` (last 450, now 270) before a starter's numbers are coloured; `TACTICS_POOL` (450 / 180) before a division player counts in the same-position average; `TACTICS_RELIABLE` (450) below which ratings and per-90s are dimmed (and the expected-rating fit uses only players at or above it); `TACTICS_PERF_MIN` (180) for a row in the over/under-performers table. A season's expected rating uses attributes from the world file within that season or up to `TACTICS_WORLD_LAG` (60) days after its end. A season shows with `TACTICS_MIN_MATCHES` (5) league matches.
+- **XI and signings** (best XI and signings pages; from the save only): save.toml's `xi` lists the tactic's slots: a label,
+  the weights position it's scored on (`score`), FM positions the player must be at least competent in, any one (`fm`; see Position familiarity), and its roles in
   and out of possession (`roles`: the weights file's `[roles]`, the slot's roles add `XI_ROLE_TOTAL` = 9 in all to the position's weights, about a fifth of them so the match-engine-test weights still lead:
   split `XI_IN_POSSESSION` = 2/3 to the in-possession role (the first) and 1/3 to the out-of-possession one, a single role getting all; with more, the rest share the 1/3; then evenly over each role's key attributes, an attribute in two roles getting both shares); optional `xi_name` (the tactic's name, for the tile's title). The squad's best XI (the squad = the managed club's players,
   loan-ins included, not those out on loan) is the exact assignment of players to slots with the highest total score (Hungarian,
@@ -265,10 +278,10 @@ If FM renames an attribute, use the new name in the CSV header and in the weight
   - **Contract** (days left from the game date, from `contract_end`) and **CA / PA** (`abil()`; FM shows only stars). A **pre-contract** (`pre`: contract ≤ `PRE_CONTRACT_DAYS` = 183 days left, at a club) costs no fee, so `transfer_budget` doesn't apply and its missing value (Not for Sale) is allowed. `e` shows pre-contract and free agents only.
   - **Ask** (`wage_estimate()`): what he'd ask a club of the managed club's reputation a week, from a least-squares fit of log(wage) on CA, his and his club's reputation, and age (`wage_fit()`, over every player at a club in the latest world file; the fit's R² is shown on the XI tile). The `wage_budget` test uses the larger of his current wage and this estimate.
   - **Warnings** (`warnings()`): `injury-prone` (hidden injury proneness ≥ `INJURY_PRONE` = 15) and `inconsistent` (consistency ≤ `INCONSISTENT` = 8).
-- **Sell list** (best XI page): squad players in no slot's XI nor its first reserve (loan-ins excluded), by value, top `SELL_LIST` (25). Players up to `YOUNG_AGE` (21) whose PA reaches the XI's median CA are marked keep, younger ones below it sell; 29 and over, older surplus.
+- **Sell list** (best XI page, after the XI tile): squad players in no slot's XI nor its first reserve (loan-ins excluded), by value, top `SELL_LIST` (25). Players up to `YOUNG_AGE` (21) whose PA reaches the XI's median CA are marked keep, younger ones below it sell; 29 and over, older surplus.
 - **Young talents** (targets page, after the slot groups): players in the signing pool aged `YOUNG_AGE` or less with PA at least the XI's median CA, highest PA first (`YOUNG_LIST` = 15), with the slot group they score best in.
-- **Staff signings** (targets page, "Staff who'd beat yours"; `staff_signings()`): per staff role, the best of the latest `world/*_staff.csv.gz` (employed or free agents; not the club's own, not the board, within `wage_budget`) who'd beat the club's current best at it, top `STAFF_SIGNINGS` (5), with contract, CA / PA and wage.
-- **Staff search minimums** (search page): the same per staff role: the top 3 of the managed club's staff (at the club in its latest staff
+- **Staff signings** (staff page, "Staff who'd beat yours"; `staff_signings()`): per staff role, the best of the latest `world/*_staff.csv.gz` (employed or free agents; not the club's own, not the board, within `wage_budget`) who'd beat the club's current best at it, top `STAFF_SIGNINGS` (5), with contract, CA / PA and wage.
+- **Staff search minimums** (staff page): the same per staff role: the top 3 of the managed club's staff (at the club in its latest staff
   screen) by role score. Values and **Search ≥** show as the `[staff_words]` word nearest the value.
 
 ## Conventions
