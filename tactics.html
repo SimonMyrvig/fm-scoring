@@ -60,7 +60,9 @@ __THEME__
 const T = __DATA__, SITE = __SITE__;
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const app = document.getElementById("app"), help = document.getElementById("help");
-let season = 0, sortKey = "xgd", sortDir = -1;
+let season = 0, sortKey = "xgd", sortDir = -1, formMetric = "xg", formWin = 5;
+const ord = n => n + (n % 100 >= 11 && n % 100 <= 13 ? "th" : ({ 1: "st", 2: "nd", 3: "rd" })[n % 10] || "th");
+const sg = (v, d) => (v >= 0 ? "+" : "−") + Math.abs(v).toFixed(d);
 const fx = (v, d) => v == null ? "–" : v.toFixed(d);
 const zc = z => z == null ? "" : z >= 1 ? "z4" : z >= 0.3 ? "z3" : z > -0.3 ? "" : z > -1 ? "z1" : "z0";
 
@@ -74,6 +76,12 @@ function render() {
     <div class="tile"><div class="ttitle">${esc(T.managed)} · ${esc(S.label)} at a glance</div>${tac}
       <ul class="notes">${T.notes.map(n => `<li>${esc(n)}</li>`).join("")}</ul>
       ${T.curN < 5 ? `<div class="sub">This season (${esc(T.curLabel)}): only ${T.curN} league match${T.curN === 1 ? "" : "es"} so far; it shows here from 5.</div>` : ""}</div>
+    <div class="tile"><div class="ttitle">Form and trend · ${esc(S.label)}</div>${formTile(S)}</div>
+    <div class="tile"><div class="ttitle">Where ${esc(T.managed)} stand · ${esc(S.label)}</div>${standTile(S)}</div>
+    <div class="grid">
+      <div class="tile"><div class="ttitle">Home, away and by opponent</div>${splitsTile(S)}</div>
+      <div class="tile"><div class="ttitle">Results luck: points against xG</div>${luckTile(S, me)}</div>
+    </div>
     <div class="grid">
       <div class="tile"><div class="ttitle">Chances for and against</div><div class="sub">xG for per match (right = more) against xG against (up = fewer). Top right is best.</div><div id="scatter"></div></div>
       <div class="tile"><div class="ttitle">Recent matches</div><div class="sub">League and cup, newest first. xG when the match's stats were kept.</div>${recent()}</div>
@@ -85,6 +93,91 @@ function render() {
     </div>
     <div class="tile"><div class="ttitle">Table · ${esc(S.label)}</div>${table(S)}</div>`;
   scatter(S);
+  formChart(S);
+}
+
+// ---- Team analyser ----
+const FORM = {
+  xg: { name: "xG for / against", fmt: 2, ref: lg => lg.xg, lines: [["xgf", "xG for", "green"], ["xga", "xG against", "red"]], tip: "chance quality created and allowed per match; the dashed line is the league average" },
+  ppg: { name: "Points per game", fmt: 2, ref: lg => lg.ppg, lines: [["pts", "points per game", "orange"]], tip: "the dashed line is the league average (about 1.4 with draws)" },
+  goals: { name: "Goals for / against", fmt: 2, ref: lg => lg.gf, lines: [["gf", "goals for", "green"], ["ga", "goals against", "red"]], tip: "the dashed line is the league average per team per match" },
+  poss: { name: "Possession %", fmt: 1, ref: lg => lg.poss, lines: [["poss", "possession %", "blue"]], tip: "share of the ball; the dashed line is the league average" },
+};
+function rolling(ms, key, n) { const out = []; for (let i = n - 1; i < ms.length; i++) { const w = ms.slice(i - n + 1, i + 1).map(m => m[key]).filter(v => v != null); out.push(w.length ? w.reduce((a, b) => a + b, 0) / w.length : null); } return out; }
+function formTile(S) {
+  const n = S.form.length;
+  const btn = (grp, items, cur) => `<span class="seg">${items.map(([k, l]) => `<button class="${k == cur ? "on" : ""}" data-${grp}="${k}">${esc(l)}</button>`).join(" ")}</span>`;
+  const head = `<div style="display:flex;flex-wrap:wrap;gap:8px 16px;margin:4px 0 8px">${btn("fm", Object.entries(FORM).map(([k, f]) => [k, f.name]), formMetric)}${btn("fw", [[5, "last 5"], [10, "last 10"]], formWin)}</div>`;
+  if (n < formWin) return head + `<div class="sub">Needs ${formWin} league matches with stats; ${esc(S.label)} has ${n}. Try “last 5” or another season.</div>`;
+  return head + `<div class="sub">Rolling average over the last ${formWin} league matches, ${FORM[formMetric].tip}. ${n} matches with stats${n < (S.table.find(t => t.me)?.p || 0) ? " (some played matches have none)" : ""}.</div><div id="formchart"></div>`;
+}
+function formChart(S) {
+  const box = document.getElementById("formchart"); if (!box) return;
+  const f = FORM[formMetric], ms = S.form, n = ms.length;
+  const series = f.lines.map(([k, l, c]) => ({ l, c, v: rolling(ms, k, formWin), k }));
+  const ref = S.lg ? f.ref(S.lg) : null;
+  const all = series.flatMap(s => s.v).concat(ref == null ? [] : [ref]).filter(v => v != null);
+  let lo = Math.min(...all), hi = Math.max(...all); const pad = (hi - lo) * 0.12 || 0.1; lo -= pad; hi += pad;
+  const W = Math.round(box.clientWidth) || 800, H = Math.round(Math.min(280, Math.max(200, W * 0.3))), L = 40, R = 12, Tp = 10, B = 26;
+  const x0 = formWin, X = i => L + (n === x0 ? (W - L - R) / 2 : (i - x0) / (n - x0) * (W - L - R)), Y = v => Tp + (hi - v) / (hi - lo) * (H - Tp - B);
+  const ticks = [0, 1, 2, 3].map(i => lo + (hi - lo) * i / 3);
+  const xl = []; const step = Math.max(1, Math.ceil((n - x0 + 1) / 10)); for (let i = x0; i <= n; i += step) xl.push(i);
+  box.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(f.name)}, rolling over ${formWin} matches">
+    ${ticks.map(t => `<line x1="${L}" x2="${W - R}" y1="${Y(t)}" y2="${Y(t)}" stroke-opacity=".5"/><text x="${L - 6}" y="${Y(t) + 4}" text-anchor="end">${t.toFixed(f.fmt)}</text>`).join("")}
+    ${xl.map(i => `<text x="${X(i)}" y="${H - 8}" text-anchor="middle">${i}</text>`).join("")}
+    ${ref == null ? "" : `<line x1="${L}" x2="${W - R}" y1="${Y(ref)}" y2="${Y(ref)}" stroke="var(--dim)" stroke-width="1.5" stroke-dasharray="5 4"/><text x="${W - R}" y="${Y(ref) - 4}" text-anchor="end">league average ${ref.toFixed(f.fmt)}</text>`}
+    ${series.map(s => { const pts = s.v.map((v, j) => v == null ? null : [X(j + x0), Y(v), v, ms[j + x0 - 1]]).filter(Boolean);
+      return `<polyline fill="none" stroke="var(--${s.c})" stroke-width="2.5" points="${pts.map(q => q[0].toFixed(1) + "," + q[1].toFixed(1)).join(" ")}"/>
+        ${pts.map(q => `<circle cx="${q[0]}" cy="${q[1]}" r="3.5" fill="var(--${s.c})"><title>${esc(s.l)} ${q[2].toFixed(f.fmt)} over the ${formWin} matches to ${esc(q[3].date)} (${esc(q[3].opp)} ${q[3].home ? "home" : "away"}, ${q[3].gf}–${q[3].ga})</title></circle>`).join("")}`; }).join("")}</svg>
+    <div class="chips">${series.map(s => `<span class="chip"><b style="color:var(--${s.c})">●</b> ${esc(s.l)}</span>`).join("")}<span class="chip">x = match number (rolling window ends there)</span></div>`;
+}
+
+function standTile(S) {
+  const me = S.clubs.find(c => c.me), N = S.clubs.length;
+  const rows = T.metrics.map(m => {
+    const vs = S.clubs.map(c => c.vals[m.key]).filter(v => v != null), v = me.vals[m.key];
+    if (v == null || vs.length < 3) return null;
+    const mean = vs.reduce((a, b) => a + b, 0) / vs.length, sd = Math.sqrt(vs.reduce((a, b) => a + (b - mean) ** 2, 0) / vs.length);
+    const dir = m.better === "lo" ? -1 : 1, z = sd ? (v - mean) / sd : 0;
+    const rank = 1 + vs.filter(x => dir * x > dir * v).length;
+    return { m, v, mean, z, zg: z * dir, rank, n: vs.length };
+  }).filter(Boolean);
+  const unit = m => m.key === "poss" || m.key === "pass" ? "%" : m.key === "xgs" ? " per shot" : " per match";
+  const num = (r, x) => x.toFixed(r.m.dec) + unit(r.m);
+  const line = r => r.m.better
+    ? `${r.m.label}: ${num(r, r.v)} against a league average of ${num(r, r.mean)}, ${Math.abs(r.z).toFixed(1)} sd ${r.zg >= 0 ? "better" : "worse"} (${ord(r.rank)} best of ${r.n}).`
+    : `${r.m.label}: ${num(r, r.v)} against a league average of ${num(r, r.mean)}, ${Math.abs(r.z).toFixed(1)} sd ${r.z >= 0 ? "above" : "below"} (${ord(r.rank)} highest of ${r.n}).`;
+  const good = rows.filter(r => r.m.better && r.m.key !== "xgd").sort((a, b) => b.zg - a.zg);
+  const style = rows.filter(r => !r.m.better).sort((a, b) => Math.abs(b.z) - Math.abs(a.z)).slice(0, 3);
+  const list = arr => `<ul class="notes">${arr.map(r => `<li>${esc(line(r))}</li>`).join("")}</ul>`;
+  const strengths = good.slice(0, 3).filter(r => r.zg > 0), weak = good.slice(-3).reverse().filter(r => r.zg < 0);
+  return `<div class="grid" style="margin-bottom:8px"><div><div class="ttitle" style="color:var(--green)">Strengths</div>${strengths.length ? list(strengths) : `<div class="sub">Nothing above the league average.</div>`}</div>
+    <div><div class="ttitle" style="color:var(--red)">Weaknesses</div>${weak.length ? list(weak) : `<div class="sub">Nothing below the league average.</div>`}</div></div>
+    <div class="sub">sd = standard deviations from the league average across the ${N} clubs (about ±1 is clearly different, ±2 is extreme). The xG diff is left out, as it is just xG for minus xG against.</div>
+    <div class="ttitle" style="margin-top:10px">Style (neither good nor bad): furthest from average</div>${list(style)}
+    <div class="ttitle" style="margin-top:10px">Rank on every number</div>
+    <table><thead><tr><th class="l">Metric</th><th>${esc(T.managed)}</th><th>League avg</th><th title="1st = best; for numbers where neither is better, 1st = highest">Rank</th><th title="standard deviations from the league average, positive = better where one is better">vs avg (sd)</th></tr></thead><tbody>
+    ${rows.map(r => `<tr><td class="l" title="${esc(r.m.tip)}">${esc(r.m.label)}</td><td>${r.v.toFixed(r.m.dec)}</td><td>${r.mean.toFixed(r.m.dec)}</td><td>${ord(r.rank)} / ${r.n}</td><td><span class="z ${r.m.better ? zc(r.zg) : ""}">${sg(r.m.better ? r.zg : r.z, 1)}</span></td></tr>`).join("")}</tbody></table>`;
+}
+
+function splitsTile(S) {
+  if (!S.splits.length) return `<div class="sub">No matches with stats.</div>`;
+  const d = (v, x) => `<td>${v.toFixed(x)}</td>`;
+  return `<div class="sub">League matches with stats. Opponent strength = the opponent's place in the ${esc(S.label)} table as it stands (thirds of the other clubs). Few matches per row, so read small gaps as noise.</div>
+    <table><thead><tr><th class="l">Split</th><th title="matches">M</th><th>Pts/game</th><th title="expected points per game from xG">xPts/game</th><th>xG for</th><th>xG against</th><th>Goals for</th><th>Goals against</th></tr></thead><tbody>
+    ${S.splits.map(r => `<tr><td class="l"${r.tip ? ` title="${esc(r.tip)}"` : ""}>${esc(r.label)}${r.tip ? ` <span class="sub">${esc(r.tip.replace(/^opponents placed | in the table.*$/g, ""))}</span>` : ""}</td><td>${r.n}</td>${d(r.ppg, 2)}${d(r.xpts, 2)}${d(r.xgf, 2)}${d(r.xga, 2)}${d(r.gf, 2)}${d(r.ga, 2)}</tr>`).join("")}</tbody></table>`;
+}
+
+function luckTile(S, me) {
+  const t = me.tot, diff = t.pts - t.xpts;
+  const ds = S.clubs.map(c => c.tot.pts - c.tot.xpts).sort((a, b) => b - a), r = 1 + ds.findIndex(x => Math.abs(x - diff) < 1e-9);
+  const verdict = Math.abs(diff) < 1.5 ? "Results match the chances." : diff > 0 ? "More points than the chances deserved: some of it usually evens out." : "Fewer points than the chances deserved: results should improve if the performances hold.";
+  const last = S.form.slice(-8).reverse();
+  return `<div class="sub">xPts: each match is replayed from both teams' xG, goals as independent Poisson numbers; xPts = 3 × chance of winning + chance of a draw. Counts the ${me.n} league matches with stats.</div>
+    <div class="chips"><span class="chip">points <b>${t.pts}</b></span><span class="chip">xPts <b>${t.xpts.toFixed(1)}</b></span><span class="chip">difference <b>${sg(diff, 1)}</b></span><span class="chip">${ord(r)} luckiest of ${S.clubs.length}</span></div>
+    <ul class="notes"><li>${esc(T.managed)}: ${t.pts} points from ${me.n} matches, xG says ${t.xpts.toFixed(1)} (${sg(diff, 1)}, ${sg(diff / me.n, 2)} per match). ${esc(verdict)}</li></ul>
+    <table><thead><tr><th class="l">Date</th><th class="l">Opponent</th><th>Score</th><th>xG</th><th>Pts</th><th>xPts</th></tr></thead><tbody>
+    ${last.map(m => `<tr><td class="l">${esc(m.date)}</td><td class="l">${esc(m.opp)} <span class="sub">${m.home ? "home" : "away"}</span></td><td>${m.gf}–${m.ga}</td><td>${m.xgf.toFixed(1)}–${m.xga.toFixed(1)}</td><td>${m.pts}</td><td>${m.xpts.toFixed(1)}</td></tr>`).join("")}</tbody></table>`;
 }
 
 function metrics(S) {
@@ -139,13 +232,13 @@ function perf(S) {
 }
 
 function table(S) {
-  return `<table><thead><tr><th>#</th><th class="l">Club</th><th>P</th><th>W</th><th>D</th><th>L</th><th>GF</th><th>GA</th><th>GD</th><th>Pts</th><th title="xG difference per match">xGD</th></tr></thead><tbody>
+  return `<table><thead><tr><th>#</th><th class="l">Club</th><th>P</th><th>W</th><th>D</th><th>L</th><th>GF</th><th>GA</th><th>GD</th><th>Pts</th><th title="xG difference per match">xGD</th><th title="expected points: each match replayed from both teams' xG (Poisson), over the matches with stats">xPts</th><th title="points minus xPts over the matches with stats: positive = more points than the chances deserved">Pts−xPts</th></tr></thead><tbody>
     ${S.table.map((t, i) => { const c = S.clubs.find(c => c.uid === t.uid); const x = c?.vals.xgd;
-      return `<tr class="${t.me ? "me" : ""}"><td>${i + 1}</td><td class="l">${esc(t.name)}</td><td>${t.p}</td><td>${t.w}</td><td>${t.d}</td><td>${t.l}</td><td>${t.gf}</td><td>${t.ga}</td><td>${t.gf - t.ga >= 0 ? "+" : ""}${t.gf - t.ga}</td><td><b>${t.pts}</b></td><td>${x == null ? "–" : (x >= 0 ? "+" : "") + x.toFixed(2)}</td></tr>`; }).join("")}</tbody></table>`;
+      return `<tr class="${t.me ? "me" : ""}"><td>${i + 1}</td><td class="l">${esc(t.name)}</td><td>${t.p}</td><td>${t.w}</td><td>${t.d}</td><td>${t.l}</td><td>${t.gf}</td><td>${t.ga}</td><td>${t.gf - t.ga >= 0 ? "+" : ""}${t.gf - t.ga}</td><td><b>${t.pts}</b></td><td>${x == null ? "–" : (x >= 0 ? "+" : "") + x.toFixed(2)}</td>${c ? `<td>${c.tot.xpts.toFixed(1)}</td><td><span class="z ${zc((c.tot.pts - c.tot.xpts) / 3)}"${c.n < t.p ? ` title="over ${c.n} of ${t.p} matches (the rest have no stats)"` : ""}>${sg(c.tot.pts - c.tot.xpts, 1)}</span></td>` : "<td>–</td><td>–</td>"}</tr>`; }).join("")}</tbody></table>`;
 }
 
 let lastScatter = null, rzTimer = 0;
-window.addEventListener("resize", () => { clearTimeout(rzTimer); rzTimer = setTimeout(() => { if (lastScatter) scatter(lastScatter); }, 100); });
+window.addEventListener("resize", () => { clearTimeout(rzTimer); rzTimer = setTimeout(() => { if (lastScatter) { scatter(lastScatter); formChart(lastScatter); } }, 100); });
 function scatter(S) {
   const pts = S.clubs.filter(c => c.vals.xgf != null && c.vals.xga != null), P = 36;
   const box = document.getElementById("scatter"), W = Math.round(box.clientWidth) || 460, H = Math.round(Math.min(340, W * 0.65));
@@ -164,6 +257,9 @@ function scatter(S) {
 
 document.addEventListener("click", e => {
   const s = e.target.closest("[data-s]"), h = e.target.closest("#metrics th[data-k]");
+  const fm = e.target.closest("[data-fm]"), fw = e.target.closest("[data-fw]");
+  if (fm) { formMetric = fm.dataset.fm; render(); }
+  if (fw) { formWin = +fw.dataset.fw; render(); }
   if (s) { season = +s.dataset.s; render(); }
   if (h) { const k = h.dataset.k; if (k === sortKey) sortDir = -sortDir; else { sortKey = k; sortDir = T.metrics.find(m => m.key === k).better === "lo" ? 1 : -1; } render(); }
 });
