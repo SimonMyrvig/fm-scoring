@@ -801,7 +801,7 @@ document.addEventListener("click", e => {
   if (b) { const k = b.id === "xifree" ? "a" : "e"; xiMode = xiMode === k ? "" : k; renderTiles(); }
 });
 const trnTag = c => c && c.fam ? ` <span class="trn ${c.fam === "competent" ? "fy" : "fo"}" title="${c.fam === "competent" ? "competent here (yellow): scored ×0.97" : "can be trained here (orange, unconvincing): scored ×0.93"}">trainable</span>` : "";
-const xiWho = p => p ? `${esc(p.name)}<span class="sub"> ${p.age ?? ""}</span>${trnTag(p)}` : `<span class="sub">–</span>`;
+const xiWho = p => p ? `${esc(p.name)}<span class="sub"> ${p.age ?? ""}</span>${trnTag(p)}${p.ca != null ? `<span class="sub roles" title="current / potential ability, FM's 1–200">CA ${p.ca} · PA ${p.pa ?? "?"}</span>` : ""}` : `<span class="sub">–</span>`;
 const XI_POS = { GK: "goalkeeper", CB: "centre-back", FB: "full-back", WB: "wing-back", "6": "defensive midfielder (6)", "8": "central midfielder (8)",
   wing: "winger", "10": "attacking midfielder (10)", "9": "striker (9)" };  // the weights file's positions, in words
 function xiTile(f) {
