@@ -1033,7 +1033,7 @@ def world_charts(save_dir, w, managed):
             "division": max(set(mine), key=mine.count) if mine else None}
 
 
-HISTORY_VERSION = "3"  # bump when write_world_history's output (or attr_string's) changes: it's part of the stamp
+HISTORY_VERSION = "4"  # bump when write_world_history's output (or attr_string's) changes: it's part of the stamp
 
 
 def _history_cache_load(folder, files):
@@ -1081,7 +1081,8 @@ def write_world_history(save, out):
         names = attrs
         date = path.name[:10]
         for r, letters in zip(rows, world_strings(path)):
-            snap = [date, int(r["age"]) if r["age"] else None, r["club"], r["div"], int(r["foot"]) if r["foot"] else None, letters]
+            snap = [date, int(r["age"]) if r["age"] else None, r["club"], r["div"], int(r["foot"]) if r["foot"] else None, letters,
+                    int(r["ca"]) if r.get("ca") else None, int(r["pa"]) if r.get("pa") else None]  # ca / pa: the overlay's ability line (files before 2030-08 have none)
             h = hist.get(r["uid"])
             if h is None:
                 hist[r["uid"]] = [[snap], None]
@@ -1106,6 +1107,69 @@ def write_world_history(save, out):
                   f, ensure_ascii=False, separators=(",", ":"))
     stamp_file.write_text(stamp, encoding="utf-8")
     print(f"history: {len(files) - done} of {len(files)} world files read, {time.perf_counter() - t0:.1f}s")
+
+
+# Season stats columns of out/<save>/history/stats.js, in this order (score.py's SUM_COLS names; the overlay computes per 90s)
+STATS_COLS = ["minutes", "goals", "assists", "expected_goals", "expected_assists", "shots", "key_passes", "progressive_passes", "dribbles",
+              "tackles_completed", "interceptions", "possession_won", "headers_won", "passes_attempted", "passes_completed",
+              "expected_goals_prevented", "goals_allowed", "shots_on_target_faced"]
+
+
+def player_stats(save_dir):
+    """{"cols", "date", "players": {uid: [[year, club, apps, rating, *STATS_COLS values], ...] newest first}} for the history overlay,
+    from the latest match/<date>/: the managed club's league only (tactics_page's league: where its first team plays most). Past seasons
+    come from player_season_history, the current one from player_season_stats; a player who moved within the league has his stints
+    added together. Players are matched by fmsave uid. None without match data."""
+    dirs = sorted(d for d in (save_dir / "match").glob("*") if (d / "fixtures.csv.gz").exists() and (d / "player_season_stats.csv.gz").exists()) \
+        if (save_dir / "match").is_dir() else []
+    if not dirs:
+        return None
+    mdir = dirs[-1]
+    managed = load_toml(save_dir / "save.toml")["managed_club"]
+    fx = list(read_gz_rows(mdir / "fixtures.csv.gz", ["competition_id", "season_start_year", "home_team_id", "away_team_id", "home_club_uid",
+                                                      "away_club_uid", "home_club_short_name", "away_club_short_name", "home_goals", "played"]))
+    me = next((f["home_club_uid"] for f in fx if f["home_club_short_name"] == managed), None) \
+        or next((f["away_club_uid"] for f in fx if f["away_club_short_name"] == managed), None)
+    if not me:
+        return None
+    mine = [f for f in fx if me in (f["home_club_uid"], f["away_club_uid"])]
+    team_n = Counter(f["home_team_id"] if f["home_club_uid"] == me else f["away_team_id"] for f in mine)
+    team = min(team_n, key=lambda t: (-team_n[t], int(t) if t.isdigit() else 0))
+    comp = Counter(f["competition_id"] for f in mine if team in (f["home_team_id"], f["away_team_id"])).most_common(1)[0][0]
+    league = [f for f in fx if f["competition_id"] == comp]
+    names = {}
+    for f in fx:
+        names[f["home_club_uid"]], names[f["away_club_uid"]] = f["home_club_short_name"], f["away_club_short_name"]
+    years = [int(f["season_start_year"]) for f in league if f["played"] == "true" and f["home_goals"] != "" and f["season_start_year"]]
+    if not years:
+        return None
+    cur = max(years)
+    cur_clubs = {u for f in league if f["season_start_year"] == str(cur) for u in (f["home_club_uid"], f["away_club_uid"])}
+    cols = ["player_uid", "player_name", "kind", "club_uid", "competition_reference", "season_year", "average_rating", "rated_appearances", *SUM_COLS]
+    hist = [r for r in read_gz_rows(mdir / "player_season_history.csv.gz", cols) if r["season_year"] != str(cur)] \
+        if (mdir / "player_season_history.csv.gz").exists() else []
+    pools = {y: season_pool((r for r in hist if r["season_year"] == str(y)), comp=comp)
+             for y in sorted({int(r["season_year"]) for r in hist if r["season_year"].isdigit()})}
+    pools[cur] = season_pool(read_gz_rows(mdir / "player_season_stats.csv.gz", cols), league_clubs=cur_clubs)
+    out = {}
+    for y in sorted(pools, reverse=True):
+        for uid, a in pools[y].items():
+            club = " / ".join(names.get(u, "?") for u, _ in a["clubs"].most_common(2))
+            out.setdefault(uid, []).append([y, club, round(a["w"]), None if a["rating"] is None else round(a["rating"], 2),
+                                            *[None if a[c] is None else round(a[c], 2) for c in STATS_COLS]])
+    return {"cols": STATS_COLS, "date": mdir.name, "players": out}
+
+
+def write_player_stats(save, out):
+    """out/<save>/history/stats.js: STATS({...}), loaded once, lazily, when the history overlay opens a player with a uid. Rebuilt every
+    time (a few hundred KB, read from two small files); removed when the save has no match data."""
+    path = out / "history" / "stats.js"
+    data = player_stats(ROOT / "saves" / save)
+    if data is None:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(f"STATS({json.dumps(data, ensure_ascii=False, separators=(',', ':'))});", encoding="utf-8")
 
 
 # --- staff ---
@@ -1790,6 +1854,7 @@ def squad_world_info(save_dir, managed, rows):
         r["contract"] = None if r["cdays"] is None else round(r["cdays"] / 30.4375, 1)  # months left: the Contract column's value
         r["ca"], r["pa"] = (int(x["ca"]) if x.get("ca") else None), (int(x["pa"]) if x.get("pa") else None)
         r["at"], r["wstatus"] = (x["club"] if x["club"] != managed else None), x.get("status")
+        r["uid"] = int(x["uid"])  # the history overlay's shard and season stats are keyed by it
     return None
 
 
@@ -2339,7 +2404,7 @@ def write_pages(save, config, cfg, pages, extras=None):
         (out / f"{old}.html").unlink(missing_ok=True)
     dates = [f.name[:10] for d in ("obs", "staff") for f in (ROOT / "saves" / save / d).glob("*.csv")]
     site = dumps({"pages": {keys[p]: p for p in PAGES}, "tiles": list(TILE_PAGES), "currency": config.get("currency", "£"),
-                  "gameDate": max(dates, default=None)})  # the latest game date: the history overlay's "years ago"
+                  "gameDate": max(dates, default=None), "shards": WORLD_SHARDS})  # the latest game date: the history overlay's "years ago"
     theme = (ROOT / "theme.css").read_text(encoding="utf-8")
     w = load_toml(ROOT / "weights" / f"{cfg['weights']}.toml")
     weights = dumps({"GK": w["gk"], **w["outfield"], **w.get("staff", {})})  # for the history overlay
@@ -2362,6 +2427,7 @@ def write_pages(save, config, cfg, pages, extras=None):
                      .replace("__COLS__", dumps(columns)).replace("__WEIGHTS__", weights).replace("__WIN__", win).replace("__PTS__", pts).replace("__DATA__", data))
         (out / f"{page}.html").write_text(page_html, encoding="utf-8")
     write_world_history(save, out)
+    write_player_stats(save, out)
     print(f"[{save}] out/{save}/: " + ", ".join(f"{p} ({world_count(d) if isinstance(d, dict) and "total" in d else len(d["rows"]) if isinstance(d, dict) else sum(0 in r.get('batches', [0]) for r in d)})" for p, (_, d, *_) in pages.items()
                                                  if p not in (*TILE_PAGES, "charts", "tactics", "finance")))
     return out

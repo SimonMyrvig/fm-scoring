@@ -12,6 +12,12 @@ __THEME__
   #filter.bad { border-color: var(--red); }
   #filter::placeholder { color: var(--dim); }
   #count { color: var(--dim); }
+  #pin { display: none; color: var(--orange); white-space: nowrap; cursor: pointer; user-select: none; }
+  #detail td.best { font-weight: 700; background: color-mix(in srgb, var(--green) 14%, transparent); }
+  #detail th.a { color: var(--cyan); } #detail th.b { color: var(--orange); }
+  #detail svg.abil { width: 100%; max-width: 640px; height: auto; display: block; margin: 6px 0 0; }
+  #detail svg.abil text { font: 11px/1 var(--mono); fill: var(--dim); }
+  #detail .legend { font-size: 12px; margin-top: 4px; } #detail .legend i { font-style: normal; margin-right: 14px; }
   #batch { display: none; color: var(--dim); white-space: nowrap; cursor: pointer; user-select: none; }
   #batch b { color: var(--cyan); font-weight: normal; }
   #count.copied { color: var(--green); }
@@ -140,6 +146,7 @@ __THEME__
   <span class="tgroup"><span id="toggles"></span>
   <span id="posbox"><button id="posbtn"></button><div id="pitch"></div></span></span>
   <span id="count"></span>
+  <span id="pin" title="the player pinned for comparison (d on a row moves the pin; enter on another player compares). click to unpin"></span>
   <span id="batch" title="b: older batch · B: newer"></span>
   <a class="helphint" href="#" id="helphint"><b>?</b> keyboard shortcuts</a>
 </div>
@@ -161,6 +168,7 @@ __THEME__
     <tr><td><b>← ↑ ↓ →</b></td><td>move the cell cursor</td></tr>
     <tr><td><b>enter</b></td><td>player (or staff) history over time (or double-click a row; <b>esc</b> closes)</td></tr>
     <tr><td><b>s</b> (in history)</td><td>%win (or GKpts) table: outline in orange the player's levels when first observed (where they started); again to hide</td></tr>
+    <tr><td><b>d</b></td><td>compare two players: <b>d</b> on a row pins that player (the orange <b>vs …</b> in the bar; <b>d</b> on the pinned row, or a click on the bar, unpins; <b>d</b> on another row moves the pin). Then <b>enter</b> on any other player opens both side by side: profile, position scores, %win, CA / PA, every attribute, season stats and the CA / PA lines. The pin follows you between pages, so pin one of yours on the squad page and open a target on the players page. In a history, <b>d</b> switches between the comparison and that player alone (or pins him when nothing is pinned)</td></tr>
     <tr><td><b>c</b> or <b>⌘C</b></td><td>copy the cursor's player name, for FM's search (or drag-select any text)</td></tr>
     <tr><td><b>s</b></td><td>sort by the cursor's column (again to reverse)</td></tr>
     <tr><td><b>/</b> or <b>f</b></td><td>filter box (<b>enter</b> / <b>esc</b> to leave it)</td></tr>
@@ -557,6 +565,10 @@ document.addEventListener("keydown", e => {
   if (detail.classList.contains("show")) {
     if (e.key === "Escape" || e.key === "Enter") { detail.classList.remove("show"); e.preventDefault(); }
     else if (e.key === "s") showStart = document.getElementById("detailbody").classList.toggle("start");
+    else if (e.key === "d" && !STAFF_PAGE && detailRow) {  // comparison <-> this player alone; with nothing pinned, pin him
+      if (pin && !samePlayer(pin, detailRow)) detailRow.comparing ? showDetail(detailRow) : showCompare(detailRow);
+      else togglePin(detailRow);
+    }
     return;
   }
   if (e.key === "?") { help.classList.toggle("show"); e.preventDefault(); return; }
@@ -587,6 +599,7 @@ document.addEventListener("keydown", e => {
   else if (jump) turnPage(jump);
   else if (toggle) flip(toggle.key);
   else if (e.key === "s") sortBy(cur.c);
+  else if (e.key === "d" && !STAFF_PAGE) togglePin(view[cur.r]);
   else if (e.key === "c") document.execCommand("copy");
   else if (e.key === "o" && HAS_POS) pitch.classList.toggle("show");
   else if (e.key === "x" && HAS_POS && Object.keys(posSel).length) clearPos();
@@ -619,24 +632,188 @@ const yearsAgo = d => {
   return y === "0.0" ? "" : `${y} years`;
 };
 
-// Players page from the save: a player's history is in out/<save>/history/<uid % shards>.js, loaded when first opened
-const SHARDS = {};
+// A player's history is in out/<save>/history/<uid % shards>.js (attributes, and CA / PA, per import) and his season stats in
+// history/stats.js (one file for everyone, the managed club's league only); both load when the first player with a uid is opened
+const SHARDS = {}, NSHARDS = WORLD ? WORLD.shards : SITE.shards, LOADED = {};
+let STATSDATA = null;
 function HISTORY(n, data) { SHARDS[n] = data; }
-function openDetail(r) {
-  if (!WORLD || r.history) return showDetail(r);
-  const n = r.uid % WORLD.shards, build = () => {
-    const H = SHARDS[n]?.[r.uid] || [[WORLD.date, r.age, r.club, r.div, r.foot, r.s]];  // no history file: just today
-    r.history = H.map(([date, age, club, div, foot, s]) => {
-      const attrs = decodeAttrs(s);
-      return { date, age, club: club || "Free agent", leftFoot: footWord(foot), attrs, ...scoreAttrs(attrs, r.keeper, age, r.pos) };
-    });
-    showDetail(r);
-  };
-  if (SHARDS[n]) return build();
-  const el = document.createElement("script");
-  el.src = `history/${n}.js`;
-  el.onload = el.onerror = build;
+function STATS(data) { STATSDATA = data; }
+function loadScript(src, done) {
+  const l = LOADED[src] ??= { done: false, cbs: [] };
+  if (l.done) return done();
+  l.cbs.push(done);
+  if (l.cbs.length > 1) return;
+  const el = document.createElement("script"), fin = () => { l.done = true; l.cbs.splice(0).forEach(f => f()); };
+  el.src = src;
+  el.onload = el.onerror = fin;
   document.head.appendChild(el);
+}
+// Loads what the overlay needs for r (once): r.snaps = his snapshots [date, age, club, div, foot, attrs, ca, pa], and on the players page his history
+function prepare(r, done) {
+  if (r.prepared) return done();
+  const n = r.uid != null && NSHARDS ? r.uid % NSHARDS : null;
+  const finish = () => {
+    r.snaps = n == null ? null : SHARDS[n]?.[r.uid] || null;
+    if (WORLD && !r.history) {
+      const H = r.snaps || [[WORLD.date, r.age, r.club, r.div, r.foot, r.s]];  // no history file: just today
+      r.history = H.map(([date, age, club, div, foot, s]) => {
+        const attrs = decodeAttrs(s);
+        return { date, age, club: club || "Free agent", leftFoot: footWord(foot), attrs, ...scoreAttrs(attrs, r.keeper, age, r.pos) };
+      });
+    }
+    r.prepared = true;
+    done();
+  };
+  if (n == null) return finish();
+  loadScript(`history/${n}.js`, () => loadScript("history/stats.js", finish));
+}
+function openDetail(r) {
+  prepare(r, () => { if (pin && !samePlayer(pin, r)) showCompare(r); else showDetail(r); });
+}
+
+// CA / PA per import: [[date, ca, pa]] (the history keeps a snapshot whenever anything, ability included, changed, and the latest)
+function abilSeries(r) {
+  const s = (r.snaps || []).filter(x => x[6] != null || x[7] != null).map(x => [x[0], x[6] ?? null, x[7] ?? null]);
+  return s.length ? s : r.ca != null || r.pa != null ? [[WORLD ? WORLD.date : SITE.gameDate, r.ca ?? null, r.pa ?? null]] : [];
+}
+// A line chart of dates (x) against ability (y): series = [{ name, color, dash, pts: [[date, value]] }]; the end of each line is labelled
+function abilChart(series) {
+  const all = series.flatMap(s => s.pts);
+  if (all.length < 2) return "";
+  const W = 640, H = 150, L = 34, R = 56, T = 10, B = 22, ts = all.map(p => Date.parse(p[0])), t0 = Math.min(...ts), t1 = Math.max(...ts);
+  const vs = all.map(p => p[1]), lo = Math.floor((Math.min(...vs) - 4) / 10) * 10, hi = Math.ceil((Math.max(...vs) + 4) / 10) * 10;
+  const x = d => t1 === t0 ? L : L + (Date.parse(d) - t0) / (t1 - t0) * (W - L - R), y = v => T + (hi - v) / (hi - lo) * (H - T - B);
+  const grid = [lo, (lo + hi) / 2, hi].map(v => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)" stroke-width="1"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v}</text>`).join("");
+  const labels = [];
+  const lines = series.map(s => {
+    if (!s.pts.length) return "";
+    const pts = s.pts.map(([d, v]) => `${x(d).toFixed(1)},${y(v).toFixed(1)}`).join(" "), end = s.pts[s.pts.length - 1];
+    labels.push({ y: y(end[1]), x: x(end[0]), text: `${s.tag} ${end[1]}`, color: s.color });
+    return `<polyline points="${pts}" fill="none" stroke="${s.color}" stroke-width="2" ${s.dash ? 'stroke-dasharray="5 4"' : ""}/>` +
+      s.pts.map(([d, v]) => `<circle cx="${x(d).toFixed(1)}" cy="${y(v).toFixed(1)}" r="2.5" fill="${s.color}"><title>${esc(s.name)} ${s.tag} ${v}, ${d}</title></circle>`).join("");
+  }).join("");
+  labels.sort((a, b) => a.y - b.y);
+  labels.forEach((l, i) => { if (i && l.y < labels[i - 1].y + 12) l.y = labels[i - 1].y + 12; });
+  const text = labels.map(l => `<text x="${l.x + 7}" y="${l.y + 4}" style="fill:${l.color}">${l.text}</text>`).join("");
+  const dates = `<text x="${L}" y="${H - 4}">${all.map(p => p[0]).sort()[0]}</text><text x="${W - R}" y="${H - 4}" text-anchor="end">${all.map(p => p[0]).sort().pop()}</text>`;
+  return `<svg class="abil" viewBox="0 0 ${W} ${H}" role="img" aria-label="CA and PA over time">${grid}${lines}${text}${dates}</svg>`;
+}
+function abilSection(r) {
+  const s = abilSeries(r);
+  if (!s.length) return "";
+  const first = s[0], last = s[s.length - 1], f = v => v ?? "–";
+  const from = (i) => first !== last && first[i] != null && last[i] != null && first[i] !== last[i] ? ` <span class="${last[i] > first[i] ? "t4" : "t0"}">(from ${first[i]})</span>` : "";
+  return `<div class="ttitle">Ability <span class="sub">· CA ${f(last[1])}${from(1)} · PA ${f(last[2])}${from(2)}${s.length === 1 ? " · one import so far: the line appears once the save has been imported on another game date" : ""}</span></div>` +
+    abilChart([{ name: r.name, tag: "CA", color: "var(--cyan)", pts: s.filter(x => x[1] != null).map(x => [x[0], x[1]]) },
+               { name: r.name, tag: "PA", color: "var(--purple)", dash: true, pts: s.filter(x => x[2] != null).map(x => [x[0], x[2]]) }]);
+}
+
+// Season stats (score.py player_stats): [year, club, apps, rating, *STATSDATA.cols] per season, newest first. null: this save has no match data;
+// []: not in the managed club's league (or no minutes yet)
+const statRows = r => r.uid == null ? undefined : STATSDATA ? STATSDATA.players[r.uid] || [] : null;
+function statObj(row) {
+  const C = STATSDATA.cols, g = c => row[4 + C.indexOf(c)], min = g("minutes") || 0, p90 = c => min > 0 && g(c) != null ? g(c) / min * 90 : null;
+  const pa = g("passes_attempted"), sot = g("shots_on_target_faced");
+  return { year: row[0], club: row[1], apps: row[2], rating: row[3], min: g("minutes"), goals: g("goals"), assists: g("assists"), xg: g("expected_goals"), xa: g("expected_assists"),
+    g90: p90("goals"), a90: p90("assists"), xg90: p90("expected_goals"), xa90: p90("expected_assists"),
+    shots: p90("shots"), kp: p90("key_passes"), prog: p90("progressive_passes"), drb: p90("dribbles"), tkl: p90("tackles_completed"), int: p90("interceptions"),
+    won: p90("possession_won"), hdr: p90("headers_won"), pass: pa ? g("passes_completed") / pa * 100 : null,
+    ga90: p90("goals_allowed"), sv: sot ? (sot - (g("goals_allowed") ?? 0)) / sot * 100 : null, xgp90: p90("expected_goals_prevented") };
+}
+// [key, label, decimals, higher is better (null: no verdict), tooltip]
+const STAT_OUT = [["apps", "Apps", 0, true, "appearances (rated)"], ["min", "Min", 0, true], ["goals", "Gls", 0, true], ["assists", "Ast", 0, true], ["xg", "xG", 1, true], ["xa", "xA", 1, true],
+  ["rating", "Rating", 2, true, "average match rating"], ["g90", "Gls/90", 2, true], ["a90", "Ast/90", 2, true], ["xg90", "xG/90", 2, true], ["xa90", "xA/90", 2, true], ["shots", "Sh/90", 2, null, "shots per 90"],
+  ["kp", "KP/90", 2, true, "key passes per 90"], ["prog", "Prog/90", 2, true, "progressive passes per 90"], ["drb", "Drb/90", 2, true, "dribbles per 90"], ["tkl", "Tkl/90", 2, null, "tackles completed per 90"],
+  ["int", "Int/90", 2, null, "interceptions per 90"], ["won", "Won/90", 2, null, "possession won per 90"], ["hdr", "Hdr/90", 2, null, "headers won per 90"], ["pass", "Pass%", 0, true, "pass completion"]];
+const STAT_GK = [["apps", "Apps", 0, true, "appearances (rated)"], ["min", "Min", 0, true], ["rating", "Rating", 2, true, "average match rating"], ["ga90", "GA/90", 2, false, "goals conceded per 90"],
+  ["sv", "Sv%", 0, true, "saves as a share of shots on target faced"], ["xgp90", "xGP/90", 2, true, "expected goals prevented per 90"], ["pass", "Pass%", 0, true, "pass completion"]];
+const fixed = (v, d) => v == null ? "–" : v.toFixed(d);
+const seasonLabel = y => `${y}/${String(y + 1).slice(2)}`;
+function statsSection(r, keeper) {
+  const rows = statRows(r);
+  if (rows === undefined) return "";  // no uid: not a player from the save
+  const title = `<div class="ttitle">Season stats <span class="sub">· the league you manage in, all of a season's league matches</span></div>`;
+  if (rows === null) return title + `<div class="sub">No match data in this save yet (import writes it).</div>`;
+  if (!rows.length) return title + `<div class="sub">no match stats (outside your league)</div>`;
+  const cols = keeper ? STAT_GK : STAT_OUT, st = rows.map(statObj), newest = Math.max(...st.map(x => x.year));
+  const shown = cols.filter(c => st.some(x => x[c[0]] != null));
+  return title + `<table><thead><tr><th>Season</th><th>Club</th>${shown.map(c => `<th class="num"${c[4] ? ` title="${c[4]}"` : ""}>${c[1]}</th>`).join("")}</tr></thead><tbody>` +
+    st.map(x => `<tr><td>${seasonLabel(x.year)}${x.year === newest ? ` <span class="sub">now</span>` : ""}</td><td class="text">${esc(x.club)}</td>` +
+      shown.map(c => `<td class="num ${c[0] === "rating" && x.rating != null ? tier(x.rating, RANGE.f2) : ""}">${fixed(x[c[0]], c[2])}</td>`).join("") + "</tr>").join("") + "</tbody></table>";
+}
+
+// Comparison: d pins a player (a "card": everything the comparison shows, so it survives a page change in sessionStorage);
+// enter on another player shows both side by side
+const PIN = "fm:__SAVE__:pin", STAFF_PAGE = PAGE.endsWith("staff");
+let pin = null, detailRow = null;
+try { pin = JSON.parse(sessionStorage.getItem(PIN) || "null"); } catch (e) {}
+const samePlayer = (c, r) => c.uid != null && r.uid != null ? c.uid === r.uid : c.name === r.name && c.club === r.club;
+function renderPin() {
+  const el = document.getElementById("pin");
+  el.style.display = pin ? "inline" : "none";
+  el.textContent = pin ? `vs ${pin.name} ✕` : "";
+  try { pin ? sessionStorage.setItem(PIN, JSON.stringify(pin)) : sessionStorage.removeItem(PIN); } catch (e) {}
+}
+function togglePin(r) {
+  if (!r || STAFF_PAGE) return;
+  if (pin && samePlayer(pin, r)) { pin = null; renderPin(); return; }
+  prepare(r, () => { pin = cardOf(r); renderPin(); if (detail.classList.contains("show") && detailRow === r) showDetail(r); });
+}
+document.getElementById("pin").addEventListener("click", () => { pin = null; renderPin(); });
+function cardOf(r) {
+  const H = r.history, last = H[H.length - 1], rows = statRows(r), scores = {};
+  for (const k of POSITIONS) if (last[k] != null) scores[k] = last[k];
+  return { uid: r.uid ?? null, name: r.name, club: r.club, age: r.age ?? null, foot: last.leftFoot ?? null, keeper: r.keeper ?? last.pts != null,
+    wage: typeof r.wage === "number" ? r.wage : null, value: typeof r.value === "number" ? r.value : null, ca: r.ca ?? null, pa: r.pa ?? null,
+    best: last.best ?? null, score: last.score ?? (last.best ? last[last.best] : null), vsAge: last.vsAge ?? null, win: last.win ?? null, pts: last.pts ?? null,
+    scores, attrs: last.attrs, abil: abilSeries(r), stat: rows && rows.length ? statObj(rows[0]) : null, noStats: rows == null ? "no match data in this save" : "no match stats (outside your league)" };
+}
+function showCompare(r) {
+  const a = pin, b = cardOf(r);
+  detailRow = r; r.comparing = true;
+  const num = (v, d) => v == null ? "–" : d ? v.toFixed(d) : String(Math.round(v));
+  // one row: label, value for each, higher-is-better (true / false / null), formatter, colour range, decimals for the difference
+  const row = (label, av, bv, { hi = null, f = v => v ?? "–", range = null, d = 0, title = "" } = {}) => {
+    if (av == null && bv == null) return "";
+    const win = hi == null || av == null || bv == null || av === bv ? 0 : (av > bv) === hi ? 1 : 2;
+    const cell = (v, w) => `<td class="num ${v != null && range ? tier(v, range) : v == null ? "dim" : ""}${win === w ? " best" : ""}">${v == null ? "–" : f(v)}</td>`;
+    const diff = typeof av === "number" && typeof bv === "number" && av !== bv ? (bv > av ? "+" : "−") + num(Math.abs(bv - av), d) : "";
+    return `<tr><td${title ? ` title="${title}"` : ""}>${label}</td>${cell(av, 1)}${cell(bv, 2)}<td class="num dim">${diff}</td></tr>`;
+  };
+  const head = (first) => `<thead><tr><th>${first}</th><th class="num a">${esc(a.name)}</th><th class="num b">${esc(b.name)}</th><th class="num dim" title="right minus left">diff</th></tr></thead>`;
+  const text = (label, av, bv) => `<tr><td>${label}</td><td class="num text">${av == null ? "–" : esc(av)}</td><td class="num text">${bv == null ? "–" : esc(bv)}</td><td></td></tr>`;
+  const money = v => v == null ? "–" : FMT.value(v), wage = v => v == null ? "–" : FMT.wage(v) + " p/w";
+  const profile = text("Club", a.club, b.club) + row("Age", a.age, b.age) + text("Left foot", a.foot, b.foot) + text("Best position", a.best, b.best) +
+    row("Value", a.value, b.value, { f: money }) + row("Wage", a.wage, b.wage, { f: wage }) +
+    row("CA", a.ca, b.ca, { hi: true, title: "current ability, FM's 1–200" }) + row("PA", a.pa, b.pa, { hi: true, title: "potential ability, FM's 1–200" }) +
+    row("Best score", a.score, b.score, { hi: true, f: FMT.f1, range: RANGE.f1, d: 1, title: "the score at his best position" }) +
+    row("vs Age", a.vsAge, b.vsAge, { hi: true, f: FMT.pct, range: RANGE.pct, d: 2 }) +
+    row("%win", a.win, b.win, { hi: true, f: FMT.win, range: RANGE.win, d: 1 }) + row("GKpts", a.pts, b.pts, { hi: true, f: FMT.pts, range: RANGE.pts, d: 1 });
+  const posRows = POSITIONS.map(k => row(k, a.scores[k], b.scores[k], { hi: true, f: FMT.f1, range: RANGE.f1, d: 1 })).join("");
+  const wt = k => Math.max(WEIGHTS[a.best]?.[k] ?? 0, WEIGHTS[b.best]?.[k] ?? 0);
+  const attrs = [...new Set([...Object.keys(a.attrs), ...Object.keys(b.attrs)])].sort((x, y) => wt(y) - wt(x) || x.localeCompare(y));
+  const attrRows = attrs.map(k => row(wt(k) ? `${k} <span class="sub">×${wt(k)}</span>` : k, a.attrs[k], b.attrs[k], { hi: true, range: RANGE.attr })).join("");
+  // Season stats: each player's newest season (the left and right can be different seasons: the years show)
+  const keeper = a.keeper && b.keeper, cols = a.keeper || b.keeper ? (keeper ? STAT_GK : [...STAT_GK, ...STAT_OUT.filter(c => !STAT_GK.some(g => g[0] === c[0]))]) : STAT_OUT;
+  let stats;
+  if (!a.stat && !b.stat) stats = `<div class="sub">${esc(a.name)}: ${a.noStats}. ${esc(b.name)}: ${b.noStats}.</div>`;
+  else stats = `<table>${head("Season")}<tbody>${text("Season", a.stat && seasonLabel(a.stat.year) + " · " + a.stat.club, b.stat && seasonLabel(b.stat.year) + " · " + b.stat.club)}` +
+    cols.map(([k, label, d, hi, title]) => row(label, a.stat?.[k] ?? null, b.stat?.[k] ?? null, { hi, d, f: v => fixed(v, d), title: title || "", range: k === "rating" ? RANGE.f2 : null })).join("") +
+    `</tbody></table>${!a.stat ? `<div class="sub">${esc(a.name)}: ${a.noStats}</div>` : ""}${!b.stat ? `<div class="sub">${esc(b.name)}: ${b.noStats}</div>` : ""}`;
+  const mk = (c, tag, color, dash, i) => ({ name: c.name, tag, color, dash, pts: c.abil.filter(x => x[i] != null).map(x => [x[0], x[i]]) });
+  const chart = abilChart([mk(a, "CA", "var(--cyan)", false, 1), mk(a, "PA", "var(--cyan)", true, 2), mk(b, "CA", "var(--orange)", false, 1), mk(b, "PA", "var(--orange)", true, 2)]);
+  const body = document.getElementById("detailbody");
+  body.innerHTML = `
+    <div class="ttitle"><span style="color: var(--cyan)">${esc(a.name)}</span> vs <span style="color: var(--orange)">${esc(b.name)}</span>
+      <span class="sub">· <b>d</b> ${esc(b.name)} alone · <b>esc</b> closes · highlighted: the better value (green)</span></div>
+    <table>${head("")}<tbody>${profile}</tbody></table>
+    <div class="ttitle">Position scores</div><table>${head("Position")}<tbody>${posRows}</tbody></table>
+    <div class="ttitle">Season stats</div>${stats}
+    ${chart ? `<div class="ttitle">Ability <span class="sub">· CA solid, PA dashed</span></div>${chart}` : ""}
+    <div class="ttitle">Attributes</div><table>${head("Attribute")}<tbody>${attrRows}</tbody></table>`;
+  body.classList.remove("wide");
+  body.classList.remove("start");
+  detail.classList.add("show");
 }
 function flip(key) {
   if (key === "allcols") { allCols = !allCols; setVis(); render(); return; }
@@ -649,6 +826,7 @@ function turnPage(step) {  // to the next / previous page's first row
 
 // Player history: one row per observation date, then attribute values by date
 function showDetail(r) {
+  detailRow = r; r.comparing = false;
   const H = r.history, last = H[H.length - 1], vs = H.some(h => h.vsAge != null), win = H.some(h => h.win != null), pts = H.some(h => h.pts != null);
   const pos = COLS.filter(c => c.fmt === "f1" && H.some(h => h[c.key] != null)).map(c => c.key);
   const chg = (v, p) => p == null || Math.abs(v - p) < 0.05 ? "" :
@@ -679,10 +857,11 @@ function showDetail(r) {
   }).join("") + "</tr>").join("");
   document.getElementById("detailbody").innerHTML = `
     <div class="ttitle">${r.name} <span class="sub">· ${[r.club, r.age != null && r.age + "y",
-      ...("job" in r ? [r.job, r.personality] : ["left foot " + (last.leftFoot ?? "–"), r.loan && loanLabel(r) + (r.loanFrom ? " from " + esc(r.loanFrom) : ""), r.posHtml])].filter(Boolean).join(" · ")}</span></div>
+      ...("job" in r ? [r.job, r.personality] : ["left foot " + (last.leftFoot ?? "–"), r.loan && loanLabel(r) + (r.loanFrom ? " from " + esc(r.loanFrom) : ""), r.posHtml])].filter(Boolean).join(" · ")}${STAFF_PAGE ? "" : ` · <b>d</b> ${pin ? (samePlayer(pin, r) ? "unpin" : "compare with " + esc(pin.name)) : "pin to compare"}`}</span></div>
     ${H.length === 1 ? `<div class="sub">Only one observation so far (${last.date}); changes appear once there's a later game date (screenshots or an import).</div>` : ""}
     <table><thead><tr><th>Date</th><th>Club</th><th class="num">Age</th>${pos.map(k => `<th class="num">${k}</th>`).join("")}${win ? `<th class="num">%win</th>` : ""}${pts ? `<th class="num">GKpts</th>` : ""}<th>Best</th>${vs ? `<th class="num">vs Age</th>` : ""}</tr></thead>
       <tbody>${scoreRows}</tbody></table>
+    ${r.uid != null ? abilSection(r) + statsSection(r, r.keeper ?? pts) : ""}
     <div class="ttitle">Attributes</div>
     <table><thead>${wpos.length ? `<tr><th></th><th class="group wt${gr ? " nb" : ""}">weight</th>${gr ? `<th class="group wt">growth</th>` : ""}<th class="group" colspan="${AH.length}">value</th></tr>` : ""}
       <tr><th class="ago"></th>${wpos.map(() => `<th class="wt ago${gr ? " nb" : ""}"></th>`).join("")}${gr ? `<th class="wt ago"></th>` : ""}${AH.map(h => `<th class="num ago">${yearsAgo(h.date)}</th>`).join("")}</tr>
@@ -945,6 +1124,7 @@ document.getElementById("hintx").addEventListener("click", () => {
   try { localStorage.setItem("fm:hint", "1"); } catch (e) {}
 });
 if (PAGE.endsWith("staff")) input.placeholder = "/ filter  e.g. job:coach PosTct>=12 personality:prof";
+renderPin();
 if (TABLE) { render(); renderExtras(); } else renderTiles();
 </script>
 </body>
