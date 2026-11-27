@@ -248,16 +248,17 @@ If FM renames an attribute, use the new name in the CSV header and in the weight
   for attributes weighted ≥ 2 (`SEARCH_MIN_WEIGHT`), for use as minimums in FM's search.
 - **XI and signings** (best XI page 7 and targets page 8; from the save only): save.toml's `xi` lists the tactic's slots: a label,
   the weights position it's scored on (`score`), FM positions the player must be rated 15+ in, any one (`fm`), and its roles in
-  and out of possession (`roles`: the weights file's `[roles]`, each role's 3 key attributes, each adding `XI_ROLE_WEIGHT` = 3 to the
-  position's weights); optional `xi_name` (the tactic's name, for the tile's title). The squad's best XI (the squad = the managed club's players,
+  and out of possession (`roles`: the weights file's `[roles]`, the slot's roles add `XI_ROLE_TOTAL` = 9 in all to the position's weights, about a fifth of them so the match-engine-test weights still lead:
+  split evenly over the roles, then over each role's key attributes, an attribute in two roles getting both shares); optional `xi_name` (the tactic's name, for the tile's title). The squad's best XI (the squad = the managed club's players,
   loan-ins included, not those out on loan) is the exact assignment of players to slots with the highest total score (Hungarian,
   `assign()`; a slot nobody can play shows "no eligible player" and doesn't count towards the group's weakest). The tile spans the page, with each slot's
   next best (best not in the XI) and the Gap between them (red above 1.5: thin cover). Then per group of like slots the players
   in the latest world file who'd beat its weakest starter by `XI_MIN_GAIN`, best first: not the managed club's own (nor those it has loaned out), not Not for Sale (no value),
   reputation ≤ `PERSUADE_CAP` × the club's, value ≤ `transfer_budget` and current wage ≤ `wage_budget` when set, and (unlike the
   squad) with FM's position ratings (a player without them isn't a candidate). The **Maybe** column: the persuadable chance, `free` for free agents, `–` unknown. `a` (or the
-  button in the section heading) shows only free agents. The `[roles]` names are FM26/27's; their key attributes are a fan
-  site's reading, unverified: correct them from the key attributes on FM's in-game role cards.
+  button in the section heading) shows only free agents. The `[roles]` names are FM26/27's; their key attributes come from FM27's in-game role cards
+  (7–8 per role; Defensive Midfielder 5, Deep-Lying Forward 6) for the roles screenshotted. Winger, Full-Back, Centre-Back, Covering Centre-Back and Attacking Midfielder
+  are still a fan site's 3, unverified: correct them from their cards. FM's cards spell "Center-Back"; the file uses "Centre-Back".
   Candidate and sell-list rows also show:
   - **Contract** (days left from the game date, from `contract_end`) and **CA / PA** (`abil()`; FM shows only stars). A **pre-contract** (`pre`: contract ≤ `PRE_CONTRACT_DAYS` = 183 days left, at a club) costs no fee, so `transfer_budget` doesn't apply and its missing value (Not for Sale) is allowed. `e` shows pre-contract and free agents only.
   - **Ask** (`wage_estimate()`): what he'd ask a club of the managed club's reputation a week, from a least-squares fit of log(wage) on CA, his and his club's reputation, and age (`wage_fit()`, over every player at a club in the latest world file; the fit's R² is shown on the XI tile). The `wage_budget` test uses the larger of his current wage and this estimate.

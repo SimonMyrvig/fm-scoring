@@ -59,7 +59,7 @@ def money(text):
     return float(m.group(1)) * {"": 1, "K": 1e3, "M": 1e6, "B": 1e9}[m.group(2).upper()] if m else None
 
 
-XI_ROLE_WEIGHT = 3  # each of a slot's roles' 3 key attributes (the weights file's [roles]) adds this to its position weight: 3 lets a role tilt a slot without taking it over
+XI_ROLE_TOTAL = 9  # a slot's roles together add this much on top of its position weights (sum ~31-38, so the match-engine attributes stay the main driver): split evenly over the roles, then over each role's key attributes
 
 
 def weighted(attrs, groups):
@@ -69,11 +69,12 @@ def weighted(attrs, groups):
 
 
 def role_weights(w, pos, roles):
-    """A position's weights plus XI_ROLE_WEIGHT on each key attribute (the weights file's [roles]) of each of `roles`."""
+    """A position's weights plus XI_ROLE_TOTAL for the slot, split evenly over `roles` and then over each role's key attributes (the weights file's [roles])."""
     out = dict(w["gk"] if pos == "GK" else w["outfield"][pos])
     for role in roles:
-        for a in w.get("roles", {})[role]:
-            out[a] = out.get(a, 0) + XI_ROLE_WEIGHT
+        keys = w.get("roles", {})[role]
+        for a in keys:
+            out[a] = out.get(a, 0) + XI_ROLE_TOTAL / len(roles) / len(keys)
     return out
 
 
