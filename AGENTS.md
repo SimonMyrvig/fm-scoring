@@ -22,7 +22,8 @@ transcribes them to CSV. The managed club's own squad and staff can instead be r
 9. **search** (`search.html`): the %win filter (each division's median of the charts page's attributes, its clubs' top 18 outfield, and the squad's); then "Player search minimums" per position (the squad's best players and suggested minimums for FM's player search); then "Staff search minimums" per role,
    the club's best staff and suggested minimums (as FM's words) for FM's staff search
 0. **tactics** (`tactics.html`, `tactics_page()`; from the save's `match/<date>/` data): notes in plain English, an xG for vs against scatter, recent matches, a league comparison table (per-match team metrics, sortable),
-   the best XI's starters per 90 against the league average at their position, over/under-performers (goals vs xG; rating vs expected from attribute score), and the league table
+   the best XI's starters per 90 against the league average at their position, over/under-performers (goals vs xG; rating vs expected from attribute score), and the league table.
+   The first team is the managed club's `team_id` with the most fixtures (a club's reserves and youth teams have their own `team_id`)
 
 Pages 7–9 are tile pages (`TILE_PAGES`: `renderTiles` in template.html, no table).
 
@@ -37,10 +38,10 @@ Runs on macOS, Windows and Linux: stdlib Python 3.11+ only (`python3` here; on W
 | `saves/<save>/obs/*.csv` | Observations: `<YYYY-MM-DD>_<source>_<view>.csv`, one per screenshot set. Append-only. |
 | `saves/<save>/staff/*.csv` | Staff observations: `<YYYY-MM-DD>_<source>.csv` (`search-coach`). Append-only. |
 | `saves/<save>/world/*.csv.gz` | Every player in the game, one file per `import` (`<YYYY-MM-DD>.csv.gz`): the players page, and its history. `<YYYY-MM-DD>_staff.csv.gz` beside it: every staff member in the game (not read by any page yet). |
-| `saves/<save>/match/<date>/` | Match data from each `import` (skip with `--no-match`): `team_match_stats.csv.gz`, `fixtures.csv.gz`, `player_season_stats.csv.gz`, `player_season_history.csv.gz`, `league_tables.json`, `selections.csv`, `tactics.json`. The tactics page (0) reads them. |
+| `saves/<save>/match/<date>/` | Match data from each `import` (skip with `--no-match`): only what the tactics page (0) reads: `fixtures.csv.gz`, `team_match_stats.csv.gz`, `player_season_stats.csv.gz`, `player_season_history.csv.gz` (fewer columns), `tactics.json`. Filtered to the managed club's league (the competition its first team plays most) plus the club's own matches elsewhere. ~0.2 MB per import. |
 | `leagues/divisions.toml` | FM's database ids → codes: `[divisions]` a league → `ENG3`, `[nations]` a nation → `ESP` (FIFA codes). The same in every save. |
 | `fmsave_read.py` | Run by `import` under fmsave's Python 3.12 (via uv): reads the save once and writes its tables as CSV (and the match data, unless `--no-match`). |
-| `update.bat`, `watch.bat` | Windows double-click: `score.py --open squad import`, and `score.py watch`. They fall back from `python` to `py`, and stop with a plain message if neither is there. |
+| `update.bat`, `watch.bat` | Windows double-click: `score.py --open squad import`, and `score.py watch`. They fall back from `python` to `py`, and stop with a plain message if neither is there. They set the console to UTF-8 (`chcp 65001`, `PYTHONUTF8=1`); `update.bat` pauses at the end so its output can be read. |
 | `weights/<name>.toml` | Position weights (`[outfield.*]`, `[gk]`), the %win and GKpts tests (`[win]`, `[gk_pts]`), age benchmarks, and staff scoring: `[staff_words]` (FM's words → numbers) and `[staff.<role>]` (the role's column label, then attribute weights). |
 | `weights/<name>_staff.md` | Notes on the staff weights: sources, FM27 key attributes, calibration. |
 | `weights/fm27_positions.xlsx` | Working sheet for the position weights: fm27 (GK, CB, WB/6, 10, 9) beside fm27v2 (GK, FB, CB, 6, wing, 10, 9), with each %win attribute's value. fm27v2 needs Crossing in the views. |
@@ -102,7 +103,7 @@ The user says something like "new screenshots".
 The user says something like "update from my save" (they've just saved in FM): run `python3 score.py --open squad import`.
 It reads save.toml's `save_file` (or `--file`) with [fmsave](https://github.com/rhiever/fmsave), run as its own program
 (`fmsave_read.py` under `uvx`, which fetches fmsave and Python 3.12; or config.toml's `fmsave_python`), so `score.py` stays stdlib-only.
-About 30 seconds for the players and staff; the match data (`--no-match` skips it) adds the time of reading four more big tables (fixtures, history…): check the timings printed at the end.
+The whole import takes about 1½ minutes (reading the save ~65–80 s, the rest ~20 s), plus ~25 s rebuilding the pages; check the timings printed at the end.
 `python3 score.py watch` (Windows: `watch.bat`) keeps going: it checks the save file every 10 s, and when it has changed and then stayed the same for 10 s
 (FM has finished saving) it runs the same import and rebuilds the pages; a save from another club or an older date prints why and carries on. Ctrl+C stops it.
 
@@ -118,10 +119,11 @@ About 30 seconds for the players and staff; the match data (`--no-match` skips i
 - Every staff member in the game goes to `world/<date>_staff.csv.gz`: `uid`, `name`, `age`, `club` (empty = no club), `job` (FM's name; empty for people with no job on record), `nat`, `wage` (config currency × `money_rate`, fmsave's unit: per week for players, not checked for staff),
   `contract_end`, `status` (`employed`; `free_agent` for the 85-odd fmsave lists as such; `unknown` for the other ~33,500 people fmsave knows of with no club: they may be retired), `ca`, `pa`, then the 22 staff attributes as FM's words, in the same conversion as `staff/*.csv`
   (the managed club's staff file is still written as before). Employed staff come from fmsave's `staff`, the rest from `staff_candidates`.
-- Match data goes to `match/<date>/` (all from fmsave, unconfirmed fields as it labels them): `team_match_stats.csv.gz` (one row per team per match, every competition), `fixtures.csv.gz` (competitions with a league table, this and last season; `season_start_year` is empty for ~19%, left out),
-  `player_season_stats.csv.gz` (every kind, players with minutes > 0), `player_season_history.csv.gz` (`season_year` ≥ current − 2, players at clubs in a coded league or the managed club's), `league_tables.json`,
-  `selections.csv` (every club's stored selection) and `tactics.json` (every stored tactic: club, name, mentality, per slot the positions and roles in and out of possession; the managed club's `3-4-3 counter attacking` is there).
-  fmsave can't read FM's own `.fmf` tactic files (they start `afe.`, a save's `fmf.`): tactics come from the save.
+- Match data goes to `match/<date>/` (`write_match`; from fmsave, unconfirmed fields as it labels them; `--no-match` skips it), only what the tactics page reads, ~0.2 MB per import (was ~70 MB). It is cut to the managed club's league (the competition its first team plays most) and the club's own matches in other competitions: `fixtures.csv.gz` (`season_start_year` is empty for ~19%, left out),
+  `team_match_stats.csv.gz` (one row per team per match, those fixtures only; `TEAM_COLS`), `player_season_stats.csv.gz` (league rows of that league's clubs, minutes > 0; `STAT_COLS`), `player_season_history.csv.gz` (that league's, this season and last) and `tactics.json` (every stored tactic: club, name, mentality, per slot the positions and roles in and out of possession; the managed club's `3-4-3 counter attacking` is there).
+  `league_tables.json` and `selections.csv` are no longer written. `fmsave_read.py` writes only those columns (`write_cols`); `score.py` cuts the rows.
+  `fmsave_read.py --reuse-history=<date>`: `score.py` passes the latest earlier import that has a history file. Within the same season the history table isn't read again (finished seasons don't change) and that file is filtered instead; the first import of a season reads it and is slower, ~2 min.
+  fmsave can't read FM's own `.fmf` tactic files (they start `afe.`, a save's `fmf.`): tactics come from the save.
 - Division: a club's first team's league, coded in `leagues/divisions.toml` (`ENG3`); clubs whose league isn't loaded in
   the save show their nation's code alone (`ESP`), or the tier below its coded leagues (`ENG7`: below the National
   League North and South, both `ENG6`), unless their reputation is above its lowest coded league's ceiling (the 2nd-highest club reputation there when it has 4+ clubs, so one outlier doesn't raise it, else the highest; a nation with no table for that league has no ceiling: its clubs get the tier below): the save has no table for
