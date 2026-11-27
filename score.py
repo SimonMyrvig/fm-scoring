@@ -59,7 +59,8 @@ def money(text):
     return float(m.group(1)) * {"": 1, "K": 1e3, "M": 1e6, "B": 1e9}[m.group(2).upper()] if m else None
 
 
-XI_ROLE_TOTAL = 9  # a slot's roles together add this much on top of its position weights (sum ~31-38, so the match-engine attributes stay the main driver): split evenly over the roles, then over each role's key attributes
+XI_ROLE_TOTAL = 9  # a slot's roles together add this much on top of its position weights (sum ~31-38, so the match-engine attributes stay the main driver): split between the roles (XI_IN_POSSESSION), then evenly over each role's key attributes
+XI_IN_POSSESSION = 2 / 3  # of that, the in-possession role's share when a slot has two roles (in possession first, then out): in possession matters more. A slot with one role gets it all
 
 
 def weighted(attrs, groups):
@@ -69,12 +70,13 @@ def weighted(attrs, groups):
 
 
 def role_weights(w, pos, roles):
-    """A position's weights plus XI_ROLE_TOTAL for the slot, split evenly over `roles` and then over each role's key attributes (the weights file's [roles])."""
+    """A position's weights plus XI_ROLE_TOTAL for the slot, split between `roles` (the first, in possession, takes XI_IN_POSSESSION of it; a single role takes all) and then evenly over each role's key attributes (the weights file's [roles])."""
     out = dict(w["gk"] if pos == "GK" else w["outfield"][pos])
-    for role in roles:
+    shares = [1.0] if len(roles) == 1 else [XI_IN_POSSESSION] + [(1 - XI_IN_POSSESSION) / (len(roles) - 1)] * (len(roles) - 1)
+    for role, share in zip(roles, shares):
         keys = w.get("roles", {})[role]
         for a in keys:
-            out[a] = out.get(a, 0) + XI_ROLE_TOTAL / len(roles) / len(keys)
+            out[a] = out.get(a, 0) + XI_ROLE_TOTAL * share / len(keys)
     return out
 
 
@@ -197,6 +199,41 @@ def player_row(name, p, w):
         "loan": known["loan"], "wage": known["wage"], "valueLo": known["value"][0], "value": known["value"][1],  # value sorts on the top of FM's range
         "history": history,
     }
+
+
+# Which FM positions a weights position needs (keep in step with template.html's POS_FM): a player can play a weights position
+# when FM rates him at least ACCOMPLISHED (15) in one of them. Best, score and vs Age count only those (positions: FM_POSITIONS' letters).
+POS_FM = {"GK": ["gk"], "CB": ["dc"], "FB": ["dl", "dr"], "WB": ["wbl", "wbr"], "6": ["dm"], "8": ["mc"], "wing": ["ml", "mr", "aml", "amr"], "10": ["amc"], "9": ["stc"]}
+PLAYABLE = 15
+
+
+def can_play(key, pos):
+    """True when `pos` (FM's ratings, one letter each) rates a FM position of weights position `key` at PLAYABLE or more; True with no ratings or no mapping."""
+    if not pos or len(pos) < 15 or key not in POS_FM:
+        return True
+    return any(ord(pos[FM_POSITIONS.index(f)]) - 64 >= PLAYABLE for f in POS_FM[key])
+
+
+def playable_best(scores, pos):
+    """(best position, off): the highest score among positions the player can play; if none, the highest of all and off = True."""
+    ok = [k for k in scores if can_play(k, pos)]
+    if ok:
+        return max(ok, key=scores.get), False
+    return max(scores, key=scores.get), True
+
+
+def set_best(r, w):
+    """Recompute an outfield row's best / score / vsAge (and its latest history entry) from its `pos`, once attached. Keepers unchanged."""
+    if r.get("keeper") or not r.get("pos"):
+        return
+    ages = sorted(int(a) for a in w["age_benchmark"])
+    for o in (r, *r["history"]):  # the row, then every history entry (each at its own age), by the player's current positions
+        scores = {k: o[k] for k in w["outfield"] if o.get(k) is not None}
+        if not scores:
+            continue
+        best, off = playable_best(scores, r["pos"])
+        bench = w["age_benchmark"][str(min(max(o["age"], ages[0]), ages[-1]))]
+        o.update(best=best, score=scores[best], vsAge=scores[best] / bench, bestOff=off)
 
 
 POS_TITLES = {"GK": "goalkeeper", "FB": "full-back", "WB": "wing-back", "CB": "centre-back", "6": "defensive midfielder", "8": "central midfielder",
@@ -552,6 +589,97 @@ def assign(cost):
     return out
 
 
+YOUTH_MAX_AGE = 21  # the youth pathway lists the club's players up to this age
+YOUTH_LIST = 25  # rows shown
+YOUTH_READY_GAP = 0.3  # ready now: within this many score points of the slot's starter (or above)
+YOUTH_CLOSE_GAP = 1.0  # close: within this, and young (YOUTH_CLOSE_AGE) or with the potential to out-grow the starter
+YOUTH_CLOSE_AGE = 19
+YOUTH_LOAN_MIN_AGE = 18  # loan: old enough to go out, but too far off the starter, with under YOUTH_LOAN_MINUTES this season
+YOUTH_LOAN_MINUTES = 450
+YOUTH_VERDICTS = ["ready", "close", "develop", "loan", "unlikely"]  # best first
+YOUTH_WHY = {"ready": "within 0.3 of the slot's starter, or better, and can play the slot", "close": "within 1.0 of the starter, and 19 or younger or with a PA at least the starter's CA",
+             "develop": "PA reaches the XI's level but he's more than 1.0 behind: keep training him", "loan": "18-21, more than 1.0 behind, under 450 minutes this season: a loan would give him games",
+             "unlikely": "PA is below the CA of the weakest starter in that slot group"}
+
+
+def youth_verdict(age, gap, pa, starter_ca, weakest_ca, mins, playable):
+    """A young player's readiness for the slot he fits best, from his score gap to its starter (None: no starter), PA, the starter's CA,
+    the CA of the weakest starter in the slot's group, his minutes this season and whether he can play the slot now. One of YOUTH_VERDICTS."""
+    if playable and (gap is None or gap <= YOUTH_READY_GAP):
+        return "ready"
+    if playable and gap <= YOUTH_CLOSE_GAP and (age <= YOUTH_CLOSE_AGE or (pa is not None and starter_ca is not None and pa >= starter_ca)):
+        return "close"
+    if pa is not None and weakest_ca is not None and pa < weakest_ca:
+        return "unlikely"
+    if age >= YOUTH_LOAN_MIN_AGE and (mins or 0) < YOUTH_LOAN_MINUTES and (gap is None or gap > YOUTH_CLOSE_GAP or not playable):
+        return "loan"
+    return "develop"
+
+
+def youth_tile(rows, mine, slots, sc, pick, xi, managed, score):
+    """The best XI page's youth pathway: the club's players up to YOUTH_MAX_AGE (loaned-out ones too; loan-ins aren't ours), each with the
+    slot he fits best (only those he can play; else the one he's rated highest for, flagged), the starter there and the gap, and a verdict."""
+    ca = lambda r: int(r["ca"]) if r.get("ca") else None
+    group = lambda sl: (sl["score"], tuple(sl.get("fm", [])))
+    weakest = {}  # a slot group's weakest starter's CA
+    for i, sl in enumerate(slots):
+        if pick[i] is not None and (c := ca(mine[pick[i]])) is not None:
+            weakest[group(sl)] = min(c, weakest.get(group(sl), c))
+    kids = [r for r in rows if r["age"] and int(r["age"]) <= YOUTH_MAX_AGE
+            and ((r["club"] == managed and not r.get("loan")) or r.get("loan_from") == managed)]
+    starting = {sl["player"]["name"]: sl["slot"] for sl in xi if sl["player"]}  # in the XI: listed in a note, not as rows
+    backup_at = {}  # first reserve of a slot: name -> slots
+    for sl in xi:
+        if sl["backup"]:
+            backup_at.setdefault(sl["backup"]["name"], []).append(sl["slot"])
+    already = [f"{r['name']} ({starting[r['name']]})" for r in kids if r["name"] in starting]
+    kids = [r for r in kids if r["name"] not in starting]
+    out = []
+    for r in kids:
+        best = None  # (playable, score, slot index)
+        for i, sl in enumerate(slots):
+            if bool(r["keeper"]) != sl["keeper"]:
+                continue
+            t = score(r, sl)
+            if t is not None:
+                cand = (1, t, i)
+            elif (t := score(r, sl, check=False)) is not None:
+                pos = r.get("positions") or ""
+                rate = max((ord(pos[k]) - 64 for k in sl["fmi"] if k < len(pos)), default=0)
+                cand = (0, rate + t / 100, i)  # not playable yet: the slot he's rated highest for
+            else:
+                continue
+            if best is None or cand[:2] > best[:2]:
+                best = cand
+        age, pa = int(r["age"]), int(r["pa"]) if r.get("pa") else None
+        mins = int(r["minutes"]) if r["minutes"] else None
+        on_loan = r["club"] != managed
+        row = {"name": r["name"], "age": age, "ca": ca(r), "pa": pa, "mins": mins, "rating": float(r["rating"]) if r["rating"] else None,
+               "where": f"on loan at {r['club']}" if on_loan else "youth / reserves" if STATUS_GROUP.get(r.get("status"), "") == "young" else "first team",
+               "loan": on_loan, "slot": None, "playable": False, "score": None, "starter": None, "gap": None}
+        row["backup"] = None
+        if best:
+            playable, _, i = best
+            ba = backup_at.get(r["name"], [])
+            row["backup"] = slots[i]["slot"] if slots[i]["slot"] in ba else ba[0] if ba else None
+            mine_j = pick[i]
+            starter = mine[mine_j] if mine_j is not None else None
+            mine_score = score(r, slots[i], check=False)
+            st = xi[i]["player"]
+            row.update(slot=slots[i]["slot"], playable=bool(playable), score=mine_score, starter={"name": st["name"], "score": st["score"], "ca": ca(starter)} if st else None,
+                       gap=st["score"] - mine_score if st else None)
+            row["verdict"] = youth_verdict(age, row["gap"], pa, ca(starter) if starter else None, weakest.get(group(slots[i])), mins, bool(playable))
+        else:
+            row["backup"] = backup_at.get(r["name"], [None])[0]
+            row["verdict"] = youth_verdict(age, 99, pa, None, min(weakest.values(), default=None), mins, False)
+        if row["verdict"] == "ready" and row["gap"] is None and row["starter"] is None and not row["playable"]:
+            row["verdict"] = "develop"
+        out.append(row)
+    out.sort(key=lambda x: (YOUTH_VERDICTS.index(x["verdict"]), -(x["pa"] or 0)))
+    return {"youth": True, "pos": "Youth pathway", "n": len(out), "rows": out[:YOUTH_LIST], "why": YOUTH_WHY, "already": already,
+            "sub": f"your players aged {YOUTH_MAX_AGE} or under (loaned-out ones too), against the starter of the XI slot each fits best"}
+
+
 def xi_page(save_dir, w, cfg, managed):
     """The filters page's XI tiles: save.toml's `xi` (the tactic's slots: a label, the weights position to score it on and
     FM positions the player must be accomplished in), the squad's best XI for it (the assignment of players to slots with
@@ -590,8 +718,8 @@ def xi_page(save_dir, w, cfg, managed):
             return lenient
         return any(ord(pos[i]) - 64 >= XI_ACCOMPLISHED for i in slot["fmi"])
 
-    def score(r, slot, lenient=False):
-        if bool(r["keeper"]) != slot["keeper"] or not fits(r, slot, lenient):
+    def score(r, slot, lenient=False, check=True):  # check=False: whether or not he can play the slot yet
+        if bool(r["keeper"]) != slot["keeper"] or (check and not fits(r, slot, lenient)):
             return None
         total = 0
         for a, x in slot["wl"]:
@@ -626,10 +754,11 @@ def xi_page(save_dir, w, cfg, managed):
                    "player": player(mine[j], sc[i][j]) if j is not None else None,
                    "backup": player(mine[backup[1]], backup[0]) if backup else None})
 
-    # Signings: per group of like slots (the same position, FM positions and roles), anyone beating its weakest starter
     budget, wages = cfg.get("transfer_budget"), cfg.get("wage_budget")
     out = [{"xi": True, "pos": "Best XI", "name": cfg.get("xi_name"), "n": len(mine), "slots": xi, "budget": budget, "wages": wages,
             "fit": {"r2": round(fit["r2"], 3), "n": fit["n"], "rmse": round(fit["rmse"], 2)} if fit else None}]
+    out.append(youth_tile(rows, mine, slots, sc, pick, xi, managed, score))
+    # Signings: per group of like slots (the same position, FM positions and roles), anyone beating its weakest starter
     # The sell list: squad players in no slot's XI nor first reserve (loan-ins aren't yours to sell), by value; young ones with the
     # potential to reach the XI's level (its median CA) are kept
     xi_ca = sorted(int(mine[j]["ca"]) for j in used if mine[j].get("ca"))
@@ -771,7 +900,7 @@ def world_charts(save_dir, w, managed):
             continue
         out.append({"name": r["name"], "club": r["club"], "division": r["div"], "age": int(r["age"]), "squad": squad, "ref": False,
                     "wage": int(r["wage"]) if r["wage"] else None, "rating": float(r["rating"]) if r["rating"] else None,
-                    "minutes": int(r["minutes"]) if r["minutes"] else None, "best": max(scores, key=scores.get),
+                    "minutes": int(r["minutes"]) if r["minutes"] else None, "best": max(scores, key=scores.get) if keeper else playable_best(scores, r.get("positions"))[0],
                     "win": None if keeper else win_score(a, w), "pts": pts_score(a, w) if keeper else None, "scores": scores,
                     **{c: a.get(c) for c in CHART_ATTRS}})
     mine = [p["division"] for p in out if p["squad"]]
@@ -1244,7 +1373,7 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
     # Over and under-performers: goals vs xG, assists vs xA, rating vs what a player with the same attribute score usually gets
     def best_score(r):
         sc = weighted({k: int(r[k]) for k in attrs if r[k]}, {"GK": w["gk"]} if r["keeper"] else w["outfield"])
-        return max(sc.values()) if sc else None
+        return sc[playable_best(sc, r.get("positions"))[0]] if sc else None
 
     perf = {}
     for s in seasons:
@@ -1354,6 +1483,7 @@ def build(save):
     positions = world_positions(save_dir, managed, {(r["name"], r["club"]) for r in rows})
     for r in rows:
         r["pos"] = positions.get((r["name"], r["club"]))
+        set_best(r, w)  # Best counts only positions FM rates 15+
     check_listed(cfg, "last_names", players.keys(), "has players never observed")
     check_listed(cfg, "last_batch", set(obs_files), "names files with no players")
 
@@ -1429,7 +1559,7 @@ def build(save):
                                              [f"your staff at {managed} (no staff screenshots yet)"]),
         "charts": ([], chart),
         # the best XI and the sell list
-        "xi": ([], [t for t in xi if t.get("xi") or t.get("sell")]
+        "xi": ([], [t for t in xi if t.get("xi") or t.get("youth") or t.get("sell")]
                or [{"note": "No best XI yet: it needs the save file (import) and an `xi` list in save.toml (the tactic's slots)."}]),
         # who'd improve the XI, young talents, then staff who'd beat the club's
         "targets": ([], [*([{"section": "Players who'd improve your XI", "xi": True}, *(t for t in xi if t.get("xiCands")), *(t for t in xi if t.get("young"))]

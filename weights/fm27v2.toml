@@ -497,7 +497,7 @@ Strength            = [-0.08, -0.03, 0.03, 0.06]
 "One on Ones"       = [-0.06, -0.02, 0.02, 0.04]
 
 # Roles, for the filters page's XI (save.toml's `xi`: each slot's roles, in and out of possession): each role's key
-# attributes, which share the slot's XI_ROLE_TOTAL (score.py, split evenly over its roles) on top of the slot's position weights, evenly.
+# attributes, which share the slot's XI_ROLE_TOTAL (score.py: 2/3 to the in-possession role, 1/3 to the out-of-possession one; a single role gets it all) on top of the slot's position weights, evenly.
 # From FM27's in-game role cards (Key Attributes, in card order): Goalkeeper, Ball-Playing Goalkeeper, Wide Centre-Back,
 # Ball-Playing Centre-Back, Advanced Wing-Back, Defensive Midfielder, Deep-Lying Playmaker, Inside Winger, Inside Forward,
 # Deep-Lying Forward. Every other role is still a fan site's reading (three attributes, unverified): correct it from the card.

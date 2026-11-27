@@ -249,7 +249,7 @@ If FM renames an attribute, use the new name in the CSV header and in the weight
 - **XI and signings** (best XI page 7 and targets page 8; from the save only): save.toml's `xi` lists the tactic's slots: a label,
   the weights position it's scored on (`score`), FM positions the player must be rated 15+ in, any one (`fm`), and its roles in
   and out of possession (`roles`: the weights file's `[roles]`, the slot's roles add `XI_ROLE_TOTAL` = 9 in all to the position's weights, about a fifth of them so the match-engine-test weights still lead:
-  split evenly over the roles, then over each role's key attributes, an attribute in two roles getting both shares); optional `xi_name` (the tactic's name, for the tile's title). The squad's best XI (the squad = the managed club's players,
+  split `XI_IN_POSSESSION` = 2/3 to the in-possession role (the first) and 1/3 to the out-of-possession one, a single role getting all; with more, the rest share the 1/3; then evenly over each role's key attributes, an attribute in two roles getting both shares); optional `xi_name` (the tactic's name, for the tile's title). The squad's best XI (the squad = the managed club's players,
   loan-ins included, not those out on loan) is the exact assignment of players to slots with the highest total score (Hungarian,
   `assign()`; a slot nobody can play shows "no eligible player" and doesn't count towards the group's weakest). The tile spans the page, with each slot's
   next best (best not in the XI) and the Gap between them (red above 1.5: thin cover). Then per group of like slots the players

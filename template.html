@@ -104,6 +104,7 @@ __THEME__
   #posbtn.on .pn { color: var(--desk); } #posbtn.on .pa { color: var(--desk); text-decoration: underline; }
   #posbtn u { text-decoration: none; color: var(--fg); }
   .pn { color: var(--green); } .pa { color: var(--yellow); }
+  td.np { color: var(--dim); opacity: .55; }
   #pitch { display: none; position: absolute; top: calc(100% + 6px); right: 0; z-index: 5; background: var(--bg);
            border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; }
   #pitch.show { display: block; }
@@ -158,6 +159,7 @@ __THEME__
     <tr><td><b>n</b> / <b>p</b></td><td>next / previous page of 100 rows</td></tr>
     <tr><td><b>m</b> <b>h</b> <b>a</b> <b>e</b> <b>l</b></td><td>players page from the save (your own players are on the squad page): maybe, i.e. likely persuadable (≥ 70%) · home: clubs in your club's nation (and its free agents) · free agents only (off at first) · <b>e</b>xpiring: contract ends within 12 months of the game date (off at first; or filter <b>contract&lt;=6</b>, in months left; also <b>ca</b> <b>pa</b> <b>potgap</b>) · divisions below yours. Targets page: <b>a</b> shows only free agents as XI signings, <b>e</b> only free agents and contracts ending within 6 months (pre-contract)</td></tr>
     <tr><td><b>o</b></td><td>positions: a little pitch of all 15 of FM's positions; click one for natural (rating 18+), again for accomplished (15+), again for off. Players must cover every position set; a <b>Pos</b> column shows their naturals (green) and 15–17s (yellow). on the pitch, <b>← ↑ ↓ →</b> move and <b>enter</b> clicks. <b>x</b> (or the <b>clear</b> link) clears, <b>esc</b> closes. From the save (import)</td></tr>
+    <tr><td>faded score</td><td>a position score shown faded is one the player can't play: FM rates him below 15 in every FM position it needs (e.g. 6 = DM; wing = ML, MR, AML, AMR). <b>Best</b>, the score and vs Age count only positions FM rates 15+ (all of them when he has none); the faded numbers still sort. From the save (import)</td></tr>
     <tr><td><b>b</b> / <b>B</b></td><td>latest pages: the previous / next of the last few batches (or click the batch name)</td></tr>
     <tr><td><b>tab</b>, <b>enter</b></td><td>buttons and links work with the keyboard too: tab to one, enter or space presses it. While this help or a player's history is open, the other keys wait</td></tr>
     <tr><td><b>?</b></td><td>show / hide this</td></tr>
@@ -213,6 +215,19 @@ const decodeAttrs = s => {  // "MKO-…": one letter per attribute, A = 1 … T 
   for (let i = 0; i < s.length; i++) if (s[i] !== "-") a[WORLD.attrs[i]] = s.charCodeAt(i) - 64;
   return a;
 };
+// FM's position ratings, one letter each (A = 1 … T = 20), in score.py's FM_POSITIONS order
+const POS_CODES = ["GK", "SW", "DL", "DC", "DR", "DM", "ML", "MC", "MR", "AML", "AMC", "AMR", "ST", "WBL", "WBR"];
+// Which FM positions a weights position needs (score.py's POS_FM, keep in step): a player can play it when FM rates him PLAYABLE (15, accomplished) or more
+// in one of them. Best, score and vs Age count only those positions (all of them if none is playable: bestOff); a score for one he can't play shows faded.
+const POS_FM = { GK: ["GK"], CB: ["DC"], FB: ["DL", "DR"], WB: ["WBL", "WBR"], 6: ["DM"], 8: ["MC"], wing: ["ML", "MR", "AML", "AMR"], 10: ["AMC"], 9: ["ST"] };
+const PLAYABLE = 15;
+const POS_IDX = Object.fromEntries(Object.entries(POS_FM).map(([k, cs]) => [k, cs.map(c => POS_CODES.indexOf(c))]));  // weights position -> FM position indexes
+const canPlay = (k, pos) => {  // true with no ratings or no mapping
+  const ix = POS_IDX[k];
+  if (!pos || pos.length < POS_CODES.length || !ix) return true;
+  for (let j = 0; j < ix.length; j++) if (pos.charCodeAt(ix[j]) - 64 >= PLAYABLE) return true;
+  return false;
+};
 // Scoring, hoisted: everything that doesn't depend on the player is built once (WORLD.scoring and the weights don't change)
 const SCORE = !WORLD ? null : (() => {
   const S = WORLD.scoring, at = Object.fromEntries(WORLD.attrs.map((a, i) => [a, i]));
@@ -234,7 +249,7 @@ const SCORE = !WORLD ? null : (() => {
 })();
 const LEVELS = WORLD ? new Int8Array(WORLD.attrs.length) : null;  // scratch: one player's levels (0 = unknown)
 // score.py's player_row from a player's levels in LEVELS: positions, best, vs Age, %win, GKpts
-function scoreLevels(keeper, age) {
+function scoreLevels(keeper, age, pos) {  // pos: FM's position ratings when known (Best counts only positions he can play)
   const C = SCORE, v = LEVELS, out = {};
   for (const k of keeper ? C.gk : C.outfield) {
     const { i, w, tot } = C.pos[k];
@@ -244,20 +259,22 @@ function scoreLevels(keeper, age) {
   }
   const keys = (keeper ? C.gk : C.outfield).filter(k => k in out);  // in the weights file's order, as score.py breaks ties (Object.keys puts "6" first)
   if (!keys.length) return out;
-  out.best = keys.reduce((a, b) => out[b] > out[a] ? b : a);
+  const ok = keeper || !pos || pos.length < POS_CODES.length ? keys : keys.filter(k => canPlay(k, pos));
+  out.bestOff = !ok.length;
+  out.best = (ok.length ? ok : keys).reduce((a, b) => out[b] > out[a] ? b : a);
   out.score = out[out.best];
   out.vsAge = out.score / C.age[Math.min(Math.max(age ?? C.lo, C.lo), C.hi)];
   out.win = keeper || !C.win ? null : C.win.reduce((t, [i, tb]) => v[i] ? t + tb[v[i]] : t, 0);
   out.pts = keeper && C.pts ? C.pts.reduce((t, [i, tb]) => v[i] ? t + tb[v[i]] : t, 0) : null;
   return out;
 }
-function scoreString(s, keeper, age) {  // from the compact one-letter-each form
+function scoreString(s, keeper, age, pos) {  // from the compact one-letter-each form
   for (let i = 0; i < s.length; i++) LEVELS[i] = s.charCodeAt(i) - 64 > 0 ? s.charCodeAt(i) - 64 : 0;
-  return scoreLevels(keeper, age);
+  return scoreLevels(keeper, age, pos);
 }
-function scoreAttrs(attrs, keeper, age) {  // from {attribute: level} (the history overlay)
+function scoreAttrs(attrs, keeper, age, pos) {  // from {attribute: level} (the history overlay)
   WORLD.attrs.forEach((a, i) => { LEVELS[i] = attrs[a] ?? 0; });
-  return scoreLevels(keeper, age);
+  return scoreLevels(keeper, age, pos);
 }
 // The Pos column's naturals, then 15–17s, each best first (below: POS_CODES, NATURAL, ACCOMPLISHED)
 const posInfo = (r, o) => {  // into o (the row itself, or a world row's scores)
@@ -280,16 +297,15 @@ class WorldRow {
 }
 const ensure = r => {  // score a world row (once): r.sc = { positions, best, score, vsAge, win, pts, posText, posHtml }
   if (r.sc) return r;
-  r.sc = scoreString(r.s, r.keeper, r.age);
+  r.sc = scoreString(r.s, r.keeper, r.age, r.pos);
   if (r.pos) posInfo(r, r.sc);
   return r;
 };
-if (WORLD) for (const k of [...POSITIONS, "best", "score", "vsAge", "win", "pts", "posText", "posHtml"])
+if (WORLD) for (const k of [...POSITIONS, "best", "bestOff", "score", "vsAge", "win", "pts", "posText", "posHtml"])
   Object.defineProperty(WorldRow.prototype, k, { configurable: true, get() { return (this.sc || ensure(this).sc)[k]; } });
 const ROWS = !WORLD ? DATA : WORLD.rows.map(([uid, name, ci, di, nat, age, foot, wage, value, rep, keeper, minutes, rating, s, pers, pos, loanFrom, cdays, ca, pa]) =>
   new WorldRow(uid, name, pos, loanFrom, WORLD.clubs[ci] || "Free agent", WORLD.divs[di] || null, nat, age, foot, wage, value, rep, !!keeper, minutes, rating, s, pers == null ? null : pers / 100, cdays, ca, pa));
-// Positions (from the save: score.py FM_POSITIONS): FM's 1–20 rating for each, one letter each (A = 1 … T = 20)
-const POS_CODES = ["GK", "SW", "DL", "DC", "DR", "DM", "ML", "MC", "MR", "AML", "AMC", "AMR", "ST", "WBL", "WBR"];
+// Positions (from the save: score.py FM_POSITIONS): FM's 1–20 rating for each, one letter each (A = 1 … T = 20); POS_CODES is above SCORE
 const PITCH = [[null, "ST", null], ["AML", "AMC", "AMR"], ["ML", "MC", "MR"], ["WBL", "DM", "WBR"], ["DL", "DC", "DR"], [null, "SW", null], [null, "GK", null]];  // the pop-over, top = attack: all 15 of FM's positions
 const NATURAL = 18, ACCOMPLISHED = 15;  // FM's natural and accomplished (fmsave's bands)
 const posRating = (r, code) => r.pos ? r.pos.charCodeAt(POS_CODES.indexOf(code)) - 64 : null;
@@ -426,6 +442,7 @@ function render(again = true) {
     if (c.fmt === "range") return `<td class="num${at}">${r.valueLo === v ? FMT.value(v) : FMT.value(r.valueLo) + "–" + FMT.value(v)}</td>`;
     if (c.fmt === "cdate") return `<td class="num ${v <= 6 ? "t0" : v <= 12 ? "t2" : ""}${at}" title="${esc(cdateFull(r.cdays))}: ${v} months left">${cdateShort(r.cdays)}</td>`;
     if (c.fmt === "yesno") return `<td class="${v === "yes" ? "t4" : "dim"}${at}">${v}</td>`;
+    if (c.fmt === "f1" && r.pos && !canPlay(c.key, r.pos)) return `<td class="num np ${tier(v, RANGE.f1)}${at}" title="can't play here (FM rating below ${PLAYABLE})">${FMT.f1(v)}</td>`;
     if (c.fmt) return `<td class="num ${tier(v, RANGE[c.fmt])}${at}">${FMT[c.fmt](v)}</td>`;
     if (c.key === "posText") return `<td class="${at}">${r.posHtml}</td>`;
     if (c.key === "name") return `<td class="${at}">${v}${r.team ? `<span class="team">${r.team}</span>` : ""}${r.loan ? `<span class="loan ${r.loan}"${r.loanFrom ? ` title="on loan from ${esc(r.loanFrom)}"` : ""}>${loanLabel(r)}</span>` : ""}</td>`;
@@ -561,7 +578,7 @@ function openDetail(r) {
     const H = SHARDS[n]?.[r.uid] || [[WORLD.date, r.age, r.club, r.div, r.foot, r.s]];  // no history file: just today
     r.history = H.map(([date, age, club, div, foot, s]) => {
       const attrs = decodeAttrs(s);
-      return { date, age, club: club || "Free agent", leftFoot: footWord(foot), attrs, ...scoreAttrs(attrs, r.keeper, age) };
+      return { date, age, club: club || "Free agent", leftFoot: footWord(foot), attrs, ...scoreAttrs(attrs, r.keeper, age, r.pos) };
     });
     showDetail(r);
   };
@@ -587,7 +604,7 @@ function showDetail(r) {
     const p = H[i - 1];
     return `<tr><td>${h.date}</td><td class="text">${h.club}</td><td class="num">${h.age ?? "–"}</td>` +
       pos.map(k => h[k] == null ? `<td class="num dim">–</td>` :  // e.g. seen before the views showed every attribute the position needs
-        `<td class="num ${tier(h[k], RANGE.f1)}">${FMT.f1(h[k])}${chg(h[k], p?.[k])}</td>`).join("") +
+        `<td class="num ${tier(h[k], RANGE.f1)}${r.pos && !canPlay(k, r.pos) ? " np\" title=\"can't play here (FM rating below " + PLAYABLE + ")" : ""}">${FMT.f1(h[k])}${chg(h[k], p?.[k])}</td>`).join("") +
       (!win ? "" : h.win == null ? `<td class="num dim">–</td>` : `<td class="num ${tier(h.win, RANGE.win)}">${FMT.win(h.win)}${chg(h.win, p?.win)}</td>`) +
       (!pts ? "" : h.pts == null ? `<td class="num dim">–</td>` : `<td class="num ${tier(h.pts, RANGE.pts)}">${FMT.pts(h.pts)}${chg(h.pts, p?.pts)}</td>`) +
       `<td class="text">${h.best ?? "–"}</td>${vs ? `<td class="num ${tier(h.vsAge, RANGE.pct)}">${FMT.pct(h.vsAge)}</td>` : ""}</tr>`;
@@ -654,7 +671,7 @@ function renderTiles() {
   input.style.display = "none";
   const main = document.getElementById("main");
   main.className = "tiles";
-  main.innerHTML = DATA.map(f => f.note ? `<div class="tile xi note">${esc(f.note)}</div>` : f.section ? `<div class="section">${f.section}${f.xi ? ` <button id="xifree" class="${xiMode === "a" ? "on" : ""}" title="signings: free agents only (a)">free <u>a</u>gents only</button><button id="xipre" class="${xiMode === "e" ? "on" : ""}" title="signings: free agents and contracts ending within 6 months, who can sign a pre-contract for no fee (e)">pr<u>e</u>-contract / free</button>` : ""}</div>` : f.medians ? medianTile(f) : f.xi ? xiTile(f) : f.xiCands ? xiCandsTile(f) : f.sell ? sellTile(f) : f.young ? youngTile(f) : f.staffCands ? staffCandsTile(f) : `<div class="tile">
+  main.innerHTML = DATA.map(f => f.note ? `<div class="tile xi note">${esc(f.note)}</div>` : f.section ? `<div class="section">${f.section}${f.xi ? ` <button id="xifree" class="${xiMode === "a" ? "on" : ""}" title="signings: free agents only (a)">free <u>a</u>gents only</button><button id="xipre" class="${xiMode === "e" ? "on" : ""}" title="signings: free agents and contracts ending within 6 months, who can sign a pre-contract for no fee (e)">pr<u>e</u>-contract / free</button>` : ""}</div>` : f.medians ? medianTile(f) : f.xi ? xiTile(f) : f.youth ? youthTile(f) : f.xiCands ? xiCandsTile(f) : f.sell ? sellTile(f) : f.young ? youngTile(f) : f.staffCands ? staffCandsTile(f) : `<div class="tile">
     <div class="ttitle">${f.pos}${f.title ? ` <span class="sub">· ${f.title}</span>` : ""}</div>
     <table>
       <thead><tr><th>Attribute</th><th class="num wt">Wt</th>${f.players.map(p =>
@@ -712,6 +729,22 @@ function xiCandsTile(f) {
       <th class="num" title="the position's weights plus the slot's roles' key attributes, on FM's 1–20 scale">Score</th><th class="num" title="score minus your weakest starter in this group">Gain</th>
       <th class="num" title="chance they'd consider joining you (the maybe toggle's model); free = a free agent; – = unknown">Maybe</th></tr></thead>
     <tbody>${body}</tbody></table></div>`;
+}
+// The youth pathway: the club's players up to the age limit against the starter of the slot each fits best (youth_tile() in score.py)
+const YOUTH_CLASS = { ready: "t4", close: "t3", develop: "t2", loan: "t1", unlikely: "dim" };
+function youthTile(f) {
+  const legend = Object.entries(f.why).map(([k, v]) => `<span class="${YOUTH_CLASS[k]}">${k}</span>: ${esc(v)}`).join(" · ");
+  return `<div class="tile xi"><div class="ttitle">${esc(f.pos)} <span class="sub">· ${f.n} players${f.n > f.rows.length ? `, best ${f.rows.length}` : ""} · ${esc(f.sub)}</span></div>
+    <div class="sub">${legend}</div>${f.already && f.already.length ? `<div class="sub">Already starting: ${esc(f.already.join(", "))}</div>` : ""}<table>
+    <thead><tr><th>Player <span class="sub">CA/PA</span></th><th class="num">Age</th><th>Where</th><th>Best slot</th><th class="num" title="his score at that slot">Score</th><th>Starter</th><th class="num">Score</th>
+      <th class="num" title="starter minus him">Gap</th><th>Verdict</th><th class="num" title="this season">Mins</th><th class="num" title="this season's average rating">Rating</th></tr></thead>
+    <tbody>${f.rows.map(c => `<tr><td>${esc(c.name)}${abilTag(c)}${c.backup ? ` <span class="sub" title="the XI tile's next best for that slot">first backup at ${esc(c.backup)}</span>` : ""}</td><td class="num">${c.age}</td><td class="wrap${c.loan ? " t2" : ""}">${esc(c.where)}</td>
+      <td>${c.slot ? esc(c.slot) + (c.playable ? "" : ` <span class="t1" title="FM rates him under 15 in every position of this slot">not yet playable</span>`) : `<span class="dim">–</span>`}</td>
+      <td class="num ${c.score != null ? tier(c.score, RANGE.f1) : "dim"}">${c.score != null ? c.score.toFixed(1) : "–"}</td>
+      <td>${c.starter ? esc(c.starter.name) : `<span class="dim">–</span>`}</td><td class="num ${c.starter ? tier(c.starter.score, RANGE.f1) : "dim"}">${c.starter ? c.starter.score.toFixed(1) : "–"}</td>
+      <td class="num dim">${c.gap != null ? c.gap.toFixed(1) : "–"}</td><td class="${YOUTH_CLASS[c.verdict]}" title="${esc(f.why[c.verdict])}">${c.verdict}</td>
+      <td class="num">${c.mins ?? "–"}</td><td class="num">${c.rating != null ? c.rating.toFixed(2) : "–"}</td></tr>`).join("")
+      || `<tr><td colspan="11" class="dim">no young players in the squad</td></tr>`}</tbody></table></div>`;
 }
 // The sell list: squad players in no slot's XI nor first reserve (xi_page() in score.py)
 function sellTile(f) {
