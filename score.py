@@ -592,6 +592,16 @@ class _Letters(dict):
 LETTERS = _Letters({"": "-"})
 
 
+class _Ints(dict):
+    """An attribute's CSV text -> its int, looked up (faster than int() on 100k rows of 45 attributes)."""
+    def __missing__(self, text):
+        self[text] = n = int(text)
+        return n
+
+
+INTS = _Ints()
+
+
 def attr_string(row, attrs):
     """A player's attributes as one letter each (1–20 -> A–T, unknown -> -): the page decodes them and scores in the browser."""
     return "".join(map(LETTERS.__getitem__, [row[a] for a in attrs]))
@@ -1201,14 +1211,16 @@ def world_charts(save_dir, w, managed):
         return None
     attrs, rows = read_world(files[-1])
     leagues = set(load_toml(DIVISIONS)["divisions"].values())
+    pick = itemgetter(*attrs) if len(attrs) > 1 else (lambda r: (r[attrs[0]],))
+    gk_groups = {"GK": w["gk"]}  # one dict for every keeper: weighted() keeps its working per groups dict
     out = []
     for r in rows:
         squad = r["club"] == managed
         if not squad and r["div"] not in leagues:
             continue
-        a = {k: int(r[k]) for k in attrs if r[k]}
+        a = {k: INTS[v] for k, v in zip(attrs, pick(r)) if v}
         keeper = bool(r["keeper"])
-        scores = weighted(a, {"GK": w["gk"]} if keeper else w["outfield"])
+        scores = weighted(a, gk_groups if keeper else w["outfield"])
         if not scores:
             continue
         out.append({"name": r["name"], "club": r["club"], "division": r["div"], "age": int(r["age"]), "squad": squad, "ref": False,
