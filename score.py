@@ -984,6 +984,21 @@ def xi_page(save_dir, w, cfg, managed):
         slots.append({**s, "wl": list(wt.items()), "tot": sum(wt.values()), "keeper": s["score"] == "GK",
                       "fmi": [FM_POSITIONS.index(p) for p in s.get("fm", [])], "zone": zone(tuple(s.get("fm", [])))})
 
+    allk = sorted({a for sl in slots for a, _ in sl["wl"]})
+    getall = itemgetter(*allk) if len(allk) > 1 else (lambda r: (r[allk[0]],))
+    kpos = {a: i for i, a in enumerate(allk)}
+    for sl in slots:  # the slot's attributes picked out of a row's ints (ivec), and their weights in the same order
+        ix = [kpos[a] for a, _ in sl["wl"]]
+        sl["get"] = itemgetter(*ix) if len(ix) > 1 else (lambda v, i=ix[0]: (v[i],))
+        sl["ws"] = [x for _, x in sl["wl"]]
+    ivecs = {}  # id(row) -> its slot attributes as ints (None where he has no value), worked out once however many slot groups ask
+
+    def ivec(r):
+        v = ivecs.get(id(r))
+        if v is None:
+            v = ivecs[id(r)] = tuple([int(x) if x else None for x in getall(r)])
+        return v
+
     def band(r, slot):  # his familiarity band with the slot (None: the slot has no FM positions, or he has no ratings)
         return zone_band(r.get("positions"), *slot["zone"]) if slot["fmi"] else None
 
@@ -1084,12 +1099,11 @@ def xi_page(save_dir, w, cfg, managed):
             if fmi:  # candidates need ratings, and to be unconvincing or better there (FAMILIARITY: scored at its factor)
                 if rating is None or (f := FAMILIARITY.get(zone_band(rating, own, neigh))) is None:
                     continue
-            s = 0
-            for a, x in slot["wl"]:
-                if not (v := r[a]):
-                    break
-                s += int(v) * x
-            else:
+            vals = slot["get"](ivec(r))
+            if None not in vals:  # an attribute he has no value for: not a candidate
+                s = 0
+                for v, x in zip(vals, slot["ws"]):  # a plain running sum, not sum(): the same floats as before
+                    s += v * x
                 s = s / slot["tot"] * f
                 if weakest is None or s >= weakest + XI_MIN_GAIN:
                     p = persuadable(r, my_rep, home)
@@ -1119,12 +1133,11 @@ def xi_page(save_dir, w, cfg, managed):
                 f = 1.0
                 if slot["fmi"] and (rating is None or (f := FAMILIARITY.get(zone_band(rating, *slot["zone"]))) is None):
                     continue
-                t = 0
-                for a, x in slot["wl"]:
-                    if not (v := r[a]):
-                        break
-                    t += int(v) * x
-                else:
+                vals = slot["get"](ivec(r))
+                if None not in vals:
+                    t = 0
+                    for v, x in zip(vals, slot["ws"]):
+                        t += v * x
                     t = t / slot["tot"] * f
                     if best is None or t > best[0]:
                         best = (t, label, slot)
