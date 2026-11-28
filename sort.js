@@ -87,3 +87,33 @@
   set();
   if (window.ResizeObserver) new ResizeObserver(set).observe(bar); else addEventListener("resize", set);
 })();
+
+// Two tiles side by side where they fit, one column where they don't. Every page's tile grids (.tiles, .grid) are two columns in CSS;
+// this measures them that way and adds .one to a grid when any of its tiles would scroll sideways, so a table is never scrolled
+// when a full-width column would show it whole. Tiles that span the grid (.tile.xi) stay full width either way and are skipped.
+// It re-measures on resize, when a tile list is re-rendered (childList changes inside a grid, e.g. the a / e toggles) and when a
+// <details> opens. Measure-then-decide runs synchronously, so nothing is painted between the two-column probe and the result.
+(() => {
+  const grids = () => [...document.querySelectorAll(".tiles, .grid")].filter(g => !g.closest("#pitch, #help, #detail"));
+  function fit() {
+    const gs = grids();
+    for (const g of gs) g.classList.remove("one");
+    for (const g of gs) {
+      if (!g.getClientRects().length) continue;  // hidden (a closed <details>): decided when it opens
+      const full = g.clientWidth;
+      if (getComputedStyle(g).gridTemplateColumns.split(" ").length < 2) continue;  // already one column (narrow screen)
+      const bad = [...g.children].some(c => c.clientWidth < full * 0.9 && c.scrollWidth > c.clientWidth + 1);
+      if (bad) g.classList.add("one");
+    }
+  }
+  let queued = false;
+  const later = () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; fit(); }); } };
+  addEventListener("resize", later);
+  addEventListener("load", later);
+  document.addEventListener("toggle", later, true);
+  new MutationObserver(ms => { if (ms.some(m => m.target.nodeType === 1 && m.target.closest(".tiles, .grid, #above, #below, #app"))) later(); })
+    .observe(document.body, { childList: true, subtree: true });
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(later);
+  window.fitGrids = fit;
+  fit();
+})();

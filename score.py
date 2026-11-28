@@ -1700,7 +1700,7 @@ def staff_signings(save_dir, cfg, w, club_staff, managed):
         found.sort(key=lambda t: -t[0])
         out.append({"staffCands": True, "pos": role, "title": w.get("staff_names", {}).get(role),
                     "sub": (f"beating your {best[role][1]} ({best[role][0]:.1f})" if best[role] else "no one of yours") + f" · {len(found)} in the game",
-                    "n": len(found), "rows": [{"name": r["name"], "age": int(r["age"]) if r["age"] else None, "job": r["job"] or None,
+                    "n": len(found), "best": best[role][0] if best[role] else None, "rows": [{"name": r["name"], "age": int(r["age"]) if r["age"] else None, "job": r["job"] or None,
                                                 "club": r["club"] or "Free agent", "free": not r["club"], "wage": wage or None,
                                                 "cdays": days_left(r, game), "cend": r["contract_end"] or None, "score": score, "ca": int(r["ca"]) if r["ca"] else None,
                                                 "pa": int(r["pa"]) if r["pa"] else None} for score, r, wage in found[:STAFF_SIGNINGS]]})
@@ -1769,12 +1769,12 @@ TACTICS_POSS_ADJ = {"tkl": "opp", "int": "opp", "clr": "opp", "won": "opp",
                     "prog": "own", "kp": "own", "cross": "own", "drb": "own", "shots": "own", "xg": "own", "xa": "own"}
 # Team metrics, per match: (key, label, tooltip, better, decimals); better is "hi" / "lo" (None: a style, not good or bad)
 TEAM_METRICS = [
-    ("xgf", "xG for", "Expected goals for: the quality of the chances the team created, per match. A 0.1 chance is a shot that goes in about 1 time in 10.", "hi", 2),
+    ("xgf", "xG for", "Expected goals for per match: the quality of the chances created (0.1 = scores 1 time in 10).", "hi", 2),
     ("xga", "xG against", "Expected goals against: the quality of the chances the team allowed, per match. Lower is better.", "lo", 2),
     ("xgd", "xG diff", "xG for minus xG against, per match: the best single guide to how good a team really is.", "hi", 2),
     ("gf", "Goals for", "Goals scored per match.", "hi", 2),
     ("ga", "Goals against", "Goals conceded per match. Lower is better.", "lo", 2),
-    ("gxg", "Goals - xG", "Goals scored minus xG for, per match. Above 0 = finishing better than the chances deserved (often luck that fades).", "hi", 2),
+    ("gxg", "Goals - xG", "Goals minus xG for, per match. Above 0 = finishing better than the chances deserved (often luck).", "hi", 2),
     ("sh", "Shots", "Shots taken per match.", "hi", 1),
     ("sha", "Shots against", "Shots faced per match. Lower is better.", "lo", 1),
     ("sot", "On target", "Shots on target per match.", "hi", 1),
@@ -1794,7 +1794,7 @@ PLAYER_STATS = {
     "shots": ("Shots", "Shots per 90", "hi", 2), "xg": ("xG", "Expected goals per 90: the quality of the chances they get", "hi", 2),
     "xa": ("xA", "Expected assists per 90: the quality of the chances they create for others", "hi", 2), "gls": ("Goals", "Goals per 90", "hi", 2),
     "won": ("Poss. won", "Times the ball was won back per 90", "hi", 1), "pass": ("Pass %", "Passes completed / attempted, %", "hi", 1),
-    "xgp": ("xG prevented", "Expected goals prevented per 90: goals a keeper saved above what the shots faced should have scored. Above 0 = better than average", "hi", 2),
+    "xgp": ("xG prevented", "Expected goals prevented per 90: goals saved above what the shots faced should score. Above 0 = good", "hi", 2),
     "ga": ("Goals allowed", "Goals conceded per 90 while in goal. Lower is better", "lo", 2), "sv": ("Save %", "Shots on target saved, %", "hi", 1),
 }
 PLAYER_GROUPS = {"GK": ["xgp", "sv", "ga"], "CB": ["clr", "int", "hdr", "prog", "tkl"], "FB": ["cross", "kp", "prog", "drb"],
@@ -2341,7 +2341,7 @@ def contract_alerts(save_dir, managed, squad_rows, xi=None):
         out.append({"name": r["name"], "age": age, "ca": ca, "pa": pa, "best": r.get("best"), "score": r.get("score"), "end": r["cend"],
                     "months": round(max(days, 0) / 30.4375, 1), "hint": hint,
                     "where": f"on loan at {r['at']}" if r.get("loan") == "out" and r.get("at") else "on loan" if r.get("loan") == "out"
-                             else "youth / reserves" if r.get("team") or STATUS_GROUP.get(r.get("wstatus"), "") == "young" else "first team"})
+                             else "youth / reserves" if r.get("team") or (r.get("tslot") or 0) > 0 or STATUS_GROUP.get(r.get("wstatus"), "") == "young" else "first team"})
     if not out:
         return []
     out.sort(key=lambda x: (x["months"], x["name"]))
@@ -2375,7 +2375,35 @@ def squad_world_info(save_dir, managed, rows):
         r["ca"], r["pa"] = (int(x["ca"]) if x.get("ca") else None), (int(x["pa"]) if x.get("pa") else None)
         r["at"], r["wstatus"] = (x["club"] if x["club"] != managed else None), x.get("status")
         r["uid"] = int(x["uid"])  # the history overlay's shard and season stats are keyed by it
+        # team_slot: his registered team in the club's team list (0 first team); out on loan: the borrower's team, so -1 (not the club's own)
+        r["tslot"] = -1 if x["club"] != managed else int(x["team_slot"]) if x.get("team_slot", "") != "" else None
     return None
+
+
+def squad_teams(cfg, rows):
+    """The squad page's team selector: [{slot, label, title, n}] for the first team, each other team the squad holds players in
+    (named by save.toml's `team_names`, a table of slot -> name, else "Team <slot+1>"), then out on loan (slot -1); [] when the
+    latest world file has no team_slot (before the first import with it) or the squad is all in one team. Also puts a non-first
+    team's label on each row as `team` (the green tag by the name) unless a youth screen already tagged him."""
+    names = {int(k): v for k, v in (cfg.get("team_names") or {}).items()}
+    held = {}
+    for r in rows:
+        if r.get("tslot") is not None:
+            held.setdefault(r["tslot"], []).append(r)
+    if len(held) < 2:
+        return []
+    out = []
+    for slot in sorted(held, key=lambda k: (k == -1, k)):
+        label = "Out on loan" if slot == -1 else names.get(slot, "First team" if slot == 0 else f"Team {slot + 1}")
+        ages = [int(r["age"]) for r in held[slot] if r.get("age") not in (None, "")]
+        title = ("players out on loan (their team at the lending club isn't in the save)" if slot == -1
+                 else f"{label}: {len(held[slot])} players" + (f", aged {min(ages)}-{max(ages)}" if ages else "")
+                 + ("" if slot == 0 or slot in names else f". Name it with team_names = {{ {slot} = \"U19\" }} in save.toml"))
+        out.append({"slot": slot, "label": label, "title": title, "n": len(held[slot])})
+        if slot > 0:
+            for r in held[slot]:
+                r["team"] = r.get("team") or label
+    return out
 
 
 def loan_tiles(save_dir, managed, youth):
@@ -2418,11 +2446,6 @@ def loan_tiles(save_dir, managed, youth):
                           "since": f"at least since {start}" if first else f"since {start}" if start != game else "this import", "contract": r.get("contract_end") or None,
                           "verdict": verdict})
     tile_rows.sort(key=lambda x: -(x["pa"] or 0))
-    tiles = []
-    if tile_rows:
-        tiles.append({"kind": "loans", "pos": "Out on loan", "n": len(tile_rows), "rows": tile_rows,
-                      "sub": "your players on loan elsewhere, from the latest save: minutes and rating this season, and how his current ability (CA) has changed since the loan began "
-                             "(working: 450+ minutes or CA up 2+; few minutes: under 270; check: in between)"})
     cands = []
     for c in (youth or {}).get("rows", []):
         if c.get("loan"):
@@ -2436,10 +2459,13 @@ def loan_tiles(save_dir, managed, youth):
             continue
         cands.append({"name": c["name"], "age": c["age"], "ca": c["ca"], "pa": c["pa"], "slot": c.get("slot"), "mins": c.get("mins"), "why": why,
                       "verdict": c["verdict"]})
-    if cands:
-        tiles.append({"kind": "loanCands", "pos": "Could go on loan", "n": len(cands), "rows": cands[:15],
-                      "sub": "young players the youth pathway marks for a loan, or 18+ and still developing with under 450 minutes this season"})
-    return tiles
+    if not tile_rows and not cands:
+        return []
+    return [{"kind": "loans", "pos": "Out on loan" if tile_rows else "Could go on loan", "n": len(tile_rows), "rows": tile_rows,
+             "cands": cands[:15], "nCands": len(cands),
+             "sub": "your players on loan elsewhere, from the latest save: minutes and rating this season, and how his current ability (CA) has changed since the loan began "
+                    "(working: 450+ minutes or CA up 2+; few minutes: under 270; check: in between)",
+             "candSub": "young players the youth pathway marks for a loan, or 18+ and still developing with under 450 minutes this season"}]
 
 
 TREND_WINDOWS = (90, 365)  # days: the trend tile compares the latest world file with the one nearest each of these before it
@@ -3001,14 +3027,14 @@ def _build(save, stages):
     }
     ss = job_ss.result()
     extras = {
-        "squad": {"top": contract_alerts(save_dir, managed, signed_up, xi)},
+        "squad": {"top": contract_alerts(save_dir, managed, signed_up, xi), "teams": squad_teams(cfg, signed_up)},
         "similar": merge_similar([j.result() for j in jobs_sim]),  # not a page: write_pages puts it in history/similar.js
         # the divisions' medians of the charts page's attributes, then players' search minimums per position
         "players": {"bottom": [{"section": "FM search helpers", "collapsed": True}, *filter(None, [division_medians(chart)]),
                                *filters(signed_up, w)]},
         # staff who'd beat the club's, then staff search minimums per role
-        "staff": {"bottom": [*([{"section": "Staff who'd beat yours"}, *ss] if ss else []),
-                             {"section": "FM staff search minimums", "collapsed": True},
+        "staff": {"top": [{"kind": "staffBeat", "pos": "Staff who'd beat yours", "roles": ss}] if ss else [],
+                  "bottom": [{"section": "FM staff search minimums", "collapsed": True},
                              *staff_filters(club_staff, roles, w.get("staff_words", {}), w.get("staff_names", {}))]},
     }
     return cfg, pages, extras
@@ -3037,7 +3063,7 @@ def clear_memory_caches():
 def build_key(save):
     """Hash of everything build() reads: score.py's source (any code change misses), the Python's major.minor, the currency
     (config.toml's other settings only matter to import), every file under saves/<save>/ (save.toml, obs, staff, world, match, finance:
-    path, size, content checksum), weights/*.toml and leagues/*. NOT the templates, theme.css or sort.js: write_pages reads those
+    path, size, content checksum), weights/*.toml and leagues/*. NOT the templates, theme.css, sort.js or headers.js: write_pages reads those
     afresh on every run. Raises OSError when a file can't be read (no caching then)."""
     parts = [BUILD_CACHE_VERSION, list(sys.version_info[:2]), file_fp(Path(__file__).resolve())[1:], load_config().get("currency", "£")]
     for base, pattern in ((ROOT / "saves" / save, "*"), (ROOT / "weights", "*.toml"), (LEAGUES, "*")):
@@ -3195,7 +3221,7 @@ def write_pages(save, config, cfg, pages, extras=None, history=None):
     site = dumps({"pages": {keys[p]: p for p in PAGES}, "tiles": list(TILE_PAGES), "currency": config.get("currency", "£"),
                   "gameDate": max(dates, default=None), "shards": WORLD_SHARDS})  # the latest game date: the history overlay's "years ago"
     theme = (ROOT / "theme.css").read_text(encoding="utf-8")
-    sort_js = "<script>\n" + (ROOT / "sort.js").read_text(encoding="utf-8") + "</script>"  # click-a-header sorting, every page
+    sort_js = "<script>\n" + (ROOT / "sort.js").read_text(encoding="utf-8") + (ROOT / "headers.js").read_text(encoding="utf-8") + "</script>"  # click-a-header sorting and header hover text, every page
     w = load_weights(cfg["weights"])
     weights = dumps({"GK": w["gk"], **w["outfield"], **w.get("staff", {})})  # for the history overlay
     win = dumps({a: [round(curve_value(pts, x), 2) for x in range(1, 19)]  # %win by level 1–18: the overlay's breakdown
@@ -3336,10 +3362,12 @@ BOARD_JOBS = {"chairperson", "director"}  # the board: not in FM's staff screens
 WORLD_META = ["uid", "name", "age", "club", "div", "nat", "rep", "foot", "wage", "value", "keeper", "minutes", "rating",
               "club_rep", "status", "loan", "positions", "loan_from",
               "contract_end", "ca", "pa", "pa_range", "consistency", "important_matches", "injury_proneness", "professionalism",
-              "ambition"]  # then attributes (older files end at rating, loan, positions or loan_from)
+              "ambition", "team_slot"]  # then attributes (older files end at rating, loan, positions or loan_from)
 # contract_end: YYYY-MM-DD or empty. ca / pa: FM's current and potential ability, 1–200 (true values; FM shows stars). pa_range: fmsave's
 # `ability_potential_range_code` for a potential FM stores as a range (empty in every player of the one save checked: pa is then the number).
 # consistency, important_matches, injury_proneness: FM's hidden attributes, 1–20; professionalism, ambition: personality, 1–20.
+# team_slot (from 2030-11-28): the player's registered team's place in his club's team list, 0 for the first team (fmsave's `team_slot`,
+# unconfirmed; which side each other slot is isn't stored, so save.toml's `team_names` names them). Empty when unresolved. On loan: the lending side's team isn't kept.
 FM_POSITIONS = ["gk", "sw", "dl", "dc", "dr", "dm", "ml", "mc", "mr", "aml", "amc", "amr", "stc", "wbl", "wbr"]  # world's positions: FM's 1–20 ratings, one letter each (template.html POS_CODES)
 
 
@@ -3694,7 +3722,7 @@ def import_save(save, config, save_file=None, match=True, finance=True):
                      clubs[p["loan_parent_club_uid"]]["short_name"] if p["on_loan"] == "true" and p["loan_parent_club_uid"] in clubs else "",
                      p["contract_end"], p["ability_current"], p["ability_potential"],
                      p["ability_potential_range_code"], p["attributes_consistency"], p["attributes_important_matches"],
-                     p["attributes_injury_proneness"], p["personality_professionalism"], p["personality_ambition"],
+                     p["attributes_injury_proneness"], p["personality_professionalism"], p["personality_ambition"], p.get("team_slot", ""),  # an older fmsave has no team_slot
                      *(p[f"attributes_{k}"] for k in attrs)])
     (save_dir / "world").mkdir(exist_ok=True)
     out = save_dir / "world" / f"{date}.csv.gz"

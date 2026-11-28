@@ -30,5 +30,6 @@
   html { scrollbar-gutter: stable; scroll-padding-top: var(--barh, 0px); background: var(--desk); }
   body:has(#detail.show, #help.show) { overflow: hidden; }
   .tile { max-width: 100%; }
+  .tiles.one, .grid.one { grid-template-columns: minmax(0, 1fr); }  /* sort.js: a grid whose tiles don't fit side by side */
   .bar { top: 0; }
   @media (max-width: 700px) { .bar { position: static; } }

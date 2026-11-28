@@ -6,10 +6,13 @@
 <title>__TITLE__</title>
 <style>
 __THEME__
-  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
-  @media (max-width: 900px) { .grid { grid-template-columns: minmax(0, 1fr); } }
-  .tile { margin-bottom: 12px; overflow-x: auto; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 14px; }
+  @media (max-width: 700px) { .grid { grid-template-columns: minmax(0, 1fr); } }  /* sort.js adds .one when a tile would scroll sideways in half the width */
+  .tile { margin-bottom: 14px; overflow-x: auto; }
   .grid .tile { margin-bottom: 0; }
+  /* side-by-side tiles: header labels and the first (name) column may wrap, cells a little tighter on laptops, so two fit across; numbers stay on one line */
+  .grid .tile th, .grid .tile td:first-child, .grid .tile td.l { white-space: normal; }
+  @media (max-width: 1400px) { .grid .tile { padding: 12px 14px; font-size: 12.5px; } .grid .tile th, .grid .tile td { padding: 4px 6px; } }
   table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
   th, td { padding: 4px 8px; white-space: nowrap; text-align: right; }
   th { color: var(--dim); font-weight: 600; border-bottom: 1px solid var(--line); }
