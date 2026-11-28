@@ -26,3 +26,9 @@
   table:not([data-nosort]) th[data-sorted="asc"]::after { content: " \25B2"; font-size: .7em; }
   table:not([data-nosort]) th[data-sorted="desc"]::after { content: " \25BC"; font-size: .7em; }
   @media (max-width: 700px) { .bar { margin: -6px -6px 10px; padding: 6px; } .tile { padding: 10px; } }
+  /* one vertical scroll: the page (or an open overlay, which locks the page behind it). The gutter stays reserved so classic scrollbars (Windows) don't shift the layout */
+  html { scrollbar-gutter: stable; scroll-padding-top: var(--barh, 0px); background: var(--desk); }
+  body:has(#detail.show, #help.show) { overflow: hidden; }
+  .tile { max-width: 100%; }
+  .bar { top: 0; }
+  @media (max-width: 700px) { .bar { position: static; } }

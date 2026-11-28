@@ -15,14 +15,15 @@ __THEME__
   #pin { display: none; color: var(--orange); white-space: nowrap; cursor: pointer; user-select: none; }
   #detail td.best { font-weight: 700; background: color-mix(in srgb, var(--green) 14%, transparent); }
   #detail th.a { color: var(--cyan); } #detail th.b { color: var(--orange); }
-  #detail svg.abil { width: 100%; max-width: 640px; height: auto; display: block; margin: 6px 0 0; }
+  #detail svg.abil { width: 100%; max-width: 640px; height: auto; display: block; margin: 6px 0 14px; }
   #detail svg.abil text { font: 11px/1 var(--mono); fill: var(--dim); }
   #detail .legend { font-size: 12px; margin-top: 4px; } #detail .legend i { font-style: normal; margin-right: 14px; }
   #batch { display: none; color: var(--dim); white-space: nowrap; cursor: pointer; user-select: none; }
   #batch b { color: var(--cyan); font-weight: normal; }
   #count.copied { color: var(--green); }
   .tile { overflow-x: auto; }
-  #main { max-height: calc(100vh - 70px); overflow: auto; padding-top: 4px; }
+  #main { overflow: visible; padding-top: 4px; }  /* the page scrolls, not the table: a table wider than the page gets .scrolls (set in render) and scrolls sideways in its own box */
+  #main.scrolls { overflow-x: auto; }
   table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
   th, td { padding: 6px 10px; white-space: nowrap; text-align: left; }
   @media (max-width: 700px) {
@@ -33,7 +34,7 @@ __THEME__
   }
   th.num, td.num { text-align: right; }
   th { cursor: pointer; user-select: none; font-weight: 600; font-size: 12px; color: var(--purple); border-bottom: 1px solid var(--line); }
-  #main thead th { position: sticky; top: 0; z-index: 2; background: var(--surface); }
+  #main thead th { position: sticky; top: var(--barh, 0px); z-index: 2; background: var(--surface); }
   tbody td { border-bottom: 1px solid #262a3c; }
   th.sorted { color: var(--cyan); }
   th[title] { text-decoration: underline dotted var(--line); text-underline-offset: 4px; }
@@ -47,15 +48,14 @@ __THEME__
   td.dim, .sub { color: var(--dim); }
   .t0 { color: var(--red); } .t1 { color: var(--orange); } .t2 { color: var(--yellow); }
   .t3 { color: var(--cyan); } .t4 { color: var(--green); }
-  .tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-  @media (max-width: 900px) { .tiles { grid-template-columns: minmax(0, 1fr); } }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 900px), 1fr)); gap: 14px; }  /* two columns only where a signings / staff table (~900px) fits in each */
   .ttitle { margin-bottom: 8px; }
   .tiles th { cursor: default; vertical-align: bottom; }
   .tiles td.search { color: var(--cyan); font-weight: 700; }
   .tiles tr.minor td { opacity: .65; }
   #help, #detail { display: none; position: fixed; inset: 0; background: #16161ee6; align-items: center; justify-content: center; z-index: 10; }
   #help.show, #detail.show { display: flex; }
-  #detail .tile { width: min(1000px, calc(100vw - 32px)); max-height: calc(100vh - 40px); overflow: auto; }
+  #detail .tile { width: min(1000px, calc(100vw - 32px)); max-height: calc(100vh - 40px); max-height: calc(100dvh - 40px); overflow: auto; overscroll-behavior: contain; }
   #detail table + .ttitle { margin-top: 14px; }
   #detail .chg { font-size: 11px; margin-left: 4px; }
   #detail .tile.wide { width: min(1400px, calc(100vw - 32px)); }
@@ -75,7 +75,7 @@ __THEME__
   #detail .wt.nb { border-right: 0; }
   #detail th.group { text-align: center; color: var(--dim); font-weight: normal; }
   #detail th.ago { color: var(--dim); font-weight: normal; border-bottom: 0; padding-bottom: 0; }
-  #help .tile { width: min(620px, calc(100vw - 32px)); max-height: calc(100vh - 40px); overflow: auto; }
+  #help .tile { width: min(620px, calc(100vw - 32px)); max-height: calc(100vh - 40px); max-height: calc(100dvh - 40px); overflow: auto; overscroll-behavior: contain; }
   #help td { white-space: normal; vertical-align: top; }
   #help td:first-child { color: var(--cyan); }
   #help b { color: var(--fg); font-weight: normal; }
@@ -89,7 +89,7 @@ __THEME__
   .tiles details.section { padding: 0; border-bottom: 0; }
   .tiles details.section > summary { cursor: pointer; padding: 14px 2px 2px; border-bottom: 1px solid var(--line); }
   .tiles details.section > .tiles { font-weight: normal; font-size: inherit; margin-top: 14px; }
-  #toggles { display: none; gap: 6px; white-space: nowrap; }
+  #toggles { display: none; flex-wrap: wrap; gap: 6px; }
   #toggles button { font: inherit; font-size: 12px; color: var(--dim); background: transparent; border: 1px solid var(--line); border-radius: 999px;
                     padding: 1px 12px; cursor: pointer; }
   #toggles button.on { color: var(--desk); background: var(--cyan); border-color: var(--cyan); font-weight: 700; }
@@ -106,7 +106,7 @@ __THEME__
   #xifree u { text-decoration: none; color: var(--fg); }
   #toggles button u { text-decoration: none; color: var(--fg); }
   /* Position filter: a button, and under it a little pitch of FM positions, each off / 18+ / 13+ */
-  .tgroup { display: inline-flex; gap: 6px; }  /* the toggles and pos: spaced as one row of buttons */
+  .tgroup { display: inline-flex; flex-wrap: wrap; gap: 6px; max-width: 100%; }  /* the toggles and pos: spaced as one row of buttons */
   #posbox { display: none; position: relative; white-space: nowrap; }
   #posbtn { font: inherit; font-size: 12px; color: var(--dim); background: transparent; border: 1px solid var(--line); border-radius: 999px; padding: 1px 12px; cursor: pointer; }
   #posbtn.on { color: var(--desk); background: var(--cyan); border-color: var(--cyan); font-weight: 700; }
@@ -505,8 +505,24 @@ function render(again = true) {
     if (c.key === "name") return `<td class="${at}">${v}${r.team ? `<span class="team">${r.team}</span>` : ""}${r.loan ? `<span class="loan ${r.loan}"${r.loanFrom ? ` title="on loan from ${esc(r.loanFrom)}"` : ""}>${loanLabel(r)}</span>` : ""}</td>`;
     return `<td class="${c.num ? "num" : "text"}${at}">${v}</td>`;
   }).join("") + "</tr>"; }).join("");
+  const mainEl = document.getElementById("main");
+  mainEl.classList.toggle("scrolls", mainEl.firstElementChild.scrollWidth > mainEl.clientWidth + 1);
   document.querySelector("td.cur")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   save();
+}
+
+// Cursor moves within the shown page only change classes (no rebuild of 100 rows, the header and the toolbar)
+function moveCursor() {
+  cur.r = Math.max(pageStart, Math.min(cur.r, pageStart + PAGE_ROWS - 1, view.length - 1));
+  cur.c = Math.max(0, Math.min(cur.c, VIS.length - 1));
+  const body = document.getElementById("body"), tr = body.rows[cur.r - pageStart], td = tr && tr.cells[cur.c];
+  if (!td) return render(false);
+  body.querySelector("tr.currow")?.classList.remove("currow");
+  body.querySelector("td.cur")?.classList.remove("cur");
+  document.querySelector("#head th.curcol")?.classList.remove("curcol");
+  tr.classList.add("currow"); td.classList.add("cur");
+  document.getElementById("head").cells[cur.c]?.classList.add("curcol");
+  td.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
 // The position button (o) and its pitch: each position cycles off → 18+ (natural) → 13+ (accomplished) → off
@@ -594,7 +610,7 @@ document.addEventListener("keydown", e => {
   const toggle = TOGGLES.find(t => t.hint === e.key);
   if (e.key === "v" && HAS_MORE) flip("allcols");
   else if (move) {  // the arrows move the cursor within this page; n / p change page
-    cur.r = Math.max(pageStart, Math.min(cur.r + move[0], pageStart + PAGE_ROWS - 1)); cur.c += move[1]; render(false);
+    cur.r += move[0]; cur.c += move[1]; moveCursor();
   }
   else if (jump) turnPage(jump);
   else if (toggle) flip(toggle.key);
@@ -1086,7 +1102,7 @@ document.getElementById("body").addEventListener("click", e => {
   const td = e.target.closest("td");
   if (!td || !getSelection().isCollapsed) return;  // re-rendering would drop a text selection
   cur = { r: pageStart + td.parentElement.rowIndex - 1, c: td.cellIndex };
-  render(false);
+  moveCursor();
 });
 document.getElementById("body").addEventListener("dblclick", e => {
   const tr = e.target.closest("tr");
