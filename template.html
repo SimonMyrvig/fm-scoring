@@ -968,17 +968,28 @@ TILE_RENDER.contracts = f => `<details class="tile xi collapse"><summary><span c
     <td class="num ${r.months <= 6 ? "t0" : r.months <= 12 ? "t2" : ""}">${r.months.toFixed(1)} mo</td><td>${esc(r.where)}</td><td class="${/^renew if/.test(r.hint || "") ? "t2" : /^renew/.test(r.hint || "") ? "t4" : /^let go/.test(r.hint || "") ? "t1" : ""}">${esc(r.hint || "")}</td></tr>`).join("")}</tbody></table></details>`;
 // Development page: players out on loan (loan_tiles() in score.py), and young players who could go
 const LOAN_CLASS = { "working": "t4", "few minutes": "t1", "check": "dim" };
-TILE_RENDER.loans = f => `<div class="tile xi"><div class="ttitle">${esc(f.pos)} <span class="sub">· ${f.n} players</span></div><div class="sub">${esc(f.sub)}</div><table>
-    <thead><tr><th>Player <span class="sub">CA/PA</span></th><th class="num">Age</th><th>Loan club</th><th class="num" title="this season">Mins</th><th class="num" title="this season's average rating">Rating</th>
-      <th class="num" title="change in current ability since the loan began">CA change</th><th class="num">Contract</th><th>Verdict</th></tr></thead>
-    <tbody>${f.rows.map(c => `<tr><td>${esc(c.name)}${abilTag(c)}</td><td class="num">${c.age ?? "–"}</td><td class="wrap">${esc(c.club)} <span class="sub">${esc(c.div)}</span></td>
+TILE_RENDER.loans = f => {
+  const cols = 8, sub = (t, label) => `<tr><th class="group" colspan="${cols}" title="${esc(label)}">${t}</th></tr>`;
+  const loanRow = c => `<tr><td>${esc(c.name)}${abilTag(c)}</td><td class="num">${c.age ?? "–"}</td><td class="wrap">${esc(c.club)} <span class="sub">${esc(c.div)}</span></td>
       <td class="num">${c.mins ?? "–"}</td><td class="num">${c.rating != null ? c.rating.toFixed(2) : "–"}</td>
       <td class="num ${c.change > 0 ? "t4" : c.change < 0 ? "t0" : "dim"}" title="${esc(c.since)}">${c.change == null ? "–" : (c.change > 0 ? "+" : "") + c.change} <span class="sub">${esc(c.since)}</span></td>
-      <td class="num"${c.contract ? ` data-sort="${c.contract}"` : ""}>${cShort(c.contract)}</td><td class="${LOAN_CLASS[c.verdict]}">${esc(c.verdict)}</td></tr>`).join("")}</tbody></table></div>`;
-TILE_RENDER.loanCands = f => `<div class="tile xi"><div class="ttitle">${esc(f.pos)} <span class="sub">· ${f.n} players${f.n > f.rows.length ? `, best ${f.rows.length}` : ""}</span></div><div class="sub">${esc(f.sub)}</div><table>
-    <thead><tr><th>Player <span class="sub">CA/PA</span></th><th class="num">Age</th><th>Best slot</th><th class="num" title="this season">Mins</th><th>Why</th></tr></thead>
-    <tbody>${f.rows.map(c => `<tr><td>${esc(c.name)}${abilTag(c)}</td><td class="num">${c.age}</td><td>${c.slot ? esc(c.slot) : `<span class="dim">–</span>`}</td>
-      <td class="num">${c.mins ?? "–"}</td><td class="${c.verdict === "loan" ? "t1" : "dim"}">${esc(c.why)}</td></tr>`).join("")}</tbody></table></div>`;
+      <td class="num"${c.contract ? ` data-sort="${c.contract}"` : ""}>${cShort(c.contract)}</td><td class="${LOAN_CLASS[c.verdict]}">${esc(c.verdict)}</td></tr>`;
+  const candRow = c => `<tr><td>${esc(c.name)}${abilTag(c)}</td><td class="num">${c.age}</td><td>${c.slot ? `<span class="sub">fits</span> ${esc(c.slot)}` : `<span class="dim">–</span>`}</td>
+      <td class="num">${c.mins ?? "–"}</td><td class="num dim">–</td><td class="num dim">–</td><td class="num dim">–</td><td class="wrap ${c.verdict === "loan" ? "t1" : "dim"}">${esc(c.why)}</td></tr>`;
+  const title = f.n ? f.pos : "Could go on loan";
+  return `<div class="tile xi"><div class="ttitle">${esc(title)} <span class="sub">· ${f.n ? `${f.n} out` : ""}${f.n && f.nCands ? ", " : ""}${f.nCands ? `${f.nCands} could go${f.nCands > f.cands.length ? `, best ${f.cands.length}` : ""}` : ""}</span></div><div class="sub">${esc(f.n ? f.sub : f.candSub)}</div>
+    <table><thead><tr><th title="player, with current and potential ability">Player <span class="sub">CA/PA</span></th><th class="num" title="age">Age</th><th title="the club he is on loan at, or for a candidate the XI slot he fits best">Loan club / fits</th><th class="num" title="league minutes this season">Mins</th><th class="num" title="this season's average rating">Rating</th>
+      <th class="num" title="current ability now against when the loan began">CA change</th><th class="num" title="when his contract with you ends">Contract</th><th title="how the loan is going, or why he could go on loan">Verdict / why</th></tr></thead>
+    <tbody>${f.rows.length ? sub("Out on loan", f.sub) + f.rows.map(loanRow).join("") : ""}${f.cands.length ? sub("Could go on loan", f.candSub) + f.cands.map(candRow).join("") : ""}</tbody></table></div>`;
+};
+TILE_RENDER.staffBeat = f => {
+  const gain = r => r.rows[0].score - (r.best ?? 0), withBest = f.roles.filter(r => r.best != null);
+  const top = [...withBest].sort((a, b) => gain(b) - gain(a)).slice(0, 3);
+  const one = r => `${esc(r.pos)} ${esc(r.rows[0].name)} <span class="t4">+${gain(r).toFixed(1)}</span>${r.rows[0].free ? " (free agent)" : ""}`;
+  return `<details class="tile xi collapse"><summary><span class="ttitle">${esc(f.pos)}</span> <span class="sub">· ${f.roles.length} roles with a better option in the game; biggest gains: ${top.map(one).join(", ")}${withBest.length > 3 ? " …" : ""}</span></summary>
+    <div class="sub">per role: the best staff in the game (employed or free agents, within your wage budget) who'd beat your current best; gain = score minus your best's score</div>
+    <div class="tiles">${f.roles.map(staffCandsTile).join("")}</div></details>`;
+};
 const sectionHtml = f => `<div class="section">${f.section}${f.xi ? ` <button id="xifree" class="${xiMode === "a" ? "on" : ""}" title="signings: free agents only (a)">free <u>a</u>gents only</button><button id="xipre" class="${xiMode === "e" ? "on" : ""}" title="signings: free agents and contracts ending within 6 months, who can sign a pre-contract for no fee (e)">pr<u>e</u>-contract / free</button>` : ""}</div>`;
 const tileHtml = f => TILE_RENDER[f.kind] ? TILE_RENDER[f.kind](f) : f.note ? `<div class="tile xi note">${esc(f.note)}</div>` : f.section ? sectionHtml(f) : f.medians ? medianTile(f) : f.xi ? xiTile(f) : f.youth ? youthTile(f) : f.xiCands ? xiCandsTile(f) : f.sell ? sellTile(f) : f.young ? youngTile(f) : f.staffCands ? staffCandsTile(f) : staffFilterTile(f);
 function renderTileList(list, el) {

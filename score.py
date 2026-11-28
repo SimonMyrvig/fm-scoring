@@ -1311,7 +1311,7 @@ def staff_signings(save_dir, cfg, w, club_staff, managed):
         found.sort(key=lambda t: -t[0])
         out.append({"staffCands": True, "pos": role, "title": w.get("staff_names", {}).get(role),
                     "sub": (f"beating your {best[role][1]} ({best[role][0]:.1f})" if best[role] else "no one of yours") + f" · {len(found)} in the game",
-                    "n": len(found), "rows": [{"name": r["name"], "age": int(r["age"]) if r["age"] else None, "job": r["job"] or None,
+                    "n": len(found), "best": best[role][0] if best[role] else None, "rows": [{"name": r["name"], "age": int(r["age"]) if r["age"] else None, "job": r["job"] or None,
                                                 "club": r["club"] or "Free agent", "free": not r["club"], "wage": wage or None,
                                                 "cdays": days_left(r, game), "cend": r["contract_end"] or None, "score": score, "ca": int(r["ca"]) if r["ca"] else None,
                                                 "pa": int(r["pa"]) if r["pa"] else None} for score, r, wage in found[:STAFF_SIGNINGS]]})
@@ -1948,11 +1948,6 @@ def loan_tiles(save_dir, managed, youth):
                           "since": f"at least since {start}" if first else f"since {start}" if start != game else "this import", "contract": r.get("contract_end") or None,
                           "verdict": verdict})
     tile_rows.sort(key=lambda x: -(x["pa"] or 0))
-    tiles = []
-    if tile_rows:
-        tiles.append({"kind": "loans", "pos": "Out on loan", "n": len(tile_rows), "rows": tile_rows,
-                      "sub": "your players on loan elsewhere, from the latest save: minutes and rating this season, and how his current ability (CA) has changed since the loan began "
-                             "(working: 450+ minutes or CA up 2+; few minutes: under 270; check: in between)"})
     cands = []
     for c in (youth or {}).get("rows", []):
         if c.get("loan"):
@@ -1966,10 +1961,13 @@ def loan_tiles(save_dir, managed, youth):
             continue
         cands.append({"name": c["name"], "age": c["age"], "ca": c["ca"], "pa": c["pa"], "slot": c.get("slot"), "mins": c.get("mins"), "why": why,
                       "verdict": c["verdict"]})
-    if cands:
-        tiles.append({"kind": "loanCands", "pos": "Could go on loan", "n": len(cands), "rows": cands[:15],
-                      "sub": "young players the youth pathway marks for a loan, or 18+ and still developing with under 450 minutes this season"})
-    return tiles
+    if not tile_rows and not cands:
+        return []
+    return [{"kind": "loans", "pos": "Out on loan" if tile_rows else "Could go on loan", "n": len(tile_rows), "rows": tile_rows,
+             "cands": cands[:15], "nCands": len(cands),
+             "sub": "your players on loan elsewhere, from the latest save: minutes and rating this season, and how his current ability (CA) has changed since the loan began "
+                    "(working: 450+ minutes or CA up 2+; few minutes: under 270; check: in between)",
+             "candSub": "young players the youth pathway marks for a loan, or 18+ and still developing with under 450 minutes this season"}]
 
 
 TREND_WINDOWS = (90, 365)  # days: the trend tile compares the latest world file with the one nearest each of these before it
@@ -2422,8 +2420,8 @@ def build(save):
         "players": {"bottom": [{"section": "FM search helpers", "collapsed": True}, *filter(None, [division_medians(chart)]),
                                *filters(signed_up, w)]},
         # staff who'd beat the club's, then staff search minimums per role
-        "staff": {"bottom": [*([{"section": "Staff who'd beat yours"}, *ss] if ss else []),
-                             {"section": "FM staff search minimums", "collapsed": True},
+        "staff": {"top": [{"kind": "staffBeat", "pos": "Staff who'd beat yours", "roles": ss}] if ss else [],
+                  "bottom": [{"section": "FM staff search minimums", "collapsed": True},
                              *staff_filters(club_staff, roles, w.get("staff_words", {}), w.get("staff_names", {}))]},
     }
     return cfg, pages, extras
