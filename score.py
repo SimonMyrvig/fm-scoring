@@ -26,6 +26,7 @@ import json
 import math
 import os
 import platform
+import random
 import re
 import subprocess
 import sys
@@ -2016,6 +2017,98 @@ def opponent_report(top, me, mine, comp, played, pool, groups, poss_map, minutes
     return {"label": top["label"], "default": default, "rule": rule, "next": nxt, "minutes": minutes, "clubs": clubs}
 
 
+PROJ_SIMS = 10000      # season projection: simulated rest-of-season runs
+PROJ_SHRINK_K = 6      # attack / defence strength = (n x raw + K) / (n + K): a club's xG numbers count as n matches against K matches of an average club
+PROJ_CAP = 10          # goals per team in a simulated match: the Poisson mass above it (about 1 in 10,000) is dropped
+
+
+def season_projection(uids, names, base, strength, mean_h, mean_a, fixtures, date, me, sims=PROJ_SIMS, k=PROJ_SHRINK_K):
+    """The league season's rest, simulated `sims` times. `uids` = the league's clubs; `base` = {uid: (played, points, gd, gf)} from the table;
+    `strength` = {uid: (matches with xG, xG for, xG against)}; `mean_h` / `mean_a` = the league's mean home / away xG per match; `fixtures` =
+    [(home uid, away uid)] still to play. A club's attack and defence = its xG for / against per match over the league's mean per team-match,
+    pulled toward 1 by `k`; lambda_home = mean_h x attack_home x defence_away, lambda_away = mean_a x attack_away x defence_home. Each match's
+    score is drawn from the joint independent-Poisson table (one inverse-CDF lookup per match); table order: points, goal difference, goals for.
+    The random seed comes from the game date, so the same save gives the same numbers. Returns the tile's data (clubs by mean points)."""
+    n = len(uids)
+    idx = {u: i for i, u in enumerate(uids)}
+    mu = (mean_h + mean_a) / 2
+    att, dfn = [1.0] * n, [1.0] * n
+    for u, (m, xf, xa) in strength.items():
+        if u in idx and m and mu > 0:
+            att[idx[u]] = (m * (xf / m / mu) + k) / (m + k)
+            dfn[idx[u]] = (m * (xa / m / mu) + k) / (m + k)
+    side = PROJ_CAP + 1
+    hk, ak = [], []  # the table order's key (points x 1e6 + goal difference x 1e3 + goals for) a scoreline gives each side, by scoreline i * side + j
+    for i in range(side):
+        for j in range(side):
+            hk.append((3 if i > j else 1 if i == j else 0) * 1_000_000 + (i - j) * 1000 + i)
+            ak.append((3 if j > i else 1 if i == j else 0) * 1_000_000 + (j - i) * 1000 + j)
+    left = [0] * n
+    tables = []  # per match: (home, away, cumulative scoreline weights, their sum)
+    pmf = lambda m: [math.exp(-m) * m ** x / math.factorial(x) for x in range(side)]
+    for h, a in fixtures:
+        hi, ai = idx[h], idx[a]
+        left[hi] += 1
+        left[ai] += 1
+        ph, pa = pmf(max(mean_h * att[hi] * dfn[ai], 1e-6)), pmf(max(mean_a * att[ai] * dfn[hi], 1e-6))
+        cum = list(itertools.accumulate(p * q for p in ph for q in pa))
+        tables.append((hi, ai, cum, cum[-1]))
+    start = [0] * n
+    for u, i in idx.items():
+        p, pts, gd, gf = base.get(u, (0, 0, 0, 0))
+        start[i] = pts * 1_000_000 + gd * 1000 + gf
+    rnd = random.Random(int(date.replace("-", ""))).random
+    cut = bisect.bisect_right
+    pos = [[0] * n for _ in range(n)]
+    hist = [Counter() for _ in range(n)]
+    total = [0] * n
+    for _ in range(sims):
+        tot = start[:]
+        for hi, ai, cum, wt in tables:
+            s = cut(cum, rnd() * wt)
+            tot[hi] += hk[s]
+            tot[ai] += ak[s]
+        for r, i in enumerate(sorted(range(n), key=lambda i: (-tot[i], i))):
+            pos[i][r] += 1
+        for i in range(n):
+            pts = (tot[i] + 500_000) // 1_000_000
+            hist[i][pts] += 1
+            total[i] += pts
+
+    def quant(c, q):  # the smallest value whose cumulative share reaches q
+        run = 0
+        for v in sorted(c):
+            run += c[v]
+            if run >= q * sims:
+                return v
+    clubs = []
+    for u, i in idx.items():
+        pcount = Counter({r + 1: c for r, c in enumerate(pos[i]) if c})
+        p, pts, gd, gf = base.get(u, (0, 0, 0, 0))
+        clubs.append({"uid": u, "name": names.get(u, u), "me": u == me, "p": p, "pts": pts, "left": left[i], "mean": round(total[i] / sims, 2),
+                      "lo": quant(hist[i], 0.1), "hi": quant(hist[i], 0.9), "plo": quant(pcount, 0.1), "pmed": quant(pcount, 0.5), "phi": quant(pcount, 0.9),
+                      "pos": pos[i]})
+    clubs.sort(key=lambda c: (-c["mean"], -c["pts"], c["name"]))
+    return {"sims": sims, "k": k, "left": len(fixtures), "clubs": clubs}
+
+
+def projection_note(proj, managed):
+    """The managed club's projection in one plain sentence (None when it isn't in the league)."""
+    c = next((c for c in proj["clubs"] if c["me"]), None)
+    if not c:
+        return None
+    s = proj["sims"]
+
+    def pct(count):
+        x = 100 * count / s
+        return "under 1%" if 0 < x < 0.5 else "over 99%" if 99.5 < x < 100 else f"{x:.0f}%"
+    if not c["left"]:
+        return f"{managed}: {c['pts']} points, no league matches left in the data (finished {ordinal(c['pmed'])})."
+    title = f"{pct(c['pos'][0])} chance of the title, " if c["pos"][0] / s >= 0.01 else ""
+    return (f"{managed}: projected {ordinal(c['pmed'])} (likely {ordinal(c['plo'])}–{ordinal(c['phi'])}), {c['mean']:.0f} points ({c['lo']}–{c['hi']}); "
+            f"{title}{pct(sum(c['pos'][:3]))} chance of the top 3, {pct(sum(c['pos'][-2:]))} of the bottom two.")
+
+
 def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
     """The tactics page's data: how the managed club's team and starters compare with its league, from the latest
     match/<date>/ (written by `import`). None without it."""
@@ -2243,6 +2336,25 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
     top = seasons[0]
     opponents = opponent_report(top, me, mine, comp, played, pools.get(top["year"], {}), groups, poss_by_year.get(top["year"], {}),
                                 TACTICS_POOL["now" if top["year"] == cur_year else "last"], files[-1].name[:10])
+    # Season projection: the rest of this season's league fixtures, simulated (see season_projection)
+    proj, game_date = None, files[-1].name[:10]
+    if top["year"] == cur_year:
+        cur = [f for f in league if int(f["season_start_year"]) == cur_year]
+        todo = [(f["home_club_uid"], f["away_club_uid"]) for f in sorted(cur, key=lambda f: (f["date"], f["home_club_uid"]))
+                if not played(f) and f["date"][:10] >= game_date and f["home_club_uid"] in cur_clubs and f["away_club_uid"] in cur_clubs]
+        sums = [0.0, 0.0, 0]  # home xG, away xG, matches with stats
+        for f in cur:
+            ms = played(f) and match_stats(f)
+            if ms:
+                sums[0] += fnum(ms[0]["expected_goals"])
+                sums[1] += fnum(ms[1]["expected_goals"])
+                sums[2] += 1
+        if todo and sums[2]:
+            per_club = Counter(u for f in cur for u in (f["home_club_uid"], f["away_club_uid"]))
+            proj = season_projection(sorted(cur_clubs), names, {t["uid"]: (t["p"], t["pts"], t["gf"] - t["ga"], t["gf"]) for t in top["table"]},
+                                     {u: (c["n"], c["xgf"], c["xga"]) for u, c in top["_acc"].items()}, sums[0] / sums[2], sums[1] / sums[2], todo, game_date, me)
+            proj |= {"label": top["label"], "date": game_date, "perClub": [min(per_club.values()), max(per_club.values())], "n": len(cur_clubs),
+                     "split": "Superliga" in cfg.get("division", ""), "note": projection_note(proj, managed)}
     for s in seasons:  # the per-club working tables are not for the page
         for k in ("_by_club", "_played", "_acc"):
             s.pop(k, None)
@@ -2288,7 +2400,7 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
             "groups": {g: {"name": GROUP_NAMES[g], "stats": ks} for g, ks in PLAYER_GROUPS.items()},
             "min": TACTICS_MIN, "pool": TACTICS_POOL, "perfMin": TACTICS_PERF_MIN, "reliable": TACTICS_RELIABLE, "possAdj": list(TACTICS_POSS_ADJ),
             "perfSrc": {str(y): d for y, d in perf_src.items()},
-            "opp": opponents, "seasons": seasons, "recent": recent, "starters": starters, "perf": {str(y): v for y, v in perf.items()}, "notes": notes}
+            "opp": opponents, "proj": proj, "seasons": seasons, "recent": recent, "starters": starters, "perf": {str(y): v for y, v in perf.items()}, "notes": notes}
 
 
 def squad_changes(squad, w):

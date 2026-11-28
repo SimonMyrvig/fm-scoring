@@ -81,6 +81,7 @@ function render() {
       ${T.curN < 5 ? `<div class="sub">This season (${esc(T.curLabel)}): only ${T.curN} league match${T.curN === 1 ? "" : "es"} so far; it shows here from 5.</div>` : ""}</div>
     <div class="tile"><div class="ttitle">Table · ${esc(S.label)}</div>${table(S)}</div>
     <div id="opp">${oppTile()}</div>
+    ${projTile()}
     <div class="grid">
       <div class="tile"><div class="ttitle">Chances for and against</div><div class="sub">xG for per match (right = more) against xG against (up = fewer). Top right is best.</div><div id="scatter"></div></div>
       <div class="tile"><div class="ttitle">Recent matches</div><div class="sub">League and cup, newest first. xG when the match's stats were kept.</div>${recent()}</div>
@@ -248,6 +249,32 @@ function oppTile() {
     <div class="ttitle" style="margin-top:10px">Style (neither good nor bad)</div>${sty}
     <div class="grid" style="margin-top:10px"><div><div class="ttitle">Key threats</div>${thr}</div><div><div class="ttitle">Defensive leaders</div>${dfn}</div></div>
     <div class="sub">Players of ${nm} with ${O.minutes}+ ${esc(S.label)} league minutes. Threats: xG + xA per 90. Defenders: tackles + interceptions per 90, per 50% of the opponents' possession (⁎, as on the starters tile).</div></div>`;
+}
+
+// ---- Season projection: the rest of the league season simulated PROJ_SIMS times (score.py season_projection) ----
+function projTile() {
+  const P = T.proj;
+  if (!P) return "";
+  const N = P.clubs.length, nm = esc(T.managed);
+  const pc = (c, i) => 100 * c / P.sims, pt = x => x === 0 ? "" : x < 0.5 ? "<1" : String(Math.round(x));
+  const sum = (c, a, b) => c.pos.slice(a, b).reduce((x, y) => x + y, 0);
+  const pcell = (x, cls = "") => `<td class="${cls}" data-sort="${x.toFixed(2)}">${pt(x)}${x === 0 ? "" : "%"}</td>`;
+  const rows = P.clubs.map(c => `<tr class="${c.me ? "me" : ""}"><td class="l">${esc(c.name)}</td><td>${c.p}</td><td>${c.pts}</td><td>${c.left}</td>
+    <td data-sort="${c.mean}"><b>${c.mean.toFixed(1)}</b></td><td data-sort="${c.lo}">${c.lo}–${c.hi}</td>
+    ${pcell(pc(c.pos[0]))}${pcell(pc(sum(c, 0, 3)))}${pcell(pc(sum(c, N - 2, N)))}
+    ${c.pos.map((k, i) => `<td data-sort="${pc(k).toFixed(2)}" title="${esc(c.name)}: ${pc(k).toFixed(1)}% to finish ${ord(i + 1)}" style="background:color-mix(in srgb, var(--${i < 3 ? "green" : i >= N - 2 ? "red" : "cyan"}) ${Math.round(pc(k) * 0.85)}%, transparent)">${k ? pt(pc(k)) : ""}</td>`).join("")}</tr>`).join("");
+  const fmt = P.perClub[0] === P.perClub[1] ? `${P.perClub[0]} league matches per club` : `${P.perClub[0]}–${P.perClub[1]} league matches per club`;
+  const split = P.split
+    ? `The real Superliga splits into championship and relegation rounds after 22 matches. The save holds only the ${P.perClub[1]} regular-season matches per club, so this projection covers those; the later split rounds are not in the data.`
+    : `The projection covers the ${fmt} in the save; any later rounds the real competition adds are not in the data.`;
+  return `<div class="tile"><div class="ttitle">Season projection · ${esc(P.label)}</div>
+    <ul class="notes">${P.note ? `<li>${esc(P.note)}</li>` : ""}</ul>
+    <div class="sub">${P.left} league matches left from ${esc(P.date)}, simulated ${P.sims.toLocaleString("en")} times. Each club's attack and defence = its xG for and against per match against the league's mean, pulled toward average (${P.k} matches' worth of average: a club with 5 matches is mostly average); home advantage = the league's home against away xG; goals Poisson. Table order: points, goal difference, goals for. The positions given are 10th–90th percentile ("likely") of the simulations. ${esc(split)} Top 3 stands in for the European places and the bottom two for relegation.</div>
+    <table><thead><tr><th class="l">Club</th><th title="matches played">P</th><th>Pts</th><th title="league matches still to play in the save">Left</th>
+      <th title="mean final points over the simulations">Proj pts</th><th title="10th to 90th percentile of the final points">Range</th>
+      <th title="chance of finishing 1st">Title</th><th title="chance of finishing in the top 3">Top 3</th><th title="chance of finishing in the bottom 2">Bottom 2</th>
+      ${P.clubs.map((_, i) => `<th>${ord(i + 1)}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table>
+    <div class="sub">Clubs by mean projected points. The ${ord(1)}–${N} columns: chance of each final place, %, darker = likelier (green = top 3, red = bottom 2); blank = under 0.05%.</div></div>`;
 }
 
 function splitsTile(S) {
