@@ -52,7 +52,8 @@ __THEME__
   td.dim, .sub { color: var(--dim); }
   .t0 { color: var(--red); } .t1 { color: var(--orange); } .t2 { color: var(--yellow); }
   .t3 { color: var(--cyan); } .t4 { color: var(--green); }
-  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 900px), 1fr)); gap: 14px; }  /* two columns only where a signings / staff table (~900px) fits in each */
+  .tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }  /* two columns; sort.js adds .one when a tile's table would scroll sideways in half the width */
+  @media (max-width: 700px) { .tiles { grid-template-columns: minmax(0, 1fr); } }
   .ttitle { margin-bottom: 8px; }
   .tiles th { cursor: default; vertical-align: bottom; }
   .tiles td.search { color: var(--cyan); font-weight: 700; }
@@ -87,6 +88,12 @@ __THEME__
   .helphint { color: var(--dim); text-decoration: none; white-space: nowrap; }
   .helphint b { color: var(--fg); font-weight: normal; }
   .tiles td.wrap { white-space: normal; }
+  /* Tiles that sit side by side (not the full-width .xi ones): tighter cells, and the name column and header labels may wrap, so two fit across a laptop screen. Numbers stay on one line. */
+  .tiles .tile:not(.xi) th, .tiles .tile:not(.xi) td { padding: 5px 6px; }
+  @media (max-width: 1400px) { .tiles .tile:not(.xi) { padding: 12px 14px; font-size: 12.5px; } }
+  .tiles .tile:not(.xi) th, .tiles .tile:not(.xi) td:first-child { white-space: normal; }
+  .tiles .tile:not(.xi) td.num { white-space: nowrap; }
+  .tiles .tile:not(.xi) .roles { display: block; font-size: 11px; }  /* CA / PA under the name instead of wrapping beside it */
   .tiles .section { grid-column: 1 / -1; color: var(--purple); font-weight: 700; font-size: 16px; padding: 14px 2px 2px; border-bottom: 1px solid var(--line); }
   .tiles .section:first-child { padding-top: 0; }
   #above:not(:empty) { margin-bottom: 14px; } #below:not(:empty) { margin-top: 14px; }
@@ -1057,7 +1064,7 @@ const warnTags = c => (c.warn || []).map(([t, tip]) => `<span class="warn" title
 const abilTag = c => c.ca != null ? `<span class="sub" title="current / potential ability, FM's 1–200"> ${c.ca}/${c.pa ?? "?"}</span>` : "";
 const contractCell = c => `<td class="num ${c.cdays != null && c.cdays <= 183 ? "t2" : ""}"${c.cend ? ` data-sort="${c.cend}"` : ""}${c.cend ? ` title="contract ends ${c.cend}"` : ""}>${cShort(c.cend)}${c.pre ? ` <span class="pre" title="contract ends within 6 months: he can sign a pre-contract with you, no fee">pre</span>` : ""}</td>`;
 const askCell = c => `<td class="num${c.est != null && c.est > (c.wage || 0) ? "" : " dim"}" title="estimate: what a club of your reputation might pay him (not FM's number)">${c.est == null ? "–" : "~" + FMT.money(c.est)}</td>`;
-const candWho = c => `${xiWho(c)}${abilTag(c)}${warnTags(c)}`;
+const candWho = c => `${xiWho(c)}${warnTags(c)}`;  // xiWho already shows CA / PA
 function xiCandsTile(f) {
   const rows = xiMode === "a" ? f.free : xiMode === "e" ? f.pre : f.rows;
   const body = rows.length ? rows.map(c => `<tr><td>${candWho(c)}</td><td class="wrap">${esc(c.club)} <span class="sub">${esc(c.div || "")}</span></td>${contractCell(c)}
@@ -1117,7 +1124,7 @@ function staffCandsTile(f) {
 }
 // The filters page's first tile: each division's median of the charts page's attributes (division_medians() in score.py)
 function medianTile(f) {
-  return `<div class="tile"><div class="ttitle">${f.pos} <span class="sub">· ${f.title}</span></div><table>
+  return `<div class="tile xi"><div class="ttitle">${f.pos} <span class="sub">· ${f.title}</span></div><table>
     <thead><tr><th>Attribute</th>${f.cols.map(c => `<th class="num${c.squad ? " search" : ""}">${esc(c.name)}<br><span class="sub">n=${c.n}</span></th>`).join("")}</tr></thead>
     <tbody>${f.rows.map(r => `<tr><td>${r.attr}</td>${r.values.map((v, i) =>
       `<td class="num ${v == null ? "" : tier(v, RANGE.attr)}${f.cols[i].squad ? " search" : ""}">${v ?? "–"}</td>`).join("")}</tr>`).join("")}</tbody>
