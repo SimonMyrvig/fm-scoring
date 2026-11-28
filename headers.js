@@ -1,0 +1,127 @@
+// Hover explanations for table headers. Shared by every page (score.py appends it to the sort.js inline at __SORT__).
+// A header that already carries a title keeps it; this fills the rest, lazily: the first time the mouse (or a touch)
+// reaches a <th>, so tables the pages re-render are covered without any observer.
+// Lookup, first hit wins, for a header's text (sort arrows and the ⁎ mark dropped):
+//   "<page>:<text>@<other header in the same table>", "<page>:<text>", "<text>@<other header>", "<text>", then PATTERNS.
+// <page> is the file name without .html, or "detail" inside the history / compare overlay.
+(() => {
+  const POS = {
+    GK: "goalkeeper", FB: "full-back", WB: "wing-back", CB: "centre-back",
+    6: "defensive midfielder", DM: "defensive midfielder", "WB/6": "wing-back / defensive midfielder", "WB/DM": "wing-back / defensive midfielder",
+    8: "central midfielder", CM: "central midfielder", 10: "attacking midfielder", AM: "attacking midfielder",
+    9: "striker", ST: "striker", wing: "winger", Wing: "winger", W: "winger",
+  };
+  const STAFF = {
+    Mgr: "Manager", AM: "Assistant Manager", AsstMgr: "Assistant Manager", HoYD: "Head of Youth Development", AttTct: "Coach: Attacking Tactical",
+    AttTec: "Coach: Attacking Technical", DefTct: "Coach: Defending Tactical", DefTec: "Coach: Defending Technical",
+    PosTct: "Coach: Possession Tactical", PosTec: "Coach: Possession Technical", GKC: "Coach: Goalkeeping", FitC: "Coach: Fitness",
+    SetC: "Coach: Set Pieces", DoF: "Director of Football", Scout: "Scout", PA: "Performance Analyst", Physio: "Physio", SpSci: "Sports Scientist",
+  };
+  const WIN = "Change in team win rate, in points, if a whole team had his attributes; 0 = average";
+  const D = {
+    // people and clubs
+    "Player": "Player", "Name": "Name", "Club": "Club", "Age": "Age in years", "Job": "Preferred job", "Personality": "FM personality type",
+    "Player CA/PA": "Player, with current / potential ability (1–200)",
+    "CA": "Current ability, 1–200 (hidden in FM; the true number from the save)",
+    "PA": "Potential ability, 1–200 (hidden in FM; the true number from the save)",
+    "Pot gap": "Potential minus current ability: room left to grow",
+    "Best": "Position where the player scores highest",
+    "Best slot": "XI slot where he scores highest",
+    "Score": "Position score on FM's 1–20 scale",
+    "Value": "Transfer value", "Wage": "Wage per week", "Contract": "Contract end",
+    "Ends": "Contract end date", "Left": "Time left on the contract",
+    "Where": "Where he is now: at the club or out on loan", "Hint": "Suggested action",
+    "Note": "Sell or keep, and why", "Verdict": "Our call on him, from his ability and minutes",
+    "Why": "Why he is a loan candidate", "Loan club": "Club he is on loan at",
+    "Starter": "Current starter at that slot", "Slot": "Position slot in your tactic",
+    "Next best": "Best player outside the XI who can play the slot", "Fits": "Slot group where he scores best",
+    "Mins": "Minutes played this season", "Rating": "Average match rating this season",
+    "Risers": "Players whose ability rose most", "Fallers": "Players whose ability fell most",
+    "%win": WIN, "GKpts": "League points a season a keeper like this adds against a level-12 keeper",
+    "vs Age": "Best score against the benchmark for his age; 100% = on track",
+    "Season": "Season", "Date": "Game date", "Position": "Score at each position, 1–20",
+    "Attribute": "FM attribute", "Wt": "Attribute's weight in the position score",
+    "Search ≥": "Minimum to enter in FM's search: the rounded average of the group",
+    "Div": "Division code",
+    "Hdr": "Headers won per 90", "diff": "Right minus left",
+    // season stats (history overlay and compare)
+    "Apps": "Appearances (rated)", "Min": "Minutes played", "Gls": "Goals", "Ast": "Assists",
+    "Gls/90": "Goals per 90", "Ast/90": "Assists per 90", "xG/90": "Expected goals per 90", "xA/90": "Expected assists per 90",
+    "xG": "Expected goals: the quality of the chances", "xA": "Expected assists: the quality of the chances created",
+    // overlay attribute tables
+    "detail:weight": "Weight of each attribute in the position's score",
+    "detail:growth": "Change in each attribute since the first observation",
+    "detail:value": "Attribute value on each game date",
+    // tactics
+    "tactics:Metric": "Team metric, per match",
+    "tactics:League avg": "Average of the clubs in the league",
+    "tactics:Split": "Slice of the matches: home, away, or against a third of the table",
+    "tactics:M": "Matches with stats",
+    "tactics:Pts/game": "Points per game", "tactics:xG for": "Expected goals for, per match", "tactics:xG against": "Expected goals against, per match",
+    "tactics:Goals for": "Goals scored, per match", "tactics:Goals against": "Goals conceded, per match",
+    "tactics:Date": "Match date", "tactics:Opponent": "Opponent", "tactics:Score": "Goals for – against",
+    "tactics:Pts": "Points", "tactics:xPts@Opponent": "Expected points from this match's xG",
+    "tactics:Mins": "Minutes played this season", "tactics:Goals": "Goals scored", "tactics:Assists": "Assists",
+    "tactics:±": "Rating minus expected rating",
+    "tactics:#": "Position in the league table", "tactics:P": "Matches played", "tactics:W": "Wins", "tactics:D": "Draws", "tactics:L": "Defeats",
+    "tactics:GF": "Goals for", "tactics:GA": "Goals against", "tactics:GD": "Goal difference",
+    // charts
+    "charts:players": "Players counted", "charts:mean": "Mean %win of those players", "charts:median": "Median %win of those players",
+    // finance
+    "finance:per week": "Weekly figure", "finance:per year (×52)": "Weekly figure × 52, as FM's screen shows it",
+    "finance:Kind": "Type of sponsorship", "finance:per year": "Value per year", "finance:start": "Contract start", "finance:end": "Contract end",
+    "finance:days left": "Days until the contract ends", "finance:months": "Months of finance data counted this season",
+    "finance:income": "Income this season so far, excluding transfers", "finance:expenditure": "Expenditure this season so far, excluding transfers",
+    "finance:wage bill": "Wages paid this season so far", "finance:wages %": "Wage bill as a share of income",
+    "finance:net": "Net result this season so far", "finance:balance": "Bank balance at the end of the latest month",
+    "finance:wage budget /wk": "Weekly wage budget", "finance:payroll /wk": "Weekly wage bill of the current squad",
+    "finance:sponsors /yr": "Sponsorship income per year",
+  };
+  const PATTERNS = [
+    [/n=\d+$/, "Median of the division's first-team players; n = players counted"],
+    [/^best \d+$/, "Mean %win of the club's best players, that many of them"],
+    [/\d+y · [\d.]+$/, "Player, age and best score"],
+    [/^\d{4}-\d\d-\d\d$/, "Attribute values on this game date"],
+    [/^[\d.]+ years$/, "How long before the latest observation"],
+  ];
+  const page = () => (location.pathname.split("/").pop() || "").replace(/\.html?$/i, "");
+  function lookup(th) {
+    const text = th.textContent.replace(/[⁎↓↑▲▼]/g, "").replace(/\s+/g, " ").trim();
+    if (!text) return null;
+    const table = th.closest("table"), p = th.closest("#detailbody") ? "detail" : page();
+    const heads = table ? [...table.querySelectorAll("th")].map(h => h.textContent.replace(/[⁎↓↑▲▼]/g, "").replace(/\s+/g, " ").trim()) : [];
+    const staff = p === "staff" || p === "last_staff" || (p === "detail" && /staff/.test(page()));
+    if (staff && STAFF[text]) return STAFF[text];
+    for (const scope of [p + ":", ""]) {
+      for (const h of heads) if (h !== text && D[scope + text + "@" + h]) return D[scope + text + "@" + h];
+      if (D[scope + text]) return D[scope + text];
+    }
+    if (POS[text] && p !== "tactics") return th.classList.contains("wt") ? "Attribute weights for the " + POS[text] + " score" : "Score as a " + POS[text] + ", 1–20";
+    for (const [re, tip] of PATTERNS) if (re.test(text)) return tip;
+    if (/^\d+$/.test(text)) {
+      if (th.classList.contains("rank")) return "%win of the club's " + text + (text === "1" ? "st" : text === "2" ? "nd" : text === "3" ? "rd" : "th") + " best player";
+      if (heads.includes("Attribute")) return "Attribute level";
+    }
+    const pos = [...th.parentNode.children].indexOf(th);
+    if (th.classList.contains("a") && heads.length) return "Player on the left";
+    if (th.classList.contains("b") && heads.length) return "Player on the right";
+    if (p === "tactics" && pos === 1 && heads.includes("League avg")) return "Your club, per match";
+    if (p === "finance" && heads[0] === "" && pos > 0) return "Season total: the sum of the months fmsave has";
+    return null;
+  }
+  // Fills the title of one <th> (or every <th> under an element) that has none; returns the filled count.
+  function fill(el) {
+    const ths = el.matches && el.matches("th") ? [el] : [...(el.querySelectorAll ? el.querySelectorAll("th") : [])];
+    let n = 0;
+    for (const th of ths) {
+      if (th.hasAttribute("title")) continue;
+      const tip = lookup(th);
+      if (tip) { th.title = tip; n++; }
+    }
+    return n;
+  }
+  window.__fillHeaderTitles = fill;
+  const onHover = e => { const th = e.target.closest && e.target.closest("th"); if (th) fill(th); };
+  document.addEventListener("mouseover", onHover, true);
+  document.addEventListener("touchstart", onHover, { capture: true, passive: true });
+})();
