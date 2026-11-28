@@ -17,7 +17,7 @@ Strength = 3
 Tackling = 1
 "Work Rate" = 1
 
-[outfield."WB/6"]
+[outfield."WB/DM"]
 Acceleration = 5
 Anticipation = 3
 Composure = 1
@@ -32,7 +32,7 @@ Tackling = 1
 Teamwork = 2
 "Work Rate" = 3
 
-[outfield.10]
+[outfield.AM]
 Acceleration = 5
 Anticipation = 3
 Composure = 2
@@ -47,7 +47,7 @@ Strength = 1
 Teamwork = 1
 "Work Rate" = 2
 
-[outfield.9]
+[outfield.ST]
 Acceleration = 5
 Anticipation = 3
 Composure = 2
@@ -136,7 +136,7 @@ Finishing = 0
 Stamina = 2
 "Work Rate" = 2
 
-[curve_scores.hgOther]  # FB, 6, wing, 10: running, less in the air
+[curve_scores.hgOther]  # FB, DM, W, AM: running, less in the air
 "Jumping Reach" = 2
 
 # %win (column after the positions; outfield only): harvestgreen22's FM27 test as it stands, no flattening.
@@ -208,7 +208,7 @@ Unsuited = 2
 # Each staff role's full name, shown beside its short label (the [staff.<label>] tables below)
 [staff_names]
 Mgr = "Manager"
-AM = "Assistant Manager"
+AsstMgr = "Assistant Manager"
 HoYD = "Head of Youth Development"
 AttTct = "Coach: Attacking Tactical"
 AttTec = "Coach: Attacking Technical"
@@ -239,7 +239,7 @@ Tactical = 3
 Technical = 3
 "Working With Youngsters" = 1
 
-[staff.AM]  # Assistant Manager
+[staff.AsstMgr]  # Assistant Manager
 "Judging Player Ability" = 4
 Motivating = 4
 "People Management" = 4
