@@ -1330,12 +1330,12 @@ TACTICS_POSS_ADJ = {"tkl": "opp", "int": "opp", "clr": "opp", "won": "opp",
                     "prog": "own", "kp": "own", "cross": "own", "drb": "own", "shots": "own", "xg": "own", "xa": "own"}
 # Team metrics, per match: (key, label, tooltip, better, decimals); better is "hi" / "lo" (None: a style, not good or bad)
 TEAM_METRICS = [
-    ("xgf", "xG for", "Expected goals for: the quality of the chances the team created, per match. A 0.1 chance is a shot that goes in about 1 time in 10.", "hi", 2),
+    ("xgf", "xG for", "Expected goals for per match: the quality of the chances created (0.1 = scores 1 time in 10).", "hi", 2),
     ("xga", "xG against", "Expected goals against: the quality of the chances the team allowed, per match. Lower is better.", "lo", 2),
     ("xgd", "xG diff", "xG for minus xG against, per match: the best single guide to how good a team really is.", "hi", 2),
     ("gf", "Goals for", "Goals scored per match.", "hi", 2),
     ("ga", "Goals against", "Goals conceded per match. Lower is better.", "lo", 2),
-    ("gxg", "Goals - xG", "Goals scored minus xG for, per match. Above 0 = finishing better than the chances deserved (often luck that fades).", "hi", 2),
+    ("gxg", "Goals - xG", "Goals minus xG for, per match. Above 0 = finishing better than the chances deserved (often luck).", "hi", 2),
     ("sh", "Shots", "Shots taken per match.", "hi", 1),
     ("sha", "Shots against", "Shots faced per match. Lower is better.", "lo", 1),
     ("sot", "On target", "Shots on target per match.", "hi", 1),
@@ -1355,7 +1355,7 @@ PLAYER_STATS = {
     "shots": ("Shots", "Shots per 90", "hi", 2), "xg": ("xG", "Expected goals per 90: the quality of the chances they get", "hi", 2),
     "xa": ("xA", "Expected assists per 90: the quality of the chances they create for others", "hi", 2), "gls": ("Goals", "Goals per 90", "hi", 2),
     "won": ("Poss. won", "Times the ball was won back per 90", "hi", 1), "pass": ("Pass %", "Passes completed / attempted, %", "hi", 1),
-    "xgp": ("xG prevented", "Expected goals prevented per 90: goals a keeper saved above what the shots faced should have scored. Above 0 = better than average", "hi", 2),
+    "xgp": ("xG prevented", "Expected goals prevented per 90: goals saved above what the shots faced should score. Above 0 = good", "hi", 2),
     "ga": ("Goals allowed", "Goals conceded per 90 while in goal. Lower is better", "lo", 2), "sv": ("Save %", "Shots on target saved, %", "hi", 1),
 }
 PLAYER_GROUPS = {"GK": ["xgp", "sv", "ga"], "CB": ["clr", "int", "hdr", "prog", "tkl"], "FB": ["cross", "kp", "prog", "drb"],
@@ -2408,7 +2408,7 @@ def write_pages(save, config, cfg, pages, extras=None):
     site = dumps({"pages": {keys[p]: p for p in PAGES}, "tiles": list(TILE_PAGES), "currency": config.get("currency", "£"),
                   "gameDate": max(dates, default=None), "shards": WORLD_SHARDS})  # the latest game date: the history overlay's "years ago"
     theme = (ROOT / "theme.css").read_text(encoding="utf-8")
-    sort_js = "<script>\n" + (ROOT / "sort.js").read_text(encoding="utf-8") + "</script>"  # click-a-header sorting, every page
+    sort_js = "<script>\n" + (ROOT / "sort.js").read_text(encoding="utf-8") + (ROOT / "headers.js").read_text(encoding="utf-8") + "</script>"  # click-a-header sorting and header hover text, every page
     w = load_toml(ROOT / "weights" / f"{cfg['weights']}.toml")
     weights = dumps({"GK": w["gk"], **w["outfield"], **w.get("staff", {})})  # for the history overlay
     win = dumps({a: [round(curve_value(pts, x), 2) for x in range(1, 19)]  # %win by level 1–18: the overlay's breakdown
