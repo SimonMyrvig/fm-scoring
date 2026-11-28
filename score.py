@@ -68,7 +68,7 @@ XI_IN_POSSESSION = 2 / 3  # of that, the in-possession role's share when a slot 
 def weighted(attrs, groups):
     """Each group's Σ(attribute × weight) / Σ(weights), for the groups whose attributes are all known."""
     return {key: sum(attrs[a] * x for a, x in w.items()) / sum(w.values())
-            for key, w in groups.items() if all(a in attrs for a in w)}
+            for key, w in groups.items() if w.keys() <= attrs.keys()}
 
 
 def role_weights(w, pos, roles):
@@ -239,6 +239,11 @@ def zone(fm):
 
 def zone_band(pos, own, neigh):
     """The best band over FM position indexes `own`, and `neigh` one band lower; None with no ratings."""
+    return _zone_band(pos, tuple(own), tuple(neigh))
+
+
+@functools.lru_cache(maxsize=None)  # a few thousand distinct (ratings string, zone) pairs against ~1M calls on a build
+def _zone_band(pos, own, neigh):
     if not pos or len(pos) < len(FM_POSITIONS):
         return None
     b = max((rating_band(ord(pos[i]) - 64) for i in own), default=0)
