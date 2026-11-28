@@ -783,13 +783,24 @@ def wage_fit(path):
     return {"beta": beta, "r2": 1 - sse / sst, "rmse": (sse / len(ys)) ** 0.5, "n": len(ys)}
 
 
+_WAGE_EST = {}  # id(fit) -> (fit, {(ca, rep, age, my_rep): estimate})
+
+
 def wage_estimate(fit, r, my_rep):
     """What a player would ask a club of reputation my_rep (€ a week, FM's rounding): the fit's median for his ability, reputation
     and age. None without a fit or those."""
     if not fit or not my_rep or not r.get("ca") or not r["age"]:
         return None
-    x = wage_x(int(r["ca"]), int(r["rep"] or 0), my_rep, int(r["age"]))
-    return fm_round(math.exp(sum(c * v for c, v in zip(fit["beta"], x))), WAGE_STEPS)
+    key = (r["ca"], r["rep"], r["age"], my_rep)  # players share abilities, reputations and ages: ~10k distinct against ~125k asks
+    memo = _WAGE_EST.get(id(fit))
+    if memo is None or memo[0] is not fit:
+        _WAGE_EST.clear()
+        memo = _WAGE_EST[id(fit)] = (fit, {})
+    est = memo[1].get(key)
+    if est is None:
+        x = wage_x(int(r["ca"]), int(r["rep"] or 0), my_rep, int(r["age"]))
+        est = memo[1][key] = fm_round(math.exp(sum(c * v for c, v in zip(fit["beta"], x))), WAGE_STEPS)
+    return est
 
 
 def warnings(r):
