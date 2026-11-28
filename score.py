@@ -1565,19 +1565,27 @@ def staff_signings(save_dir, cfg, w, club_staff, managed):
         return []
     import gzip
     with gzip.open(files[-1], "rt", newline="", encoding="utf-8") as f:
-        rows = list(csv.DictReader(f))
+        reader = csv.reader(f)  # plain rows: a dict is built only for the few that make a list
+        header = next(reader, [])
+        rows = [row for row in reader if row]
+    ix = {k: i for i, k in enumerate(header)}
+    i_status, i_club, i_job, i_wage = ix["status"], ix["club"], ix["job"], ix["wage"]
+    cols = [(k, i) for i, k in enumerate(header) if k not in ("job", "club", "name", "nat", "status")]
     wages, game = cfg.get("wage_budget"), files[-1].name[:10]
     best = {role: max(((r[role], r["name"]) for r in club_staff if r.get(role) is not None), default=None) for role in roles}
     top = {role: [] for role in roles}
-    for r in rows:
-        if r["status"] not in ("employed", "free_agent") or r["club"] == managed or r["job"].lower() in STAFF_BOARD:
+    for row in rows:
+        if row[i_status] not in ("employed", "free_agent") or row[i_club] == managed or row[i_job].lower() in STAFF_BOARD:
             continue
-        wage = int(r["wage"]) if r["wage"] else 0
+        wage = int(row[i_wage]) if row[i_wage] else 0
         if wages is not None and wage > wages:
             continue
-        attrs = {k: words[v] for k, v in r.items() if v in words and k not in ("job", "club", "name", "nat", "status")}
+        attrs = {k: words[row[i]] for k, i in cols if row[i] in words}
+        r = None
         for role, score in weighted(attrs, roles).items():
             if best[role] is None or score > best[role][0]:
+                if r is None:
+                    r = dict(zip(header, row))
                 top[role].append((score, r, wage))
     out = []
     for role, found in top.items():
