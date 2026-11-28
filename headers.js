@@ -73,6 +73,9 @@
     "tactics:Defensive player": "The club's players with the most tackles + interceptions per 90",
     "tactics:Sum@Defensive player": "Tackles + interceptions per 90",
     "tactics:Tackles/90⁎": "Tackles per 90, per 50% of the opponents' possession", "tactics:Int/90⁎": "Interceptions per 90, per 50% of the opponents' possession",
+    "tactics:Left": "League matches still to play in the save", "tactics:Proj pts": "Mean final points over the simulated rest of the season",
+    "tactics:Range": "10th to 90th percentile of the simulated final points", "tactics:Title": "Chance of finishing 1st",
+    "tactics:Top 3": "Chance of finishing in the top 3", "tactics:Bottom 2": "Chance of finishing in the bottom 2",
     "tactics:#": "Position in the league table", "tactics:P": "Matches played", "tactics:W": "Wins", "tactics:D": "Draws", "tactics:L": "Defeats",
     "tactics:GF": "Goals for", "tactics:GA": "Goals against", "tactics:GD": "Goal difference",
     // charts
@@ -92,6 +95,7 @@
     [/n=\d+$/, "Median of the division's first-team players; n = players counted"],
     [/^best \d+$/, "Mean %win of the club's best players, that many of them"],
     [/\d+y · [\d.]+$/, "Player, age and best score"],
+    [/^\d+(st|nd|rd|th)$/, "Chance of finishing in this place in the simulated season, %"],
     [/^\d{4}-\d\d-\d\d$/, "Attribute values on this game date"],
     [/^[\d.]+ years$/, "How long before the latest observation"],
   ];
