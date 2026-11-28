@@ -488,24 +488,47 @@ def read_world(path):
 
 def read_world_uids(path, uids):
     """(attribute names, the rows of read_world(path) whose uid is in `uids`, in file order), without parsing the other 99%: only
-    a line whose first field (the uid, never quoted) is wanted goes through the csv module. For the older files a trend or loan
-    walk looks up a handful of players in. Reads the whole file the usual way if a wanted line ends inside a quoted field."""
+    a line whose first field (the uid, never quoted) is wanted goes through the csv module (the file is unzipped and split as bytes,
+    which is much quicker than decoding every line). For the older files a trend or loan walk looks up a handful of players in.
+    Reads the whole file the usual way if a wanted line ends inside a quoted field."""
     import gzip
-    uids = set(uids)
-    with gzip.open(path, "rt", newline="", encoding="utf-8") as f:
-        header = next(csv.reader([f.readline()]))
-        if header and header[0] == "uid":
-            rows = []
-            for line in f:
-                if line[:line.find(",")] in uids:
-                    row = next(csv.reader([line]), [])
-                    if len(row) != len(header) or line.count('"') % 2:
-                        break  # a line break inside a name: let the csv module read the whole file
-                    rows.append(dict(zip(header, row)))
-            else:
-                return [k for k in header if k not in WORLD_META], rows
+    wanted = {u.encode() for u in uids}
+    with open(path, "rb") as f:
+        data = gzip.decompress(f.read())
+    lines = data.split(b"\n")
+    del data
+    header = next(csv.reader([lines[0].decode("utf-8")]), [])
+    if header and header[0] == "uid":
+        rows = []
+        for line in lines:
+            if line[:line.find(b",")] in wanted:
+                text = line.decode("utf-8")
+                row = next(csv.reader([text]), [])
+                if len(row) != len(header) or text.count('"') % 2:
+                    break  # a line break inside a name: let the csv module read the whole file
+                rows.append(dict(zip(header, row)))
+        else:
+            return [k for k in header if k not in WORLD_META], rows
     attrs, rows = read_world.__wrapped__(path)
     return attrs, [r for r in rows if r["uid"] in uids]
+
+
+_UID_ROWS = {}  # world file -> (name, size, mtime) key, the uids read, the rows read (file order): older files are read once per build
+_UID_HINT = set()  # uids the development page will ask older files about (the club's players, its loans out): read together with the first ask
+
+
+def read_world_uids_shared(path, uids):
+    """read_world_uids, but a file is read once per build for everything asked: the first read also takes _UID_HINT's uids, later asks
+    about uids already covered answer from the saved rows (only those, not whole files: the older files stay out of memory)."""
+    st = path.stat()
+    key = (path.name, st.st_size, st.st_mtime_ns)
+    hit = _UID_ROWS.get(path)
+    uids = set(uids)
+    if hit is None or hit[0] != key or not uids <= hit[1]:
+        covered = uids | _UID_HINT | (hit[1] if hit is not None and hit[0] == key else set())
+        attrs, rows = read_world_uids(path, covered)
+        hit = _UID_ROWS[path] = (key, covered, attrs, rows)
+    return hit[2], [r for r in hit[3] if r["uid"] in uids]
 
 
 class _Letters(dict):
@@ -2166,7 +2189,7 @@ def loan_tiles(save_dir, managed, youth):
     for i in range(len(files) - 2, -1, -1):  # newest to oldest: walk back while he's still on the same loan
         if not pending:
             break
-        here = {r["uid"]: r for r in read_world_uids(files[i], pending)[1]}  # not cached: only the latest file stays in memory
+        here = {r["uid"]: r for r in read_world_uids_shared(files[i], pending)[1]}  # the rows asked for stay, never a whole file: only the latest file stays in memory
         for uid, club in list(pending.items()):
             o = here.get(uid)
             if o is not None and o.get("loan_from") == managed and o.get("club") == club:
@@ -2282,7 +2305,7 @@ def _trend_rows(save_dir, w, managed, squad):
                          "cdays": (datetime.date.fromisoformat(r["contract_end"]) - now).days if r.get("contract_end") else None,
                          "_pos": r.get("positions") or None, "_a": a}
     for ref, k in refs.items():
-        attrs_old, old = read_world_uids(ref, uids)
+        attrs_old, old = read_world_uids_shared(ref, uids)
         for r in old:
             o = out.get(r["uid"])
             if o is None:
@@ -2298,7 +2321,7 @@ def _trend_rows(save_dir, w, managed, squad):
     for k, ca_ref in ca_refs.items():  # the window's file has no CA: CA from the oldest later file that has
         if ca_ref is None or ca_ref in refs:
             continue
-        for r in read_world_uids(ca_ref, uids)[1]:
+        for r in read_world_uids_shared(ca_ref, uids)[1]:
             o = out.get(r["uid"])
             if o is not None and o.get(k) and r.get("ca") and o["ca"] is not None:
                 o[k]["ca"] = o["ca"] - int(r["ca"])
@@ -2367,6 +2390,11 @@ def development_page(save_dir, w, cfg, managed, xi, squad=()):
     """The development page's tiles: the youth pathway tile (from xi_page's output `xi`), then loans, trends, declines.
     `squad` = the managed club's rows (build()'s signed_up)."""
     youth = next((t for t in xi if t.get("youth")), None)
+    _UID_ROWS.clear()
+    files = world_files(save_dir)
+    _UID_HINT.clear()
+    if files:  # the club's players and its loans out: every older file is then read once for the loan walk and the trends together
+        _UID_HINT.update(r["uid"] for r in read_world(files[-1])[1] if r["club"] == managed or r.get("loan_from") == managed)
     return [*([youth] if youth else []), *loan_tiles(save_dir, managed, youth), *trend_tiles(save_dir, w, managed, squad),
             *decline_tiles(save_dir, w, managed, squad)]
 
