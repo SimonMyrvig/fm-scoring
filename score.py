@@ -2843,6 +2843,12 @@ def clear_memory_caches():
         fn.cache_clear()
     _POOLS.clear()
     _TREND_CACHE.clear()
+    # the speed memos: keyed on id() of dicts they hold, or on small values; cleared so `watch` doesn't grow over imports
+    for memo in (_WEIGHTED_PLANS, _CURVE_MEMO, _LEVEL_TABLES, _POS_ZONE, _FP_MEMO, _UID_ROWS, _WAGE_EST, _STAFF_WORDS):
+        memo.clear()
+    _UID_HINT.clear()
+    for fn in (zone_band,):
+        fn.cache_clear()
 
 
 def build_key(save):
