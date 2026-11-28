@@ -225,7 +225,8 @@ const WEIGHTS = __WEIGHTS__;  // { position or staff role: { attribute: weight }
 const WIN = __WIN__;  // { attribute: %win at levels 1–18 }, biggest effect first
 const PTS = __PTS__;  // keepers: { attribute: points a season at levels 1–20 }, biggest effect first
 const ALIASES = { lefty: "left", leftfoot: "left", player: "name", pos: "best", position: "best", vs: "vsAge",
-  6: "dm", 8: "cm", 10: "am", 9: "st", wing: "w" };  // the old position names
+  6: "dm", 8: "cm", 10: "am", 9: "st", wing: "w", "wb/6": "wb/dm" };  // the old position names
+const OLD_POS = { 6: "dm", 8: "cm", 10: "am", 9: "st", wing: "w", "wb/6": "wb/dm" };  // the same, as the value of best= / best:
 const STORE = "fm:__SAVE__:" + PAGE;
 
 // The players page from the save (score.py world_page): compact rows, decoded and scored here, the same way score.py scores
@@ -255,7 +256,7 @@ const BANDS = [18, 13, 10, 5, 2];
 const FAMILIARITY = { 5: 1, 4: 1, 3: 0.97, 2: 0.93 };
 const bandOf = x => x >= BANDS[0] ? 5 : x >= BANDS[1] ? 4 : x >= BANDS[2] ? 3 : x >= BANDS[3] ? 2 : x >= BANDS[4] ? 1 : 0;
 // The FM positions (zones) a weights position takes (score.py's POS_FM / FM_NEIGH): its own at their band, and their neighbours one band lower
-const POS_FM = { GK: ["GK"], CB: ["DC", "SW"], FB: ["DL", "DR", "WBL", "WBR"], WB: ["WBL", "WBR", "DL", "DR"], DM: ["DM"], CM: ["MC"],
+const POS_FM = { GK: ["GK"], CB: ["DC", "SW"], FB: ["DL", "DR", "WBL", "WBR"], WB: ["WBL", "WBR", "DL", "DR"], "WB/DM": ["WBL", "WBR", "DM"], DM: ["DM"], CM: ["MC"],
                  W: ["ML", "MR", "AML", "AMR"], AM: ["AMC"], ST: ["ST"] };
 const FM_NEIGH = { DM: ["MC"], MC: ["DM", "AMC"], AMC: ["MC"], ST: ["AMC"] };
 const POS_IDX = Object.fromEntries(Object.entries(POS_FM).map(([k, cs]) => {  // weights position -> [own FM position indexes, neighbours']
@@ -441,7 +442,7 @@ function parseFilter(q) {
                     "=": (a, b) => Math.abs(a - b) < 1e-9, ":": (a, b) => Math.abs(a - b) < 1e-9, "!=": (a, b) => a !== b }[op];
       return r => r[col.key] != null && cmp(r[col.key], n);
     }
-    const t = raw.toLowerCase();
+    const t = col.key === "best" ? (OLD_POS[raw.toLowerCase()] || raw).toLowerCase() : raw.toLowerCase();
     return {
       ":": r => String(r[col.key] ?? "").toLowerCase().includes(t),
       "=": r => String(r[col.key] ?? "").toLowerCase() === t,
@@ -597,6 +598,7 @@ function sortBy(ci) {
 document.addEventListener("keydown", e => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   const ae = document.activeElement;
+  if (ae && ae !== input && (ae.tagName === "SELECT" || ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.isContentEditable)) return;  // typing in a field is not navigation
   if (ae && (ae.tagName === "BUTTON" || ae.tagName === "SELECT" || ae.tagName === "A") && (e.key === "Enter" || e.key === " ")) return;  // Enter / Space press the focused button
   if (document.activeElement === input) {
     if (e.key === "Escape" || e.key === "Enter") input.blur();

@@ -233,7 +233,7 @@ function oppTile() {
   if (weak[0]) notes.push(`Weakest on ${weak[0].m.label}: ${lineOf(weak[0]).replace(/^[^:]+: /, "")}`);
   if (D.threats[0]) { const p = D.threats[0]; notes.push(`${p.name} is their main threat: ${p.goals} goal${p.goals === 1 ? "" : "s"} and ${p.assists} assist${p.assists === 1 ? "" : "s"} in ${p.min} minutes, ${(p.xg90 + p.xa90).toFixed(2)} xG + xA per 90.`); }
   if (D.defs[0]) { const p = D.defs[0]; notes.push(`${p.name} is their busiest defender: ${p.tkl.toFixed(2)} tackles and ${p.int.toFixed(2)} interceptions per 90 (per 50% of the opponents' possession).`); }
-  if (D.h2h.length) notes.push("Earlier this season: " + D.h2h.map(m => `${m.home ? "at home" : "away"} ${m.gf}–${m.ga} on ${m.date}${m.xgf == null ? "" : ` (xG ${m.xgf.toFixed(1)}–${m.xga.toFixed(1)})`}`).join("; ") + ".");
+  if (D.h2h.length) notes.push((S.label === T.curLabel ? "Earlier this season" : `Earlier in ${S.label}`) + ": " + D.h2h.map(m => `${m.home ? "at home" : "away"} ${m.gf}–${m.ga} on ${m.date}${m.xgf == null ? "" : ` (xG ${m.xgf.toFixed(1)}–${m.xga.toFixed(1)})`}`).join("; ") + ".");
   return `<div class="tile"><div class="ttitle">Next opponent · ${esc(S.label)}</div>
     <div style="display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin:4px 0 8px"><label>Opponent <select id="oppsel" style="font:inherit;color:var(--fg);background:var(--desk);border:1px solid var(--line);border-radius:6px;padding:2px 6px">${opts}</select></label>
       <span class="sub">${isDef ? `Default: ${esc(O.rule)}.` : `Default is ${esc(S.clubs.find(c => c.uid === O.default)?.name || "")} (${esc(O.rule)}).`} Selected: ${esc(nextTxt)}.</span></div>
@@ -354,6 +354,8 @@ document.addEventListener("click", e => {
 });
 document.addEventListener("keydown", e => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const tg = e.target;
+  if (tg && (/^(SELECT|INPUT|TEXTAREA)$/.test(tg.tagName) || tg.isContentEditable)) return;  // typing in a field is not navigation
   if (e.key === "?") { help.classList.toggle("show"); e.preventDefault(); return; }
   if (help.classList.contains("show")) { if (e.key === "Escape") help.classList.remove("show"); return; }
   if (SITE.pages[e.key] && SITE.pages[e.key] !== "tactics") location.href = SITE.pages[e.key] + ".html";

@@ -141,6 +141,8 @@ let rz = 0;
 window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { if (T && !T.error) { chartIE(); chartBal(); } }, 100); });
 document.addEventListener("keydown", e => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const tg = e.target;
+  if (tg && (/^(SELECT|INPUT|TEXTAREA)$/.test(tg.tagName) || tg.isContentEditable)) return;
   if (e.key === "?") { help.classList.toggle("show"); e.preventDefault(); return; }
   if (help.classList.contains("show")) { if (e.key === "Escape") help.classList.remove("show"); return; }
   if (SITE.pages[e.key] && SITE.pages[e.key] !== "finance") location.href = SITE.pages[e.key] + ".html";

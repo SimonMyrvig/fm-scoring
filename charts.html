@@ -354,7 +354,7 @@ const help = document.getElementById("help");
 document.getElementById("helphint").addEventListener("click", e => { e.preventDefault(); help.classList.add("show"); });
 help.addEventListener("click", e => { if (e.target === help) help.classList.remove("show"); });
 document.addEventListener("keydown", e => {
-  if (e.metaKey || e.ctrlKey || e.altKey || e.target.tagName === "SELECT") return;
+  if (e.metaKey || e.ctrlKey || e.altKey || /^(SELECT|INPUT|TEXTAREA)$/.test(e.target.tagName) || e.target.isContentEditable) return;
   if (e.target.tagName === "BUTTON" && (e.key === "Enter" || e.key === " ")) return;
   if (e.key === "?") { help.classList.toggle("show"); e.preventDefault(); return; }
   if (help.classList.contains("show")) { if (e.key === "Escape") help.classList.remove("show"); return; }

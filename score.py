@@ -243,7 +243,7 @@ BAND_NAMES = {5: "natural", 4: "accomplished", 3: "competent", 2: "unconvincing"
 FAMILIARITY = {5: 1.0, 4: 1.0, 3: 0.97, 2: 0.93}
 # Which FM positions (zones) a weights position takes (keep in step with template.html's POS_FM / FM_NEIGH): its own, at their band,
 # plus each one's neighbours in FM_NEIGH, one band lower (a natural MC counts as accomplished at DM). Positions: FM_POSITIONS' letters.
-POS_FM = {"GK": ["gk"], "CB": ["dc", "sw"], "FB": ["dl", "dr", "wbl", "wbr"], "WB": ["wbl", "wbr", "dl", "dr"], "DM": ["dm"], "CM": ["mc"],
+POS_FM = {"GK": ["gk"], "CB": ["dc", "sw"], "FB": ["dl", "dr", "wbl", "wbr"], "WB": ["wbl", "wbr", "dl", "dr"], "WB/DM": ["wbl", "wbr", "dm"], "DM": ["dm"], "CM": ["mc"],
           "W": ["ml", "mr", "aml", "amr"], "AM": ["amc"], "ST": ["stc"]}
 FM_NEIGH = {"dm": ["mc"], "mc": ["dm", "amc"], "amc": ["mc"], "stc": ["amc"]}
 
@@ -1309,7 +1309,8 @@ def similar_players(save_dir, w, cfg, managed, squad):
         cas, entries = by_ca[keeper]
         lo = bisect.bisect_left(cas, min(int(t[0]["ca"]) for t in grp) - SIMILAR_CA_BELOW)
         hi = bisect.bisect_right(cas, max(int(t[0]["ca"]) for t in grp) + SIMILAR_CA_ABOVE)
-        own, neigh = zone(tuple(POS_FM[best]))
+        mapped = best in POS_FM  # a position with no FM mapping: no familiarity test, full factor (as pos_band)
+        own, neigh = zone(tuple(POS_FM[best])) if mapped else ([0], [])
         zone_key = itemgetter(*own, *neigh, *own, *neigh)  # (at least two indexes, so it always returns a tuple) the ratings that matter here
         bands = {}  # those ratings -> his band here (-1: none): a few dozen distinct, against ~100k distinct ratings strings
         gc, graw, gfac, gband, gv, gsq, gent = [], [], [], [], [], [], []  # the group's candidates, by CA: CA, raw score, familiarity factor, band, levels, Σ weight × level² (when first needed), pool entry
@@ -1317,7 +1318,7 @@ def similar_players(save_dir, w, cfg, managed, squad):
             key = zone_key(e[3])
             band = bands.get(key)
             if band is None:
-                pb = pos_band(best, e[3])
+                pb = pos_band(best, e[3]) if mapped else 5
                 band = bands[key] = -1 if pb is None else pb
             if band < SIMILAR_MIN_BAND:
                 continue
@@ -1711,14 +1712,14 @@ def team_form(my_matches, standings, acc, me):
     return {"form": my_matches, "lg": lg, "splits": [x for x in splits if x]}
 
 
-def opponent_report(top, me, mine, comp, played, pool, groups, poss_map, minutes):
+def opponent_report(top, me, mine, comp, played, pool, groups, poss_map, minutes, game_date=None):
     """The next-opponent tile's data for the latest season shown (`top`): per club of that season its last 5 league results, its home and away
     lines (`team_form`, the same code as the managed club's), the earlier meetings with the managed club, its 3 main threats (xG + xA per 90) and 2 best
     defenders (possession-adjusted tackles + interceptions per 90) among players with `minutes`+ (TACTICS_POOL) whose most-played club it is.
     `mine` = the first team's fixtures. The default opponent is the next unplayed fixture's, else the club above in the table."""
     by_club, played_by, acc, standings = top["_by_club"], top["_played"], top["_acc"], top["table"]
     in_league = {c["uid"] for c in top["clubs"] if c["now"]}
-    upcoming = sorted((f for f in mine if not played(f)), key=lambda f: (f["date"], f["home_club_uid"]))
+    upcoming = sorted((f for f in mine if not played(f) and (not game_date or f["date"][:10] >= game_date)), key=lambda f: (f["date"], f["home_club_uid"]))
     nxt = {}
     for f in upcoming:
         home = f["home_club_uid"] == me
@@ -1726,17 +1727,30 @@ def opponent_report(top, me, mine, comp, played, pool, groups, poss_map, minutes
         if opp != me:
             nxt.setdefault(opp, {"date": f["date"], "home": home, "cup": f["competition_id"] != comp})
     default, rule = None, ""
+    skipped = None  # the real next opponent, when the shown season has no data for it
     for f in upcoming:  # the next fixture against a club of this league
-        opp = f["away_club_uid" if f["home_club_uid"] == me else "home_club_uid"]
-        if opp in in_league and opp != me:
-            n = nxt[opp]
-            default, rule = opp, f"the next fixture: {n['date']}, {'home' if n['home'] else 'away'}, {'cup' if n['cup'] else 'league'}"
+        home = f["home_club_uid"] == me
+        opp = f["away_club_uid" if home else "home_club_uid"]
+        if opp == me:
+            continue
+        n = nxt[opp]
+        desc = f"{n['date']}, {'home' if n['home'] else 'away'}, {'cup' if n['cup'] else 'league'}"
+        if opp in in_league:
+            default = opp
+            rule = f"the next fixture: {desc}" if skipped is None else                 f"the next fixture with data in this season: {desc} (the very next, {skipped[0]} on {skipped[1]}, has none here)"
             break
-    if default is None:  # no fixture in the file after the game date: the club above in the table (the one below at the top)
+        if skipped is None:
+            skipped = (f["home_club_short_name" if not home else "away_club_short_name"], n["date"])
+    if default is None:  # no usable fixture after the game date: the club above in the table (the one below at the top)
         order = [t["uid"] for t in standings if t["uid"] in in_league]
-        i = order.index(me) if me in order else 0
-        default = order[i - 1] if i > 0 else order[1] if len(order) > 1 else None
-        rule = "no later fixture in the match data: the club above in the table" if i > 0 else "no later fixture in the match data: the club below in the table"
+        why = "no later fixture in the match data" if skipped is None else f"the next fixture ({skipped[0]}, {skipped[1]}) has no data in this season"
+        if me in order:
+            i = order.index(me)
+            default = order[i - 1] if i > 0 else order[1] if len(order) > 1 else None
+            rule = f"{why}: the club above in the table" if i > 0 else f"{why}: the club below in the table"
+        else:
+            default = order[0] if order else None
+            rule = f"{why}, and your club is not in this season's table: the table leader"
     clubs = {}
     for c in top["clubs"]:
         uid = c["uid"]
@@ -1992,7 +2006,7 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
 
     top = seasons[0]
     opponents = opponent_report(top, me, mine, comp, played, pools.get(top["year"], {}), groups, poss_by_year.get(top["year"], {}),
-                                TACTICS_POOL["now" if top["year"] == cur_year else "last"])
+                                TACTICS_POOL["now" if top["year"] == cur_year else "last"], files[-1].name[:10])
     for s in seasons:  # the per-club working tables are not for the page
         for k in ("_by_club", "_played", "_acc"):
             s.pop(k, None)
