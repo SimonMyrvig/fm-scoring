@@ -875,6 +875,8 @@ def warnings(r):
 # at full score, competent / unconvincing at FAMILIARITY's factor (tagged "trainable"), awkward or worse not at all
 XI_CANDIDATES = 10  # signings listed per slot group
 XI_MIN_GAIN = 0.2  # a signing must beat the slot's weakest starter by this much (score points)
+VFM_YEARS = 2  # value for money: a signing's cost is his fee plus this many years of the wage he'd ask
+VFM_MIN_COST = 50_000  # ... and gain per 1M divides by at least this (config currency), so a free agent on a tiny wage doesn't explode the ratio
 NO_FIT = 1e6  # assignment cost of a player who can't play a slot
 
 
@@ -1008,6 +1010,12 @@ def youth_tile(rows, mine, slots, sc, pick, xi, managed, score, trainable=lambda
 
 
 _POOLS = {}
+
+
+def signing_cost(value, wage, est, pre, free):
+    """What a signing costs over VFM_YEARS: the fee (none for a free agent or a pre-contract) plus the weekly wage he'd ask (the larger of his
+    wage now and the estimate) x 52 x VFM_YEARS. Config currency."""
+    return (0 if pre or free else value) + max(wage or 0, est or 0) * 52 * VFM_YEARS
 
 
 def signing_pool(rows, managed, game, fit, my_rep, budget=None, wages=None):
@@ -1195,17 +1203,24 @@ def xi_page(save_dir, w, cfg, managed, core=False):
                 s = s / slot["tot"] * f
                 if weakest is None or s >= weakest + XI_MIN_GAIN:
                     p = persuadable(r, my_rep, home)
-                    cands.append({**player(r, s, slot), **abil(r), "gain": s - (weakest or 0), "club": r["club"] or "Free agent", "div": r["div"],
+                    cost = signing_cost(value, wage, est, pre, not r["club"])
+                    gain = s - (weakest or 0)
+                    cands.append({**player(r, s, slot), **abil(r), "gain": gain, "cost": cost, "vfm": gain / (max(cost, VFM_MIN_COST) / 1e6),
+                                  "club": r["club"] or "Free agent", "div": r["div"],
                                   "wage": wage or None, "est": est, "value": value, "pers": None if p is None else round(p * 100), "uid": int(r["uid"]),
                                   "pre": pre, "warn": warnings(r)})
         cands.sort(key=lambda c: -c["score"])
+        byv = sorted(cands, key=lambda c: -c["vfm"])  # the same lists by gain per 1M (the page's w key)
         free = [c for c in cands if c["club"] == "Free agent"]
         nofee = [c for c in cands if c["pre"] or c["club"] == "Free agent"]  # no fee: free agents and contracts with 6 months or less
+        freev = [c for c in byv if c["club"] == "Free agent"]
+        nofeev = [c for c in byv if c["pre"] or c["club"] == "Free agent"]
         names = " · ".join(xi[i]["slot"] for i in idx)
         out.append({"xiCands": True, "pos": names, "title": " / ".join(rls) or pos,
                     "sub": f"{pos} weights + roles, " + (f"beating {weakest:.1f}" if weakest is not None else "no one of yours fits")
                            + (f" · FM {'/'.join(p.upper() for p in fm)} {ACCOMPLISHED}+, or {BANDS[3]}+ at a discount" if fm else ""),
-                    "n": len(cands), "nFree": len(free), "nPre": len(nofee), "rows": cands[:XI_CANDIDATES], "free": free[:XI_CANDIDATES], "pre": nofee[:XI_CANDIDATES]})
+                    "n": len(cands), "nFree": len(free), "nPre": len(nofee), "rows": cands[:XI_CANDIDATES], "free": free[:XI_CANDIDATES], "pre": nofee[:XI_CANDIDATES],
+                    "rowsV": byv[:XI_CANDIDATES], "freeV": freev[:XI_CANDIDATES], "preV": nofeev[:XI_CANDIDATES]})
     # Young talents: players up to YOUNG_AGE in the pool (so within budget: pre-contracts at any value) whose PA reaches the XI's median CA,
     # highest PA first, with the slot group they score best in
     groups_ = [(" · ".join(xi[i]["slot"] for i in idx), slots[idx[0]]) for idx in seen.values()]
@@ -1236,7 +1251,8 @@ def xi_page(save_dir, w, cfg, managed, core=False):
     for pa, ca, r, value, wage, pre, est, (t, label, slot) in young[:YOUNG_LIST]:
         p = persuadable(r, my_rep, home)
         rows_.append({**player(r, t, slot), **abil(r), "slot": label, "club": r["club"] or "Free agent", "div": r["div"], "wage": wage or None, "est": est,
-                      "value": value, "pre": pre, "pers": None if p is None else round(p * 100), "warn": warnings(r)})
+                      "value": value, "pre": pre, "pers": None if p is None else round(p * 100), "warn": warnings(r),
+                      "cost": signing_cost(value, wage, est, pre, not r["club"])})
     out.insert(2, {"young": True, "pos": "Young talents", "n": len(young), "rows": rows_,
                    "sub": f"{YOUNG_AGE} or younger, PA at least {bar or 0} (the XI's median CA), best PA first, within the budget"})
     return out

@@ -195,7 +195,7 @@ Press the number keys to move between pages, and **?** on any page for its keybo
 | 2 | Best XI | Your best team for your tactic, who covers each spot, and players you could sell |
 | 3 | Tactics | How your team is playing, from your save's match data: form over the season, chances created and conceded, home and away, results against the top, middle and bottom of the table, points against expected points, where you rank in the league, and who is over- or under-performing |
 | 4 | Development | Your young players' pathway, players out on loan, who is improving and who is declining |
-| 5 | Signings | Players who would improve each spot in your team, and young talents. Press **a** for free agents only, **e** for free agents and players on their last six months of contract |
+| 5 | Signings | Players who would improve each spot in your team, and young talents. Press **a** for free agents only, **e** for free agents and players on their last six months of contract, **w** to rank by value for money (gain per 1M of two-year cost: fee plus two years of wages) |
 | 6 | Players | Every player in the game, from your save file (or every other player you've screenshotted). Toggles narrow it to likely signings. At the bottom: minimum attributes to put into FM's player search |
 | 7 | Staff | Every staff member, scored for each job, staff who would beat yours, and minimums for FM's staff search |
 | 8 | Charts | Your squad against a whole league: scores, key attributes and ratings |

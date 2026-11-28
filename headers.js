@@ -29,6 +29,8 @@
     "Best slot": "XI slot where he scores highest",
     "Score": "Position score on FM's 1–20 scale",
     "Value": "Transfer value", "Wage": "Wage per week", "Contract": "Contract end",
+    "2y cost": "Two-year cost: fee (none for free agents and pre-contracts) plus two years of the wage he'd ask (the larger of his wage and the estimate)",
+    "Gain/M": "Gain per 1M of two-year cost (costs under 50K count as 50K); higher = more improvement for the money",
     "Ends": "Contract end date", "Left": "Time left on the contract",
     "Where": "Where he is now: at the club or out on loan", "Hint": "Suggested action",
     "Note": "Sell or keep, and why", "Verdict": "Our call on him, from his ability and minutes",
