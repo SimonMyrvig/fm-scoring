@@ -134,19 +134,35 @@ def curve_value(points, x):
     return y0 + (y1 - y0) * (x - x0) / (x1 - x0)
 
 
+_CURVE_MEMO = {}  # id(w["curve"]) -> (that dict, {(label, weights, total): level})
+
+
 def curve_scores(attrs, w):
     """Each [curve_scores.<label>]: Σ(curve value × weight/5) over the known attributes, as the level at which a player
     with all of them equal would be worth the same. Attributes not observed are left out."""
     out = {}
+    if not w.get("curve_scores"):
+        return out
+    hit = _CURVE_MEMO.get(id(w["curve"]))
+    if hit is None or hit[0] is not w["curve"]:
+        if len(_CURVE_MEMO) > 4:
+            _CURVE_MEMO.clear()
+        hit = _CURVE_MEMO[id(w["curve"])] = (w["curve"], {})
+    memo = hit[1]  # the same attributes at the same total always bisect to the same level: many players share them
     for label, prof in w.get("curve_scores", {}).items():
         m = {a: prof.get(a, 5) / 5 for a in w["curve"] if a in attrs and prof.get(a, 5)}
         total = sum(x * curve_value(w["curve"][a], attrs[a]) for a, x in m.items())
-        lo, hi = 1.0, 20.0
-        for _ in range(30):  # the total rises with the level: bisect for it
-            mid = (lo + hi) / 2
-            lo, hi = (mid, hi) if sum(x * curve_value(w["curve"][a], mid) for a, x in m.items()) < total else (lo, mid)
-        if m:
-            out[label] = lo
+        if not m:
+            continue
+        memo_key = (label, tuple(m.items()), total)
+        lo = memo.get(memo_key)
+        if lo is None:
+            lo, hi = 1.0, 20.0
+            for _ in range(30):  # the total rises with the level: bisect for it
+                mid = (lo + hi) / 2
+                lo, hi = (mid, hi) if sum(x * curve_value(w["curve"][a], mid) for a, x in m.items()) < total else (lo, mid)
+            memo[memo_key] = lo
+        out[label] = lo
     return out
 
 
