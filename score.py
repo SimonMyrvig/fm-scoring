@@ -1872,7 +1872,7 @@ def contract_alerts(save_dir, managed, squad_rows, xi=None):
         out.append({"name": r["name"], "age": age, "ca": ca, "pa": pa, "best": r.get("best"), "score": r.get("score"), "end": r["cend"],
                     "months": round(max(days, 0) / 30.4375, 1), "hint": hint,
                     "where": f"on loan at {r['at']}" if r.get("loan") == "out" and r.get("at") else "on loan" if r.get("loan") == "out"
-                             else "youth / reserves" if r.get("team") or STATUS_GROUP.get(r.get("wstatus"), "") == "young" else "first team"})
+                             else "youth / reserves" if r.get("team") or (r.get("tslot") or 0) > 0 or STATUS_GROUP.get(r.get("wstatus"), "") == "young" else "first team"})
     if not out:
         return []
     out.sort(key=lambda x: (x["months"], x["name"]))
@@ -1905,7 +1905,35 @@ def squad_world_info(save_dir, managed, rows):
         r["ca"], r["pa"] = (int(x["ca"]) if x.get("ca") else None), (int(x["pa"]) if x.get("pa") else None)
         r["at"], r["wstatus"] = (x["club"] if x["club"] != managed else None), x.get("status")
         r["uid"] = int(x["uid"])  # the history overlay's shard and season stats are keyed by it
+        # team_slot: his registered team in the club's team list (0 first team); out on loan: the borrower's team, so -1 (not the club's own)
+        r["tslot"] = -1 if x["club"] != managed else int(x["team_slot"]) if x.get("team_slot", "") != "" else None
     return None
+
+
+def squad_teams(cfg, rows):
+    """The squad page's team selector: [{slot, label, title, n}] for the first team, each other team the squad holds players in
+    (named by save.toml's `team_names`, a table of slot -> name, else "Team <slot+1>"), then out on loan (slot -1); [] when the
+    latest world file has no team_slot (before the first import with it) or the squad is all in one team. Also puts a non-first
+    team's label on each row as `team` (the green tag by the name) unless a youth screen already tagged him."""
+    names = {int(k): v for k, v in (cfg.get("team_names") or {}).items()}
+    held = {}
+    for r in rows:
+        if r.get("tslot") is not None:
+            held.setdefault(r["tslot"], []).append(r)
+    if len(held) < 2:
+        return []
+    out = []
+    for slot in sorted(held, key=lambda k: (k == -1, k)):
+        label = "Out on loan" if slot == -1 else names.get(slot, "First team" if slot == 0 else f"Team {slot + 1}")
+        ages = [int(r["age"]) for r in held[slot] if r.get("age") not in (None, "")]
+        title = ("players out on loan (their team at the lending club isn't in the save)" if slot == -1
+                 else f"{label}: {len(held[slot])} players" + (f", aged {min(ages)}-{max(ages)}" if ages else "")
+                 + ("" if slot == 0 or slot in names else f". Name it with team_names = {{ {slot} = \"U19\" }} in save.toml"))
+        out.append({"slot": slot, "label": label, "title": title, "n": len(held[slot])})
+        if slot > 0:
+            for r in held[slot]:
+                r["team"] = r.get("team") or label
+    return out
 
 
 def loan_tiles(save_dir, managed, youth):
@@ -2415,7 +2443,7 @@ def build(save):
     }
     ss = staff_signings(save_dir, cfg, w, club_staff, managed)
     extras = {
-        "squad": {"top": contract_alerts(save_dir, managed, signed_up, xi)},
+        "squad": {"top": contract_alerts(save_dir, managed, signed_up, xi), "teams": squad_teams(cfg, signed_up)},
         # the divisions' medians of the charts page's attributes, then players' search minimums per position
         "players": {"bottom": [{"section": "FM search helpers", "collapsed": True}, *filter(None, [division_medians(chart)]),
                                *filters(signed_up, w)]},
@@ -2592,10 +2620,12 @@ BOARD_JOBS = {"chairperson", "director"}  # the board: not in FM's staff screens
 WORLD_META = ["uid", "name", "age", "club", "div", "nat", "rep", "foot", "wage", "value", "keeper", "minutes", "rating",
               "club_rep", "status", "loan", "positions", "loan_from",
               "contract_end", "ca", "pa", "pa_range", "consistency", "important_matches", "injury_proneness", "professionalism",
-              "ambition"]  # then attributes (older files end at rating, loan, positions or loan_from)
+              "ambition", "team_slot"]  # then attributes (older files end at rating, loan, positions or loan_from)
 # contract_end: YYYY-MM-DD or empty. ca / pa: FM's current and potential ability, 1–200 (true values; FM shows stars). pa_range: fmsave's
 # `ability_potential_range_code` for a potential FM stores as a range (empty in every player of the one save checked: pa is then the number).
 # consistency, important_matches, injury_proneness: FM's hidden attributes, 1–20; professionalism, ambition: personality, 1–20.
+# team_slot (from 2030-11-28): the player's registered team's place in his club's team list, 0 for the first team (fmsave's `team_slot`,
+# unconfirmed; which side each other slot is isn't stored, so save.toml's `team_names` names them). Empty when unresolved. On loan: the lending side's team isn't kept.
 FM_POSITIONS = ["gk", "sw", "dl", "dc", "dr", "dm", "ml", "mc", "mr", "aml", "amc", "amr", "stc", "wbl", "wbr"]  # world's positions: FM's 1–20 ratings, one letter each (template.html POS_CODES)
 
 
@@ -2950,7 +2980,7 @@ def import_save(save, config, save_file=None, match=True, finance=True):
                      clubs[p["loan_parent_club_uid"]]["short_name"] if p["on_loan"] == "true" and p["loan_parent_club_uid"] in clubs else "",
                      p["contract_end"], p["ability_current"], p["ability_potential"],
                      p["ability_potential_range_code"], p["attributes_consistency"], p["attributes_important_matches"],
-                     p["attributes_injury_proneness"], p["personality_professionalism"], p["personality_ambition"],
+                     p["attributes_injury_proneness"], p["personality_professionalism"], p["personality_ambition"], p["team_slot"],
                      *(p[f"attributes_{k}"] for k in attrs)])
     (save_dir / "world").mkdir(exist_ok=True)
     out = save_dir / "world" / f"{date}.csv.gz"
