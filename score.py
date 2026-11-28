@@ -150,9 +150,28 @@ def curve_scores(attrs, w):
     return out
 
 
+_LEVEL_TABLES = {}  # id(table dict) -> (the dict, [(attribute, {level: value})]): a curve's value at every whole level, worked out with the same function
+
+
+def _level_tables(tab, fn):
+    hit = _LEVEL_TABLES.get(id(tab))
+    if hit is not None and hit[0] is tab:
+        return hit[1]
+    plan = [(a, {x: fn(pts, x) for x in range(0, 41)}) for a, pts in tab.items()]
+    if len(_LEVEL_TABLES) > 16:
+        _LEVEL_TABLES.clear()
+    _LEVEL_TABLES[id(tab)] = (tab, plan)
+    return plan
+
+
 def win_score(attrs, w):
     """%win: Σ [win] value at the player's level over their observed attributes (None without a [win] table)."""
-    return sum(curve_value(pts, attrs[a]) for a, pts in w["win"].items() if a in attrs) if w.get("win") else None
+    if not w.get("win"):
+        return None
+    try:
+        return sum([t[attrs[a]] for a, t in _level_tables(w["win"], curve_value) if a in attrs])
+    except KeyError:  # a level that isn't a whole number 0–40
+        return sum(curve_value(pts, attrs[a]) for a, pts in w["win"].items() if a in attrs)
 
 
 PTS_LEVELS = (1, 8, 12, 16, 20)
@@ -168,7 +187,12 @@ def pts_value(points, x):
 
 def pts_score(attrs, w):
     """Keeper pts: Σ [gk_pts] value at the keeper's level over their observed attributes (None without a [gk_pts] table)."""
-    return sum(pts_value(pts, attrs[a]) for a, pts in w["gk_pts"].items() if a in attrs) if w.get("gk_pts") else None
+    if not w.get("gk_pts"):
+        return None
+    try:
+        return sum([t[attrs[a]] for a, t in _level_tables(w["gk_pts"], pts_value) if a in attrs])
+    except KeyError:
+        return sum(pts_value(pts, attrs[a]) for a, pts in w["gk_pts"].items() if a in attrs)
 
 
 def timeline(dates):
@@ -275,6 +299,16 @@ def rating_band(x):
     return 0
 
 
+class _BandOf(dict):
+    """A position-rating letter (A–T = 1–20) -> its familiarity band."""
+    def __missing__(self, ch):
+        self[ch] = band = rating_band(ord(ch) - 64)
+        return band
+
+
+_BAND_OF = _BandOf()
+
+
 @functools.lru_cache(maxsize=None)
 def zone(fm):
     """(own, neighbours): FM position indexes for a tuple of FM positions; neighbours are FM_NEIGH's, less the own ones."""
@@ -288,9 +322,10 @@ def zone_band(pos, own, neigh):
     """The best band over FM position indexes `own` (a tuple, from zone()), and `neigh` one band lower; None with no ratings."""
     if not pos or len(pos) < len(FM_POSITIONS):
         return None
-    b = max((rating_band(ord(pos[i]) - 64) for i in own), default=0)
+    bc = _BAND_OF
+    b = max([bc[pos[i]] for i in own], default=0)
     if neigh and b < 5:
-        b = max(b, max(rating_band(ord(pos[i]) - 64) for i in neigh) - 1)
+        b = max(b, max([bc[pos[i]] for i in neigh]) - 1)
     return b
 
 
