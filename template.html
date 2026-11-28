@@ -175,9 +175,9 @@ __THEME__
     <tr><td><b>esc</b></td><td>clear the filter</td></tr>
     <tr><td><b>n</b> / <b>p</b></td><td>next / previous page of 100 rows</td></tr>
     <tr><td><b>m</b> <b>h</b> <b>a</b> <b>e</b> <b>l</b></td><td>players page from the save (your own players are on the squad page): maybe, i.e. likely persuadable (≥ 70%) · home: clubs in your club's nation (and its free agents) · free agents only (off at first) · <b>e</b>xpiring: contract ends within 12 months of the game date (off at first; or filter <b>contract&lt;=6</b>, in months left; also <b>ca</b> <b>pa</b> <b>potgap</b>) · divisions below yours. Targets page: <b>a</b> shows only free agents as XI signings, <b>e</b> only free agents and contracts ending within 6 months (pre-contract)</td></tr>
-    <tr><td><b>v</b></td><td>players page: show all columns (Left, the score at each position, GKpts, Pot gap) or just the main ones; the filter box finds hidden columns too (e.g. <b>pot gap&gt;=20</b>, <b>cb&gt;=12</b>)</td></tr>
+    <tr><td><b>v</b></td><td>players page: show all columns (Left, the score at each position, GKpts, Pot gap) or just the main ones; the filter box finds hidden columns too (e.g. <b>pot gap&gt;=20</b>, <b>cb&gt;=12</b>; the positions are <b>gk fb wb cb dm cm w am st</b>)</td></tr>
     <tr><td><b>o</b></td><td>positions: a little pitch of all 15 of FM's positions; click one for natural (rating 18+), again for accomplished (13+), again for off. Players must cover every position set; a <b>Pos</b> column shows their naturals (green) and accomplished positions, 13–17 (light green). on the pitch, <b>← ↑ ↓ →</b> move and <b>enter</b> clicks. <b>x</b> (or the <b>clear</b> link) clears, <b>esc</b> closes. From the save (import)</td></tr>
-    <tr><td>familiarity</td><td>FM's position ratings (1–20) in the FM positions a score needs, and their neighbours one band lower (FB / WB = DL, DR, WBL, WBR; CB = DC, SW; 6 = DM, + MC; 8 = MC, + DM, AMC; wing = ML, MR, AML, AMR; 10 = AMC, + MC; 9 = ST, + AMC). Natural (18+) or accomplished (13+): no mark, full score. <span style="box-shadow: inset 0 -2px 0 var(--yellow)">Yellow underline</span>: competent (10–12), ×0.97 for Best. <span style="box-shadow: inset 0 -2px 0 var(--orange)">Orange underline</span>: unconvincing (5–9), can be trained there, ×0.93. <b>Faded</b>: awkward or worse, can't play it. Cells show the raw score; <b>Best</b>, the score and vs Age take the highest score × that factor among the positions he can play (all of them, unfactored, when he can play none). The XI, youth pathway and signings use the same rule on each slot's FM positions, tagging picks below accomplished <span class="trn fy">trainable</span>. From the save (import)</td></tr>
+    <tr><td>familiarity</td><td>FM's position ratings (1–20) in the FM positions a score needs, and their neighbours one band lower (FB / WB = DL, DR, WBL, WBR; CB = DC, SW; DM = DM, + MC; CM = MC, + DM, AMC; W = ML, MR, AML, AMR; AM = AMC, + MC; ST = ST, + AMC). Natural (18+) or accomplished (13+): no mark, full score. <span style="box-shadow: inset 0 -2px 0 var(--yellow)">Yellow underline</span>: competent (10–12), ×0.97 for Best. <span style="box-shadow: inset 0 -2px 0 var(--orange)">Orange underline</span>: unconvincing (5–9), can be trained there, ×0.93. <b>Faded</b>: awkward or worse, can't play it. Cells show the raw score; <b>Best</b>, the score and vs Age take the highest score × that factor among the positions he can play (all of them, unfactored, when he can play none). The XI, youth pathway and signings use the same rule on each slot's FM positions, tagging picks below accomplished <span class="trn fy">trainable</span>. From the save (import)</td></tr>
     <tr><td><b>b</b> / <b>B</b></td><td>latest pages: the previous / next of the last few batches (or click the batch name)</td></tr>
     <tr><td><b>tab</b>, <b>enter</b></td><td>buttons and links work with the keyboard too: tab to one, enter or space presses it. While this help or a player's history is open, the other keys wait</td></tr>
     <tr><td><b>?</b></td><td>show / hide this</td></tr>
@@ -215,7 +215,8 @@ const COLS = __COLS__;
 const WEIGHTS = __WEIGHTS__;  // { position or staff role: { attribute: weight } }
 const WIN = __WIN__;  // { attribute: %win at levels 1–18 }, biggest effect first
 const PTS = __PTS__;  // keepers: { attribute: points a season at levels 1–20 }, biggest effect first
-const ALIASES = { lefty: "left", leftfoot: "left", player: "name", pos: "best", position: "best", vs: "vsAge" };
+const ALIASES = { lefty: "left", leftfoot: "left", player: "name", pos: "best", position: "best", vs: "vsAge",
+  6: "dm", 8: "cm", 10: "am", 9: "st", wing: "w" };  // the old position names
 const STORE = "fm:__SAVE__:" + PAGE;
 
 // The players page from the save (score.py world_page): compact rows, decoded and scored here, the same way score.py scores
@@ -245,8 +246,8 @@ const BANDS = [18, 13, 10, 5, 2];
 const FAMILIARITY = { 5: 1, 4: 1, 3: 0.97, 2: 0.93 };
 const bandOf = x => x >= BANDS[0] ? 5 : x >= BANDS[1] ? 4 : x >= BANDS[2] ? 3 : x >= BANDS[3] ? 2 : x >= BANDS[4] ? 1 : 0;
 // The FM positions (zones) a weights position takes (score.py's POS_FM / FM_NEIGH): its own at their band, and their neighbours one band lower
-const POS_FM = { GK: ["GK"], CB: ["DC", "SW"], FB: ["DL", "DR", "WBL", "WBR"], WB: ["WBL", "WBR", "DL", "DR"], 6: ["DM"], 8: ["MC"],
-                 wing: ["ML", "MR", "AML", "AMR"], 10: ["AMC"], 9: ["ST"] };
+const POS_FM = { GK: ["GK"], CB: ["DC", "SW"], FB: ["DL", "DR", "WBL", "WBR"], WB: ["WBL", "WBR", "DL", "DR"], DM: ["DM"], CM: ["MC"],
+                 W: ["ML", "MR", "AML", "AMR"], AM: ["AMC"], ST: ["ST"] };
 const FM_NEIGH = { DM: ["MC"], MC: ["DM", "AMC"], AMC: ["MC"], ST: ["AMC"] };
 const POS_IDX = Object.fromEntries(Object.entries(POS_FM).map(([k, cs]) => {  // weights position -> [own FM position indexes, neighbours']
   const own = cs.map(c => POS_CODES.indexOf(c));
@@ -296,7 +297,7 @@ function scoreLevels(keeper, age, pos) {  // pos: FM's position ratings when kno
     for (; j < i.length; j++) { const x = v[i[j]]; if (!x) break; sum += x * w[j]; }
     if (j === i.length) out[k] = sum / tot;
   }
-  const keys = (keeper ? C.gk : C.outfield).filter(k => k in out);  // in the weights file's order, as score.py breaks ties (Object.keys puts "6" first)
+  const keys = (keeper ? C.gk : C.outfield).filter(k => k in out);  // in the weights file's order, as score.py breaks ties
   if (!keys.length) return out;
   // Best: the highest raw score × familiarity factor among positions he can play (score.py's playable_score); none: the highest raw
   let best = null, top = 0;
@@ -981,8 +982,8 @@ document.addEventListener("click", e => {
 });
 const trnTag = c => c && c.fam ? ` <span class="trn ${c.fam === "competent" ? "fy" : "fo"}" title="${c.fam === "competent" ? "competent here (yellow): scored ×0.97" : "can be trained here (orange, unconvincing): scored ×0.93"}">trainable</span>` : "";
 const xiWho = p => p ? `${esc(p.name)}<span class="sub"> ${p.age ?? ""}</span>${trnTag(p)}${p.ca != null ? `<span class="sub roles" title="current / potential ability, FM's 1–200">CA ${p.ca} · PA ${p.pa ?? "?"}</span>` : ""}` : `<span class="sub">–</span>`;
-const XI_POS = { GK: "goalkeeper", CB: "centre-back", FB: "full-back", WB: "wing-back", "6": "defensive midfielder (6)", "8": "central midfielder (8)",
-  wing: "winger", "10": "attacking midfielder (10)", "9": "striker (9)" };  // the weights file's positions, in words
+const XI_POS = { GK: "goalkeeper", CB: "centre-back", FB: "full-back", WB: "wing-back", DM: "defensive midfielder", CM: "central midfielder",
+  W: "winger", AM: "attacking midfielder", ST: "striker" };  // the weights file's positions, in words
 function xiTile(f) {
   const budget = [f.budget != null ? `${FMT.money(f.budget)} fee` : "", f.wages != null ? `${FMT.money(f.wages)} a week` : ""].filter(Boolean).join(", ");
   const cell = p => p ? `<td>${xiWho(p)}</td><td class="num ${tier(p.score, RANGE.f1)}">${p.score.toFixed(1)}</td>` : `<td class="dim">–</td><td class="num dim">–</td>`;

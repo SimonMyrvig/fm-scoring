@@ -51,7 +51,7 @@ Runs on macOS, Windows and Linux: stdlib Python 3.11+ only (`python3` here; on W
 | `update.bat`, `watch.bat` | Windows double-click: `score.py --open squad import`, and `score.py watch`. They fall back from `python` to `py`, and stop with a plain message if neither is there. They set the console to UTF-8 (`chcp 65001`, `PYTHONUTF8=1`); `update.bat` pauses at the end so its output can be read. |
 | `weights/<name>.toml` | Position weights (`[outfield.*]`, `[gk]`), the %win and GKpts tests (`[win]`, `[gk_pts]`), age benchmarks, and staff scoring: `[staff_words]` (FM's words → numbers) and `[staff.<role>]` (the role's column label, then attribute weights). |
 | `weights/<name>_staff.md` | Notes on the staff weights: sources, FM27 key attributes, calibration. |
-| `weights/fm27_positions.xlsx` | Working sheet for the position weights: fm27 (GK, CB, WB/6, 10, 9) beside fm27v2 (GK, FB, CB, 6, wing, 10, 9), with each %win attribute's value. fm27v2 needs Crossing in the views. |
+| `weights/fm27_positions.xlsx` | Working sheet for the position weights: fm27 (GK, CB, WB/DM, AM, ST) beside fm27v2 (GK, FB, CB, DM, W, AM, ST; the sheet itself still uses the old names 6, wing, 10, 9), with each %win attribute's value. fm27v2 needs Crossing in the views. |
 | `leagues/*.csv` | Shared league searches (public): `<date>_search-<division>_<view>.csv`, names anonymised (`Arsenal 3`), no `Loan`. `python3 score.py share-leagues` writes them from the active save's latest league search per division, replacing that division's older file. |
 | `views/`, `player search filters/`, `staff search filters/`, `schedules/` | FM27 views, search filters and training schedules (`.fmf`), named like FM's own folders. |
 | `score.py` | `python3 score.py [--save S] [--open PAGE]` → `out/<save>/*.html`. Also `init` (first-time setup), `screenshots` (list new ones) `import` (read the save file) and `watch` (import and rebuild each time FM saves). Stdlib only. |
@@ -297,6 +297,7 @@ If FM renames an attribute, use the new name in the CSV header and in the weight
   `saves/` is its own git repo, local only, never pushed: the user's save data stays private. Commit data there
   (`git -C saves …`) and code here, separately. Never add personal details (email, real save names) to the code repo.
 - Display: scores `0.0`, vs Age `xx%`.
-- In `weights/*.toml`, quote keys with `/` or spaces: `[outfield."WB/6"]`, `"First Touch" = 1`.
+- Position names are letters only: GK, CB, FB, WB, DM, CM, W (winger), AM, ST (and `WB/DM` in fm27.toml). The old names (`6`, `8`, `10`, `9`, `wing`, `WB/6`) still work in weights files, save.toml `xi` `score` values and page filters: `POS_ALIAS` in score.py renames them as they're read (`load_weights`, `load_save_toml`; template.html's filter `ALIASES`). The staff role `AM` (Assistant Manager) is now `AsstMgr` (`STAFF_ALIAS`), so it doesn't clash with the attacking midfielder in the history overlay's weights.
+- In `weights/*.toml`, quote keys with `/` or spaces: `[outfield."WB/DM"]`, `"First Touch" = 1`.
 - Stdlib Python, no build step, no dependencies.
 - README's schedules download link points to `fm27-training-schedules.zip` on the latest GitHub release. It holds a copy of the test schedules in `schedules/` and an install guide, so when those schedules change, publish a new release with an updated zip of the same name.
