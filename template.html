@@ -62,6 +62,8 @@ __THEME__
   #detail .tile { width: min(1000px, calc(100vw - 32px)); max-height: calc(100vh - 40px); max-height: calc(100dvh - 40px); overflow: auto; overscroll-behavior: contain; }
   #detail table + .ttitle { margin-top: 14px; }
   #detail .chg { font-size: 11px; margin-left: 4px; }
+  #detailbody.nosim #simbody { display: none; }
+  #detail #similar { margin-top: 14px; }
   #detail .tile.wide { width: min(1400px, calc(100vw - 32px)); }
   /* %win breakdown: each attribute's win-rate change by level, the player's level outlined */
   #detail table.win td, #detail table.win th { padding: 3px 5px; font-size: 11px; }
@@ -175,6 +177,7 @@ __THEME__
     <tr><td><b>enter</b></td><td>player (or staff) history over time (or double-click a row; <b>esc</b> closes)</td></tr>
     <tr><td><b>s</b> (in history)</td><td>%win (or GKpts) table: outline in orange the player's levels when first observed (where they started); again to hide</td></tr>
     <tr><td><b>d</b></td><td>compare two players: <b>d</b> on a row pins that player (the orange <b>vs …</b> in the bar; <b>d</b> on the pinned row, or a click on the bar, unpins; <b>d</b> on another row moves the pin). Then <b>enter</b> on any other player opens both side by side: profile, position scores, %win, CA / PA, every attribute, season stats and the CA / PA lines. The pin follows you between pages, so pin one of yours on the squad page and open a target on the players page. In a history, <b>d</b> switches between the comparison and that player alone (or pins him when nothing is pinned)</td></tr>
+    <tr><td><b>f</b> (in history)</td><td>squad page: the "Similar players you could sign" list in a player's history, who in the game is most like him (his best position's weights) at a competent level or better, within your budgets and reputation, with a match %. <b>f</b> scrolls to it; again, hides or shows it. Sortable like any table. Not in a comparison. From the save (import)</td></tr>
     <tr><td><b>c</b> or <b>⌘C</b></td><td>copy the cursor's player name, for FM's search (or drag-select any text)</td></tr>
     <tr><td><b>s</b></td><td>sort by the cursor's column (again to reverse)</td></tr>
     <tr><td><b>/</b> or <b>f</b></td><td>filter box (<b>enter</b> / <b>esc</b> to leave it)</td></tr>
@@ -602,6 +605,7 @@ document.addEventListener("keydown", e => {
   if (detail.classList.contains("show")) {
     if (e.key === "Escape" || e.key === "Enter") { detail.classList.remove("show"); e.preventDefault(); }
     else if (e.key === "s") showStart = document.getElementById("detailbody").classList.toggle("start");
+    else if (e.key === "f" && SIMILAR_ON) toggleSimilar();
     else if (e.key === "d" && !STAFF_PAGE && detailRow) {  // comparison <-> this player alone; with nothing pinned, pin him
       if (pin && !samePlayer(pin, detailRow)) detailRow.comparing ? showDetail(detailRow) : showCompare(detailRow);
       else togglePin(detailRow);
@@ -671,10 +675,13 @@ const yearsAgo = d => {
 
 // A player's history is in out/<save>/history/<uid % shards>.js (attributes, and CA / PA, per import) and his season stats in
 // history/stats.js (one file for everyone, the managed club's league only); both load when the first player with a uid is opened
+// (the squad page also loads history/similar.js: who could replace each of your players)
 const SHARDS = {}, NSHARDS = WORLD ? WORLD.shards : SITE.shards, LOADED = {};
-let STATSDATA = null;
+let STATSDATA = null, SIMILARDATA = null, similarOpen = true;
+const SIMILAR_ON = PAGE === "squad";  // history/similar.js (score.py similar_players): the replacement finder, for the squad's players
 function HISTORY(n, data) { SHARDS[n] = data; }
 function STATS(data) { STATSDATA = data; }
+function SIMILAR(data) { SIMILARDATA = data; }
 function loadScript(src, done) {
   const l = LOADED[src] ??= { done: false, cbs: [] };
   if (l.done) return done();
@@ -702,7 +709,7 @@ function prepare(r, done) {
     done();
   };
   if (n == null) return finish();
-  loadScript(`history/${n}.js`, () => loadScript("history/stats.js", finish));
+  loadScript(`history/${n}.js`, () => loadScript("history/stats.js", () => SIMILAR_ON ? loadScript("history/similar.js", finish) : finish()));
 }
 function openDetail(r) {
   prepare(r, () => { if (pin && !samePlayer(pin, r)) showCompare(r); else showDetail(r); });
@@ -779,6 +786,37 @@ function statsSection(r, keeper) {
       shown.map(c => `<td class="num ${c[0] === "rating" && x.rating != null ? tier(x.rating, RANGE.f2) : ""}">${fixed(x[c[0]], c[2])}</td>`).join("") + "</tr>").join("") + "</tbody></table>";
 }
 
+// Similar players you could sign (score.py similar_players): per squad player, the signable players whose attributes are closest over his best
+// position's weights. SIMILARDATA null: the save has no such file (no world file)
+function similarSection(r) {
+  if (!SIMILAR_ON || r.uid == null) return "";
+  const e = SIMILARDATA && SIMILARDATA.players[r.uid];
+  const title = `<div class="ttitle" id="similar" title="f: scroll here / hide / show">Similar players you could sign${e ? ` <span class="sub">· at ${esc(e.pos)}, where he scores ${e.score.toFixed(1)} (CA ${e.ca}${e.pa != null ? "/" + e.pa : ""}) · closest attributes over that position's weights · competent there or better, within your budgets and reputation, at most ${SIMILARDATA.drop} below him · <b>f</b> hides</span>` : ""}</div>`;
+  let body;
+  if (!SIMILARDATA) body = `<div class="sub">No replacement data in this save yet (it needs the save file: import).</div>`;
+  else if (!e) body = `<div class="sub">No list for him: he's on loan from another club, or the save has no ability or attributes for him.</div>`;
+  else if (!e.rows.length) body = `<div class="sub">No one signable is close enough in profile and level.</div>`;
+  else body = `<table><thead><tr><th>Player <span class="sub">CA/PA</span></th><th>Club</th><th class="num">Age</th>
+    <th class="num" title="how close his attributes are to his, over the position's weights (100% = identical)">Match</th><th class="num" title="his score at that position (×0.97 / ×0.93 when only competent / unconvincing there)">Score</th>
+    <th class="num" title="contract end; pre = within 6 months">Contract</th><th class="num">Wage</th>
+    <th class="num" title="estimate of what he'd ask a club of your reputation">Ask</th><th class="num">Value</th>
+    <th class="num" title="chance they'd consider joining you; free = a free agent; – = unknown">Maybe</th></tr></thead><tbody>${e.rows.map(c => `<tr>
+      <td>${esc(c.name)}${abilTag(c)}${trnTag(c)}${warnTags(c)}</td><td class="wrap">${esc(c.club)} <span class="sub">${esc(c.div || "")}</span></td><td class="num">${c.age ?? "–"}</td>
+      <td class="num ${tier(c.match, [55, 95])}" data-sort="${c.match}">${c.match}%</td><td class="num ${tier(c.score, RANGE.f1)}">${c.score.toFixed(1)}</td>${contractCell(c)}
+      <td class="num">${c.wage == null ? "–" : FMT.money(c.wage)}</td>${askCell(c)}<td class="num"${c.value == null ? "" : ` data-sort="${c.value}"`}>${c.pre ? `<span class="dim" title="pre-contract: no fee">no fee</span>` : c.value ? FMT.money(c.value) : "–"}</td>
+      ${xiMaybe(c)}</tr>`).join("")}</tbody></table>`;
+  return title + `<div id="simbody">${body}</div>`;
+}
+// f in a history: scroll to the similar-players section; when it's already at the top (or hidden), hide / show it
+function toggleSimilar() {
+  const box = document.getElementById("detailbody"), el = document.getElementById("similar");
+  if (!el || detailRow?.comparing) return;
+  const off = el.getBoundingClientRect().top - box.getBoundingClientRect().top;
+  if (box.classList.contains("nosim")) { similarOpen = true; box.classList.remove("nosim"); el.scrollIntoView({ block: "start" }); }
+  else if (off > 60 || off < 0) el.scrollIntoView({ block: "start" });
+  else { similarOpen = false; box.classList.add("nosim"); }
+}
+
 // Comparison: d pins a player (a "card": everything the comparison shows, so it survives a page change in sessionStorage);
 // enter on another player shows both side by side
 const PIN = "fm:__SAVE__:pin", STAFF_PAGE = PAGE.endsWith("staff");
@@ -850,6 +888,7 @@ function showCompare(r) {
     <div class="ttitle">Attributes</div><table>${head("Attribute")}<tbody>${attrRows}</tbody></table>`;
   body.classList.remove("wide");
   body.classList.remove("start");
+  body.classList.remove("nosim");
   detail.classList.add("show");
 }
 function flip(key) {
@@ -898,7 +937,7 @@ function showDetail(r) {
     ${H.length === 1 ? `<div class="sub">Only one observation so far (${last.date}); changes appear once there's a later game date (screenshots or an import).</div>` : ""}
     <table><thead><tr><th>Date</th><th>Club</th><th class="num">Age</th>${pos.map(k => `<th class="num">${k}</th>`).join("")}${win ? `<th class="num">%win</th>` : ""}${pts ? `<th class="num">GKpts</th>` : ""}<th>Best</th>${vs ? `<th class="num">vs Age</th>` : ""}</tr></thead>
       <tbody>${scoreRows}</tbody></table>
-    ${r.uid != null ? abilSection(r) + statsSection(r, r.keeper ?? pts) : ""}
+    ${r.uid != null ? abilSection(r) + statsSection(r, r.keeper ?? pts) + similarSection(r) : ""}
     <div class="ttitle">Attributes</div>
     <table><thead>${wpos.length ? `<tr><th></th><th class="group wt${gr ? " nb" : ""}">weight</th>${gr ? `<th class="group wt">growth</th>` : ""}<th class="group" colspan="${AH.length}">value</th></tr>` : ""}
       <tr><th class="ago"></th>${wpos.map(() => `<th class="wt ago${gr ? " nb" : ""}"></th>`).join("")}${gr ? `<th class="wt ago"></th>` : ""}${AH.map(h => `<th class="num ago">${yearsAgo(h.date)}</th>`).join("")}</tr>
@@ -906,6 +945,7 @@ function showDetail(r) {
       <tbody>${attrRows}</tbody></table>${winBreakdown(r, last, "win")}${winBreakdown(r, last, "pts")}`;
   document.getElementById("detailbody").classList.toggle("wide", r.win != null || r.pts != null);
   document.getElementById("detailbody").classList.toggle("start", showStart);
+  document.getElementById("detailbody").classList.toggle("nosim", !similarOpen);
   detail.classList.add("show");
 }
 
