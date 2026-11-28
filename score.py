@@ -2980,7 +2980,7 @@ def import_save(save, config, save_file=None, match=True, finance=True):
                      clubs[p["loan_parent_club_uid"]]["short_name"] if p["on_loan"] == "true" and p["loan_parent_club_uid"] in clubs else "",
                      p["contract_end"], p["ability_current"], p["ability_potential"],
                      p["ability_potential_range_code"], p["attributes_consistency"], p["attributes_important_matches"],
-                     p["attributes_injury_proneness"], p["personality_professionalism"], p["personality_ambition"], p["team_slot"],
+                     p["attributes_injury_proneness"], p["personality_professionalism"], p["personality_ambition"], p.get("team_slot", ""),  # an older fmsave has no team_slot
                      *(p[f"attributes_{k}"] for k in attrs)])
     (save_dir / "world").mkdir(exist_ok=True)
     out = save_dir / "world" / f"{date}.csv.gz"
