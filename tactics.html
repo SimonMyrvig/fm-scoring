@@ -274,7 +274,7 @@ function projTile() {
       <th title="mean final points over the simulations">Proj pts</th><th title="10th to 90th percentile of the final points">Range</th>
       <th title="chance of finishing 1st">Title</th><th title="chance of finishing in the top 3">Top 3</th><th title="chance of finishing in the bottom 2">Bottom 2</th>
       ${P.clubs.map((_, i) => `<th>${ord(i + 1)}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table>
-    <div class="sub">Clubs by mean projected points. The ${ord(1)}–${N} columns: chance of each final place, %, darker = likelier (green = top 3, red = bottom 2); blank = under 0.05%.</div></div>`;
+    <div class="sub">Clubs by mean projected points. The ${ord(1)}–${N} columns: chance of each final place, %, darker = likelier (green = top 3, red = bottom 2); blank = never in the simulations; &lt;1 = under 0.5%.</div></div>`;
 }
 
 function splitsTile(S) {

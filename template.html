@@ -533,7 +533,7 @@ function render(again = true) {
     if (c.fmt === "f1" && r.pos) { const fc = famCell(c.key, r.pos); if (fc) return `<td class="num ${tier(v, RANGE.f1)}${fc[0]}${at}" title="${fc[1]}">${FMT.f1(v)}</td>`; }
     if (c.fmt) return `<td class="num ${tier(v, RANGE[c.fmt])}${at}">${FMT[c.fmt](v)}</td>`;
     if (c.key === "posText") return `<td class="${at}">${r.posHtml}</td>`;
-    if (c.key === "name") return `<td class="${at}">${v}${r.team ? `<span class="team">${r.team}</span>` : ""}${r.loan ? `<span class="loan ${r.loan}"${r.loanFrom ? ` title="on loan from ${esc(r.loanFrom)}"` : ""}>${loanLabel(r)}</span>` : ""}</td>`;
+    if (c.key === "name") return `<td class="${at}">${v}${r.team ? `<span class="team">${esc(r.team)}</span>` : ""}${r.loan ? `<span class="loan ${r.loan}"${r.loanFrom ? ` title="on loan from ${esc(r.loanFrom)}"` : ""}>${loanLabel(r)}</span>` : ""}</td>`;
     return `<td class="${c.num ? "num" : "text"}${at}">${v}</td>`;
   }).join("") + "</tr>"; }).join("");
   const mainEl = document.getElementById("main");
@@ -1052,10 +1052,10 @@ TILE_RENDER.loans = f => {
     <tbody>${f.rows.length ? sub("Out on loan", f.sub) + f.rows.map(loanRow).join("") : ""}${f.cands.length ? sub("Could go on loan", f.candSub) + f.cands.map(candRow).join("") : ""}</tbody></table></div>`;
 };
 TILE_RENDER.staffBeat = f => {
-  const gain = r => r.rows[0].score - (r.best ?? 0), withBest = f.roles.filter(r => r.best != null);
+  const gain = r => r.rows[0].score - (r.best ?? 0), withBest = f.roles.filter(r => r.best != null && r.rows.length);
   const top = [...withBest].sort((a, b) => gain(b) - gain(a)).slice(0, 3);
   const one = r => `${esc(r.pos)} ${esc(r.rows[0].name)} <span class="t4">+${gain(r).toFixed(1)}</span>${r.rows[0].free ? " (free agent)" : ""}`;
-  return `<details class="tile xi collapse"><summary><span class="ttitle">${esc(f.pos)}</span> <span class="sub">· ${f.roles.length} roles with a better option in the game; biggest gains: ${top.map(one).join(", ")}${withBest.length > 3 ? " …" : ""}</span></summary>
+  return `<details class="tile xi collapse"><summary><span class="ttitle">${esc(f.pos)}</span> <span class="sub">· ${withBest.length} roles with a better option in the game; biggest gains: ${top.map(one).join(", ")}${withBest.length > 3 ? " …" : ""}</span></summary>
     <div class="sub">per role: the best staff in the game (employed or free agents, within your wage budget) who'd beat your current best; gain = score minus your best's score</div>
     <div class="tiles">${f.roles.map(staffCandsTile).join("")}</div></details>`;
 };

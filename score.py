@@ -1277,7 +1277,8 @@ def read_world_named(path, names):
     for line in lines[1:]:
         if b'"' in line and line.count(b'"') % 2:
             return None
-        nm = line.split(b",", 2)[1] if line.count(b",", 0, 40) > 1 else b""
+        parts = line.split(b",", 2)
+        nm = parts[1] if len(parts) > 2 else b""
         if nm in want or nm[:1] == b'"':
             row = dict(zip(header, next(csv.reader([line.decode("utf-8")]), [])))
             if row.get("name") in names:
@@ -2513,7 +2514,12 @@ def squad_teams(cfg, rows):
     (named by save.toml's `team_names`, a table of slot -> name, else "Team <slot+1>"), then out on loan (slot -1); [] when the
     latest world file has no team_slot (before the first import with it) or the squad is all in one team. Also puts a non-first
     team's label on each row as `team` (the green tag by the name) unless a youth screen already tagged him."""
-    names = {int(k): v for k, v in (cfg.get("team_names") or {}).items()}
+    names = {}
+    for k, v in (cfg.get("team_names") or {}).items():
+        try:
+            names[int(k)] = v
+        except (TypeError, ValueError):
+            print(f"warning: save.toml team_names key {k!r} is not a whole number (the team's slot): skipped")
     held = {}
     for r in rows:
         if r.get("tslot") is not None:
@@ -2850,7 +2856,7 @@ def finance_page(save_dir, managed, currency="£"):
         pcts = {c: row_of(season_sums(c)[y])["wagePct"] for c in peers if y in season_sums(c) and season_sums(c)[y]["n"] >= 12} if full else {}
         pcts = {c: v for c, v in pcts.items() if v is not None}
         me_pct = pcts.get(managed)
-        seasons.append({"label": f"{y}/{str(y + 1)[2:]}" + ("" if full else f" so far ({mine['n']} months)"), "year": y, **row_of(mine),
+        seasons.append({"label": f"{y}/{str(y + 1)[2:]}" + ("" if full else f" so far ({mine['n']} months)" if y == cur else f" ({mine['n']} months in the data)"), "year": y, **row_of(mine),
                         "wagePct": row_of(mine)["wagePct"] if full else None, "partial": not full,
                         "medWagePct": median(pcts.values()) if pcts else None,
                         "rankWagePct": 1 + sum(v < me_pct for v in pcts.values()) if me_pct is not None else None, "nWagePct": len(pcts)})
@@ -3231,6 +3237,10 @@ def build_key(save):
     path, size, content checksum), weights/*.toml and leagues/*. NOT the templates, theme.css, sort.js or headers.js: write_pages reads those
     afresh on every run. Raises OSError when a file can't be read (no caching then)."""
     parts = [BUILD_CACHE_VERSION, list(sys.version_info[:2]), file_fp(Path(__file__).resolve())[1:], load_config().get("currency", "£")]
+    try:  # recent_batches() reads the saves/ repo's history, so a new commit there changes the pages
+        parts.append(subprocess.run(["git", "-C", str(ROOT / "saves"), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip())
+    except (OSError, subprocess.CalledProcessError):
+        parts.append("no-saves-git")
     for base, pattern in ((ROOT / "saves" / save, "*"), (ROOT / "weights", "*.toml"), (LEAGUES, "*")):
         for p in sorted(base.rglob(pattern)):
             if p.is_file():
