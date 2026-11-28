@@ -549,14 +549,39 @@ def world_files(save_dir):
 def read_world(path):
     """(attribute names, rows as dicts) from one world/<date>.csv.gz."""
     import gc, gzip
+    with open(path, "rb") as f:
+        text = gzip.decompress(f.read()).decode("utf-8")
     gc.disable()  # 8M small objects, none garbage: the collector only slows this down (2x)
     try:
-        with gzip.open(path, "rt", newline="", encoding="utf-8") as f:
-            reader = csv.reader(f)  # zip into dicts ourselves: csv.DictReader is twice as slow on 128k rows
-            header = next(reader)
-            return [k for k in header if k not in WORLD_META], [dict(zip(header, row)) for row in reader]
+        # a line with no quote is split on its commas (3x quicker than the csv module); the few with quotes (a name with a comma) go
+        # through csv. A quoted field holding a line break would be cut in two: those files are read by csv from the top
+        nl = "\r\n" if "\r\n" in text[:100000] else "\n"
+        lines = text.split(nl)
+        if lines and lines[-1] == "":
+            lines.pop()
+        del text
+        header = next(csv.reader(lines[:1]), [])
+        rows = []
+        for line in lines[1:]:
+            if '"' in line:
+                if line.count('"') % 2:
+                    return _read_world_csv(path)
+                rows.append(dict(zip(header, next(csv.reader([line]), []))))
+            elif line:
+                rows.append(dict(zip(header, line.split(","))))
+            else:
+                rows.append({})  # a blank line: what the csv module makes of it
+        return [k for k in header if k not in WORLD_META], rows
     finally:
         gc.enable()
+
+
+def _read_world_csv(path):
+    """read_world through the csv module alone (a quoted field with a line break in it)."""
+    with gzip.open(path, "rt", newline="", encoding="utf-8") as f:
+        reader = csv.reader(f)
+        header = next(reader)
+        return [k for k in header if k not in WORLD_META], [dict(zip(header, row)) for row in reader]
 
 
 def read_world_uids(path, uids):
@@ -622,6 +647,7 @@ class _Ints(dict):
 
 
 INTS = _Ints()
+INTS_OR_NONE = _Ints({"": None})  # the same, an empty attribute (no value) being None
 
 
 def attr_string(row, attrs):
@@ -1013,17 +1039,18 @@ def signing_pool(rows, managed, game, fit, my_rep, budget=None, wages=None):
     return pool
 
 
-def xi_page(save_dir, w, cfg, managed):
+def xi_page(save_dir, w, cfg, managed, core=False):
     """The filters page's XI tiles: save.toml's `xi` (the tactic's slots: a label, the weights position to score it on and
     FM positions the player must be accomplished in), the squad's best XI for it (the assignment of players to slots with
     the highest total score), and per group of like slots the players in the save who'd beat its weakest starter, within
-    `transfer_budget` and `wage_budget` when set. [] without both."""
+    `transfer_budget` and `wage_budget` when set. [] without both. `core`: only the first two tiles (the best XI and the youth pathway),
+    which is all the players page's bar and the loan tiles take from it."""
     files = world_files(save_dir)
     if not files or not cfg.get("xi"):
         return []
     attrs, rows = read_world(files[-1])
     game = files[-1].name[:10]
-    fit = wage_fit(files[-1])
+    fit = None if core else wage_fit(files[-1])  # (the signings' wage estimates and the tile's fit note: the core tiles don't use them)
     groups = {"GK": w["gk"], **w["outfield"]}
     mine = [r for r in rows if r["club"] == managed]  # loan-ins too; players out on loan are at their borrower
     my_rep = next((int(r["club_rep"]) for r in mine if r.get("club_rep")), None)
@@ -1055,7 +1082,7 @@ def xi_page(save_dir, w, cfg, managed):
     def ivec(r):
         v = ivecs.get(id(r))
         if v is None:
-            v = ivecs[id(r)] = tuple([int(x) if x else None for x in getall(r)])
+            v = ivecs[id(r)] = tuple(map(INTS_OR_NONE.__getitem__, getall(r)))
         return v
 
     def band(r, slot):  # his familiarity band with the slot (None: the slot has no FM positions, or he has no ratings)
@@ -1120,6 +1147,8 @@ def xi_page(save_dir, w, cfg, managed):
     out = [{"xi": True, "pos": "Best XI", "name": cfg.get("xi_name"), "n": len(mine), "slots": xi, "budget": budget, "wages": wages,
             "fit": {"r2": round(fit["r2"], 3), "n": fit["n"], "rmse": round(fit["rmse"], 2)} if fit else None}]
     out.append(youth_tile(rows, mine, slots, sc, pick, xi, managed, score, trainable))
+    if core:
+        return out
     # Signings: per group of like slots (the same position, FM positions and roles), anyone beating its weakest starter
     # The sell list: squad players in no slot's XI nor first reserve (loan-ins aren't yours to sell), by value; young ones with the
     # potential to reach the XI's level (its median CA) are kept
@@ -1213,6 +1242,32 @@ def xi_page(save_dir, w, cfg, managed):
     return out
 
 
+def read_world_named(path, names):
+    """The rows of read_world(path) whose name is in `names`, in file order (the same dicts), without parsing the other 99%: the file is
+    unzipped and split as bytes, and only a line whose name (the second field, unquoted) is one asked about, or whose name is quoted,
+    goes through the csv module. None (read the whole file the usual way) when the layout isn't the expected one or a line break
+    sits inside a quoted field."""
+    import gzip
+    with open(path, "rb") as f:
+        data = gzip.decompress(f.read())
+    lines = data.split(b"\n")
+    del data
+    header = next(csv.reader([lines[0].decode("utf-8")]), [])
+    if header[:2] != ["uid", "name"]:
+        return None
+    want = {n.encode("utf-8") for n in names}
+    rows = []
+    for line in lines[1:]:
+        if b'"' in line and line.count(b'"') % 2:
+            return None
+        nm = line.split(b",", 2)[1] if line.count(b",", 0, 40) > 1 else b""
+        if nm in want or nm[:1] == b'"':
+            row = dict(zip(header, next(csv.reader([line.decode("utf-8")]), [])))
+            if row.get("name") in names:
+                rows.append(row)
+    return rows
+
+
 def world_positions(save_dir, managed, wanted=None):
     """{(name, club): FM's position ratings, one letter each} from the latest world file, for players from obs files (the
     squad, last): matched on name and club, as the obs files show them (the managed club as save.toml names it).
@@ -1221,7 +1276,8 @@ def world_positions(save_dir, managed, wanted=None):
     if not files:
         return {}
     names = None if wanted is None else {n for n, _ in wanted}
-    return {(r["name"], r["club"]): r["positions"] for r in read_world(files[-1])[1]
+    rows = None if wanted is None else read_world_named(files[-1], names)  # a few dozen names: don't read all 128k players
+    return {(r["name"], r["club"]): r["positions"] for r in (read_world(files[-1])[1] if rows is None else rows)
             if r.get("positions") and (names is None or r["name"] in names) and (wanted is None or (r["name"], r["club"]) in wanted)}
 
 
@@ -1401,16 +1457,18 @@ SIMILAR_LIST = 10  # signable players listed per squad player
 SIMILAR_MAX_DROP = 1.0  # a replacement may score at most this far below the player at his best position (familiarity factor included)
 SIMILAR_CA_BELOW, SIMILAR_CA_ABOVE = 12, 20  # prefilter: candidates' CA from this far below to this far above his (a replacement may be better)
 SIMILAR_MIN_BAND = 3  # candidates must be at least competent at his best position (BANDS; 3 = competent, scored at FAMILIARITY's factor)
+SIMILAR_PARTS = 2  # similar_players runs as this many stages in worker processes, each taking every n-th position group
 SIMILAR_SCALE = 4.0  # match % = 100 x (1 - distance / this), the distance being the weighted RMS gap in attribute points (1-20) over the position's weights
 
 
-def similar_players(save_dir, w, cfg, managed, squad):
+def similar_players(save_dir, w, cfg, managed, squad, part=None):
     """{"date", "players": {uid: {"pos", "score", "ca", "pa", "rows": [candidate, ...]}}} for out/<save>/history/similar.js: for each of the
     squad's players (rows with a uid; loan-ins skipped), the SIMILAR_LIST signable players from the latest world file whose attributes are
     closest to his over his best position's weights (weighted RMS gap, so what matters for the role dominates), ranked by that, as "match %".
     The pool is the signings' (signing_pool: budgets, reputation cap, Not for Sale); candidates need FM position ratings with at least
     SIMILAR_MIN_BAND at his best position, a CA within SIMILAR_CA_BELOW / SIMILAR_CA_ABOVE of his, and a score no more than
-    SIMILAR_MAX_DROP under his. None without a world file."""
+    SIMILAR_MAX_DROP under his. None without a world file. `part` = (i, k): only the position groups numbered i of every k (the result
+    then also has "order": each player's group number; merge_similar puts the k parts together)."""
     files = world_files(save_dir)
     uids = {str(r["uid"]) for r in squad if r.get("uid") is not None and r.get("loan") != "in"}
     if not files or not uids:
@@ -1454,7 +1512,10 @@ def similar_players(save_dir, w, cfg, managed, squad):
         todo.append((s, keeper, best, top, raws[best], sv))
     out = {}
     t0 = time.perf_counter()
-    for (keeper, best), grp in itertools.groupby(sorted(todo, key=lambda t: (t[1], t[2])), key=lambda t: (t[1], t[2])):
+    order = {}
+    for gi, ((keeper, best), grp) in enumerate(itertools.groupby(sorted(todo, key=lambda t: (t[1], t[2])), key=lambda t: (t[1], t[2]))):
+        if part and gi % part[1] != part[0]:
+            continue
         grp = list(grp)
         wt = (w["gk"] if keeper else w["outfield"][best])
         cols = [col[a] for a in wt]
@@ -1516,8 +1577,20 @@ def similar_players(save_dir, w, cfg, managed, squad):
                               "pers": None if p is None else round(p * 100), "pre": pre, "cend": r.get("contract_end") or None, "cdays": days_left(r, game),
                               "warn": warnings(r), "match": round(max(0.0, 1 - math.sqrt(-nd2) / SIMILAR_SCALE) * 100), "fam": BAND_NAMES[gband[i]] if gband[i] < 4 else None})
             out[s["uid"]] = {"pos": best, "score": round(top, 2), "ca": ca, "pa": int(s["pa"]) if s.get("pa") else None, "rows": rows_}
+            order[s["uid"]] = gi
+    if part:
+        return {"date": game, "drop": SIMILAR_MAX_DROP, "players": out, "order": order, "secs": time.perf_counter() - t0}
     print(f"similar: {len(out)} squad players, {time.perf_counter() - t0:.1f}s")
     return {"date": game, "drop": SIMILAR_MAX_DROP, "players": out}
+
+
+def merge_similar(parts):
+    """similar_players' result from its parts (similar_players(..., part=(i, k)) for every i), players in the order one run makes them."""
+    if any(p is None for p in parts):
+        return None
+    ranked = sorted((p["order"][uid], n, uid, e) for p in parts for n, (uid, e) in enumerate(p["players"].items()))  # (group, place in its part): uids are unique
+    print(f"similar: {len(ranked)} squad players, {max(p['secs'] for p in parts):.1f}s")
+    return {"date": parts[0]["date"], "drop": parts[0]["drop"], "players": {uid: e for _, _, uid, e in ranked}}
 
 
 def write_similar(out, data):
@@ -2285,7 +2358,8 @@ def squad_world_info(save_dir, managed, rows):
     game = files[-1].name[:10]
     names = {r["name"] for r in rows}
     found = {}
-    for x in read_world(files[-1])[1]:
+    named = read_world_named(files[-1], names)
+    for x in (read_world(files[-1])[1] if named is None else named):
         if x["name"] in names:
             if x["club"] == managed:
                 found[x["name"], managed] = x
@@ -2519,15 +2593,9 @@ def decline_tiles(save_dir, w, managed, squad):
 
 def development_page(save_dir, w, cfg, managed, xi, squad=()):
     """The development page's tiles: the youth pathway tile (from xi_page's output `xi`), then loans, trends, declines.
-    `squad` = the managed club's rows (build()'s signed_up)."""
+    `squad` = the managed club's rows (build()'s signed_up). (build() runs the loans and the trends as separate stages.)"""
     youth = next((t for t in xi if t.get("youth")), None)
-    _UID_ROWS.clear()
-    files = world_files(save_dir)
-    _UID_HINT.clear()
-    if files:  # the club's players and its loans out: every older file is then read once for the loan walk and the trends together
-        _UID_HINT.update(r["uid"] for r in read_world(files[-1])[1] if r["club"] == managed or r.get("loan_from") == managed)
-    return [*([youth] if youth else []), *loan_tiles(save_dir, managed, youth), *trend_tiles(save_dir, w, managed, squad),
-            *decline_tiles(save_dir, w, managed, squad)]
+    return [*([youth] if youth else []), *_dev_loans(save_dir, managed, xi), *_dev_trends(save_dir, w, managed, squad)]
 
 
 # --- the finance page: the managed club's money against its division, from finance/<date>/ ---
@@ -2716,14 +2784,125 @@ def finance_page(save_dir, managed, currency="£"):
             "budget": budget, "sponsors": sp_rows, "spTotal": my_sp, "spMedian": sp_med, "spSimilar": sp_sim, "table": table, "ground": ground, "notes": notes}
 
 
+# --- build stages in worker processes ---
+
+def _workers_wanted():
+    """Worker processes for the build's stages: not with FM_SCORE_SERIAL=1 or on fewer than 4 CPUs."""
+    return (os.cpu_count() or 1) >= 4 and os.environ.get("FM_SCORE_SERIAL") != "1"
+
+
+class _Job:
+    """One build stage: run in a worker process (`pool`), or in this one when there is no pool or the worker failed (the same call,
+    so a real error then surfaces here as it always did). result() hands back the value and replays what the stage printed."""
+    def __init__(self, fn, args, future=None):
+        self.fn, self.args, self.future = fn, args, future
+
+    def result(self):
+        if self.future is not None:
+            try:
+                value, out, err = self.future.result()
+            except Exception:  # a worker that died, an argument or result that didn't pickle, the stage's own error: run it here
+                self.future = None
+            else:
+                sys.stdout.write(out)
+                sys.stderr.write(err)
+                return value
+        return self.fn(*self.args)
+
+
+def _in_worker(fn, args):
+    import contextlib, io
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        value = fn(*args)
+    return value, out.getvalue(), err.getvalue()
+
+
+class _Stages:
+    """The build's independent stages (the best XI and the players page, the charts, the finance page, ...) in worker processes: each
+    reads the world file it needs itself, so the build takes about the longest stage instead of the sum. Serial (workers = 0) with
+    FM_SCORE_SERIAL=1 or fewer than 4 CPUs, and for any stage a worker can't run (see _Job). Use as a context manager: the workers end with it."""
+    def __init__(self):
+        self.pool = None
+        if _workers_wanted():
+            try:
+                from concurrent.futures import ProcessPoolExecutor
+                self.pool = ProcessPoolExecutor(max_workers=min(8, os.cpu_count() or 1))
+            except (ImportError, OSError, ValueError):
+                self.pool = None
+
+    def submit(self, fn, *args):
+        if self.pool is not None:
+            try:
+                return _Job(fn, args, self.pool.submit(_in_worker, fn, args))
+            except Exception:  # a pool that broke: the rest runs here
+                self.pool = None
+        return _Job(fn, args)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        if self.pool is not None:
+            # every result is in (or the build failed): end the workers now. Left to exit by themselves each spends ~1 s freeing its
+            # 128k-row world file first, and the build waits for the slowest
+            try:
+                for p in list(self.pool._processes.values()):
+                    p.terminate()
+            except Exception:  # the pool's internals differ between Pythons: then they exit the slow way
+                pass
+            self.pool.shutdown(wait=True, cancel_futures=True)
+
+
+def _dev_prep(save_dir, managed):
+    """The uids the development page's older-file reads are asked about (the club's players and its loans out): the first read of an older
+    file takes them all, so each file is read once for the loan walk and the trends together. Sets them (and drops the rows held for others)."""
+    files = world_files(save_dir)
+    hint = {r["uid"] for r in read_world(files[-1])[1] if r["club"] == managed or r.get("loan_from") == managed} if files else set()
+    if hint != _UID_HINT:
+        _UID_ROWS.clear()
+        _UID_HINT.clear()
+        _UID_HINT.update(hint)
+
+
+def _dev_loans(save_dir, managed, xi):
+    """The development page's loan tiles (they need the youth tile from xi_page)."""
+    youth = next((t for t in xi if t.get("youth")), None)
+    _dev_prep(save_dir, managed)
+    return loan_tiles(save_dir, managed, youth)
+
+
+def _dev_trends(save_dir, w, managed, squad):
+    """The development page's risers and fallers, then the decline watch."""
+    _dev_prep(save_dir, managed)
+    return [*trend_tiles(save_dir, w, managed, squad), *decline_tiles(save_dir, w, managed, squad)]
+
+
+def _stage_players(save_dir, w, cfg, managed):
+    """(the players page, the loan tiles, the tactics page): they need only the first two tiles of xi_page (the best XI, the youth
+    pathway), so they don't wait for the signings."""
+    xi = xi_page(save_dir, w, cfg, managed, core=True) or []
+    return world_page(save_dir, w, managed, xi), _dev_loans(save_dir, managed, xi), tactics_page(save_dir, w, cfg, managed, xi)
+
+
 def build(save):
     """Every page's (columns, data), and the pages' extra tiles: (cfg, pages, extras), extras = {page: {"top": [...], "bottom": [...]}}."""
+    with _Stages() as stages:
+        return _build(save, stages)
+
+
+def _build(save, stages):
     save_dir = ROOT / "saves" / save
     if not (save_dir / "save.toml").exists():
         raise SystemExit(f"No saves/{save}/save.toml: run `python3 score.py init` to set up a save")
     cfg = load_save_toml(save_dir / "save.toml")
     w = load_weights(cfg["weights"])
     managed = cfg["managed_club"]
+    # the stages that need nothing from the observations start first, in worker processes (see _Stages)
+    job_xi = stages.submit(xi_page, save_dir, w, cfg, managed)
+    job_players = stages.submit(_stage_players, save_dir, w, cfg, managed)  # the players page and the loan tiles
+    job_chart = stages.submit(world_charts, save_dir, w, managed)
+    job_fin = stages.submit(finance_page, save_dir, managed, load_config().get("currency", "£"))
 
     players, obs_files = load_players(save_dir / "obs", cfg.get("aliases"))
     rows = [player_row(n, p, w) for n, p in players.items()]
@@ -2769,6 +2948,8 @@ def build(save):
     # Until then they're candidates, not the squad: only last shows them, unless kept (`intake_kept`)
     kept = set(cfg.get("intake_kept", []))
     signed_up = [r for r in squad if r["name"] not in intake - kept]
+    jobs_sim = [stages.submit(similar_players, save_dir, w, cfg, managed, signed_up, (i, SIMILAR_PARTS)) for i in range(SIMILAR_PARTS)]  # not a page: write_pages puts it in history/similar.js
+    job_trends = stages.submit(_dev_trends, save_dir, w, managed, signed_up)  # the development page's risers, fallers and decline watch
 
     roles = w.get("staff", {})
     staff = load_staff(save_dir / "staff", w.get("staff_words", {}))
@@ -2784,15 +2965,17 @@ def build(save):
     club_dates = [f[:10] for p in staff.values() for f in p["files"]
                   if not f[11:].startswith("search-") and p["dates"][f[:10]]["club"] == managed]
     club_staff = [r for r in staff_rows if r["club"] == managed and r["history"][-1]["date"] >= max(club_dates, default="")]
+    job_ss = stages.submit(staff_signings, save_dir, cfg, w, club_staff, managed)
 
-    chart = world_charts(save_dir, w, managed) or charts(rows, signed_up, w, cfg)  # from the save, else searches
+    chart = job_chart.result() or charts(rows, signed_up, w, cfg)  # from the save, else searches
     last_batches = recent_batches(save, cfg, "last_batch", "last_names")
     staff_batches = recent_batches(save, cfg, "last_staff_batch", "last_staff_names")
-    xi = xi_page(save_dir, w, cfg, managed) or []
+    xi = job_xi.result() or []
+    world, loans, tactics = job_players.result()
     pages = {
         "squad": (player_cols(w, False, with_ability=True), signed_up),
         # every player in the save (world/, from `import`), else every other player observed
-        "players": world_page(save_dir, w, managed, xi) or (player_cols(w, True), [r for r in rows if r["club"] != managed]),
+        "players": world or (player_cols(w, True), [r for r in rows if r["club"] != managed]),
         # a screenshot of just names (e.g. a shortlist) picks players already observed; otherwise the batch's files
         # with no screenshot batch: just a note (squad_changes is for the development page's trends)
         "last": (player_cols(w, True, with_rating=False), *batched(rows, last_batches,
@@ -2811,15 +2994,15 @@ def build(save):
         # who'd improve the XI, then young talents
         "targets": ([], [*([{"section": "Players who'd improve your XI", "xi": True}, *(t for t in xi if t.get("xiCands")), *(t for t in xi if t.get("young"))]
                            if any(t.get("xiCands") for t in xi) else [{"note": "No signings yet: they need the save file (import) and an `xi` list in save.toml."}])]),
-        "development": ([], development_page(save_dir, w, cfg, managed, xi, signed_up)
+        "development": ([], [*([t for t in xi if t.get("youth")][:1]), *loans, *job_trends.result()]
                         or [{"note": "Nothing to show yet: this page needs the save file (import) and an `xi` list in save.toml."}]),
-        "tactics": ([], tactics_page(save_dir, w, cfg, managed, xi)),  # the team and starters against the league, from the match data
-        "finance": ([], finance_page(save_dir, managed, load_config().get("currency", "£"))),  # the club's money against its division, from finance/<date>/
+        "tactics": ([], tactics),  # the team and starters against the league, from the match data
+        "finance": ([], job_fin.result()),  # the club's money against its division, from finance/<date>/
     }
-    ss = staff_signings(save_dir, cfg, w, club_staff, managed)
+    ss = job_ss.result()
     extras = {
         "squad": {"top": contract_alerts(save_dir, managed, signed_up, xi)},
-        "similar": similar_players(save_dir, w, cfg, managed, signed_up),  # not a page: write_pages puts it in history/similar.js
+        "similar": merge_similar([j.result() for j in jobs_sim]),  # not a page: write_pages puts it in history/similar.js
         # the divisions' medians of the charts page's attributes, then players' search minimums per position
         "players": {"bottom": [{"section": "FM search helpers", "collapsed": True}, *filter(None, [division_medians(chart)]),
                                *filters(signed_up, w)]},
@@ -2890,6 +3073,9 @@ def build_cached(save):
         return build(save)
     try:
         with gzip.open(path, "rt", encoding="utf-8") as f:
+            if not f.read(len(key) + 20).startswith('{"key":"' + key + '"'):  # the key leads the file (_write_cache): a stale one isn't parsed
+                raise ValueError("stale")
+            f.seek(0)
             c = json.load(f)
         if c.get("key") == key:
             for line in c["log"].splitlines():
@@ -2905,27 +3091,78 @@ def build_cached(save):
         result = build(save)
     finally:
         sys.stdout, sys.stderr = out.real, err.real
+    log = "".join(out.parts + err.parts)
+    if not _store_in_worker(path, key, log, result):
+        _write_cache(path, key, log, result)
+    return result
+
+
+def _write_cache(path, key, log, result):
+    """Stores a build's result as the cache file, unless it doesn't survive JSON unchanged or the folder isn't writable. True if stored."""
     try:
-        payload = {"key": key, "log": "".join(out.parts + err.parts), "cfg": result[0], "pages": result[1], "extras": result[2]}
+        payload = {"key": key, "log": log, "cfg": result[0], "pages": result[1], "extras": result[2]}
         blob = dumps(payload)
         if dumps(json.loads(blob)) != blob:  # a type JSON doesn't keep (a set, a tuple key): don't cache
-            return result
+            return False
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
         with gzip.open(tmp, "wt", encoding="utf-8", compresslevel=1) as f:
             f.write(blob)
         os.replace(tmp, path)
+        return True
     except (TypeError, ValueError, OSError):  # not serialisable, or the folder isn't writable: just no cache
-        pass
-    return result
+        return False
+
+
+def _write_cache_pickled(path, key, log, pickled):
+    import pickle
+    return _write_cache(path, key, log, pickle.loads(pickled))
+
+
+_PENDING_STORE = []  # (the worker pool, its future, the arguments to store in this process if it fails)
+
+
+def _store_in_worker(path, key, log, result):
+    """Starts storing the cache in a worker process (the JSON, its check and the compression take ~2 s, and write_pages can run
+    meanwhile); finish_cache() waits for it. False when workers aren't used or the result won't pickle: the caller stores it itself."""
+    if not _workers_wanted():
+        return False
+    try:
+        import pickle
+        from concurrent.futures import ProcessPoolExecutor
+        pickled = pickle.dumps(result, protocol=pickle.HIGHEST_PROTOCOL)
+        pool = ProcessPoolExecutor(max_workers=1)
+        _PENDING_STORE.append((pool, pool.submit(_write_cache_pickled, path, key, log, pickled), (path, key, log, result)))
+        return True
+    except Exception:
+        return False
+
+
+def finish_cache():
+    """Waits for the cache store started by build_cached (storing it here if the worker failed)."""
+    while _PENDING_STORE:
+        pool, future, args = _PENDING_STORE.pop()
+        try:
+            future.result()
+        except Exception:
+            _write_cache(*args)
+        pool.shutdown(wait=True)
 
 
 def build_and_write(save, config):
-    """build_cached + write_pages, with the in-process caches cleared before and after. Returns out/<save>."""
+    """build_cached + write_pages, with the in-process caches cleared before and after. Returns out/<save>. The history shards
+    (write_world_history: a few seconds after an import, which adds a world file) are made in a worker process meanwhile."""
     clear_memory_caches()
+    out = ROOT / "out" / save
     try:
-        cfg, pages, extras = build_cached(save)
-        return write_pages(save, config, cfg, pages, extras)
+        with _Stages() as stages:
+            out.mkdir(parents=True, exist_ok=True)
+            history = stages.submit(write_world_history, save, out)
+            cfg, pages, extras = build_cached(save)
+            try:
+                return write_pages(save, config, cfg, pages, extras, history)
+            finally:
+                finish_cache()
     finally:
         clear_memory_caches()
 
@@ -2943,7 +3180,7 @@ def round_chart(data):
                                 for p in data["players"]]}
 
 
-def write_pages(save, config, cfg, pages, extras=None):
+def write_pages(save, config, cfg, pages, extras=None, history=None):
     out = ROOT / "out" / save
     out.mkdir(parents=True, exist_ok=True)
     home = html.escape(cfg["short_name"])
@@ -2979,7 +3216,10 @@ def write_pages(save, config, cfg, pages, extras=None):
                      .replace("__EXTRAS__", dumps(extras.get(page, {})).replace("</", "<\\/"))
                      .replace("__COLS__", dumps(columns)).replace("__WEIGHTS__", weights).replace("__WIN__", win).replace("__PTS__", pts).replace("__DATA__", data))
         (out / f"{page}.html").write_text(page_html, encoding="utf-8")
-    write_world_history(save, out)
+    if history is not None:  # started by build_and_write, in a worker process
+        history.result()
+    else:
+        write_world_history(save, out)
     write_player_stats(save, out)
     write_similar(out, extras.get("similar"))
     print(f"[{save}] out/{save}/: " + ", ".join(f"{p} ({world_count(d) if isinstance(d, dict) and 'total' in d else len(d['rows']) if isinstance(d, dict) else sum(0 in r.get('batches', [0]) for r in d)})" for p, (_, d, *_) in pages.items()
