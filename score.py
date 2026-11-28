@@ -95,10 +95,29 @@ XI_ROLE_TOTAL = 9  # a slot's roles together add this much on top of its positio
 XI_IN_POSSESSION = 2 / 3  # of that, the in-possession role's share when a slot has two roles (in possession first, then out): in possession matters more. A slot with one role gets it all
 
 
+_WEIGHTED_PLANS = {}  # id(groups) -> (groups, plan): the groups' attribute getters, weights and totals, built once per groups dict
+
+
+def _weighted_plan(groups):
+    hit = _WEIGHTED_PLANS.get(id(groups))
+    if hit is not None and hit[0] is groups:
+        return hit[1]
+    plan = []
+    for key, w in groups.items():
+        ks = tuple(w)
+        get = itemgetter(*ks) if len(ks) > 1 else (lambda attrs, a=ks[0]: (attrs[a],))
+        plan.append((key, frozenset(ks), get, tuple(w.values()), sum(w.values())))
+    if len(_WEIGHTED_PLANS) > 64:  # throwaway groups dicts (roles built per call) must not pile up
+        _WEIGHTED_PLANS.clear()
+    _WEIGHTED_PLANS[id(groups)] = (groups, plan)
+    return plan
+
+
 def weighted(attrs, groups):
     """Each group's Σ(attribute × weight) / Σ(weights), for the groups whose attributes are all known."""
-    return {key: sum(attrs[a] * x for a, x in w.items()) / sum(w.values())
-            for key, w in groups.items() if w.keys() <= attrs.keys()}
+    keys = attrs.keys()
+    return {key: sum(map(mul, get(attrs), ws)) / total
+            for key, ks, get, ws, total in _weighted_plan(groups) if keys >= ks}
 
 
 def role_weights(w, pos, roles):
@@ -118,25 +137,60 @@ def curve_value(points, x):
     return y0 + (y1 - y0) * (x - x0) / (x1 - x0)
 
 
+_CURVE_MEMO = {}  # id(w["curve"]) -> (that dict, {(label, weights, total): level})
+
+
 def curve_scores(attrs, w):
     """Each [curve_scores.<label>]: Σ(curve value × weight/5) over the known attributes, as the level at which a player
     with all of them equal would be worth the same. Attributes not observed are left out."""
     out = {}
+    if not w.get("curve_scores"):
+        return out
+    hit = _CURVE_MEMO.get(id(w["curve"]))
+    if hit is None or hit[0] is not w["curve"]:
+        if len(_CURVE_MEMO) > 4:
+            _CURVE_MEMO.clear()
+        hit = _CURVE_MEMO[id(w["curve"])] = (w["curve"], {})
+    memo = hit[1]  # the same attributes at the same total always bisect to the same level: many players share them
     for label, prof in w.get("curve_scores", {}).items():
         m = {a: prof.get(a, 5) / 5 for a in w["curve"] if a in attrs and prof.get(a, 5)}
         total = sum(x * curve_value(w["curve"][a], attrs[a]) for a, x in m.items())
-        lo, hi = 1.0, 20.0
-        for _ in range(30):  # the total rises with the level: bisect for it
-            mid = (lo + hi) / 2
-            lo, hi = (mid, hi) if sum(x * curve_value(w["curve"][a], mid) for a, x in m.items()) < total else (lo, mid)
-        if m:
-            out[label] = lo
+        if not m:
+            continue
+        memo_key = (label, tuple(m.items()), total)
+        lo = memo.get(memo_key)
+        if lo is None:
+            lo, hi = 1.0, 20.0
+            for _ in range(30):  # the total rises with the level: bisect for it
+                mid = (lo + hi) / 2
+                lo, hi = (mid, hi) if sum(x * curve_value(w["curve"][a], mid) for a, x in m.items()) < total else (lo, mid)
+            memo[memo_key] = lo
+        out[label] = lo
     return out
+
+
+_LEVEL_TABLES = {}  # id(table dict) -> (the dict, [(attribute, {level: value})]): a curve's value at every whole level, worked out with the same function
+
+
+def _level_tables(tab, fn):
+    hit = _LEVEL_TABLES.get(id(tab))
+    if hit is not None and hit[0] is tab:
+        return hit[1]
+    plan = [(a, {x: fn(pts, x) for x in range(0, 41)}) for a, pts in tab.items()]
+    if len(_LEVEL_TABLES) > 16:
+        _LEVEL_TABLES.clear()
+    _LEVEL_TABLES[id(tab)] = (tab, plan)
+    return plan
 
 
 def win_score(attrs, w):
     """%win: Σ [win] value at the player's level over their observed attributes (None without a [win] table)."""
-    return sum(curve_value(pts, attrs[a]) for a, pts in w["win"].items() if a in attrs) if w.get("win") else None
+    if not w.get("win"):
+        return None
+    try:
+        return sum([t[attrs[a]] for a, t in _level_tables(w["win"], curve_value) if a in attrs])
+    except KeyError:  # a level that isn't a whole number 0–40
+        return sum(curve_value(pts, attrs[a]) for a, pts in w["win"].items() if a in attrs)
 
 
 PTS_LEVELS = (1, 8, 12, 16, 20)
@@ -152,7 +206,12 @@ def pts_value(points, x):
 
 def pts_score(attrs, w):
     """Keeper pts: Σ [gk_pts] value at the keeper's level over their observed attributes (None without a [gk_pts] table)."""
-    return sum(pts_value(pts, attrs[a]) for a, pts in w["gk_pts"].items() if a in attrs) if w.get("gk_pts") else None
+    if not w.get("gk_pts"):
+        return None
+    try:
+        return sum([t[attrs[a]] for a, t in _level_tables(w["gk_pts"], pts_value) if a in attrs])
+    except KeyError:
+        return sum(pts_value(pts, attrs[a]) for a, pts in w["gk_pts"].items() if a in attrs)
 
 
 def timeline(dates):
@@ -259,32 +318,47 @@ def rating_band(x):
     return 0
 
 
+class _BandOf(dict):
+    """A position-rating letter (A–T = 1–20) -> its familiarity band."""
+    def __missing__(self, ch):
+        self[ch] = band = rating_band(ord(ch) - 64)
+        return band
+
+
+_BAND_OF = _BandOf()
+
+
 @functools.lru_cache(maxsize=None)
 def zone(fm):
     """(own, neighbours): FM position indexes for a tuple of FM positions; neighbours are FM_NEIGH's, less the own ones."""
     own = [FM_POSITIONS.index(p) for p in fm]
     neigh = sorted({FM_POSITIONS.index(n) for p in fm for n in FM_NEIGH.get(p, [])} - set(own))
-    return own, neigh
-
-
-def zone_band(pos, own, neigh):
-    """The best band over FM position indexes `own`, and `neigh` one band lower; None with no ratings."""
-    return _zone_band(pos, tuple(own), tuple(neigh))
+    return tuple(own), tuple(neigh)
 
 
 @functools.lru_cache(maxsize=None)  # a few thousand distinct (ratings string, zone) pairs against ~1M calls on a build
-def _zone_band(pos, own, neigh):
+def zone_band(pos, own, neigh):
+    """The best band over FM position indexes `own` (a tuple, from zone()), and `neigh` one band lower; None with no ratings."""
     if not pos or len(pos) < len(FM_POSITIONS):
         return None
-    b = max((rating_band(ord(pos[i]) - 64) for i in own), default=0)
+    bc = _BAND_OF
+    b = max([bc[pos[i]] for i in own], default=0)
     if neigh and b < 5:
-        b = max(b, max(rating_band(ord(pos[i]) - 64) for i in neigh) - 1)
+        b = max(b, max([bc[pos[i]] for i in neigh]) - 1)
     return b
+
+
+_POS_ZONE = {}  # weights position -> zone(its FM positions)
 
 
 def pos_band(key, pos):
     """Familiarity band of weights position `key` (None: no ratings, or a position with no mapping)."""
-    return zone_band(pos, *zone(tuple(POS_FM[key]))) if key in POS_FM else None
+    z = _POS_ZONE.get(key)
+    if z is None:
+        if key not in POS_FM:
+            return None
+        z = _POS_ZONE[key] = zone(tuple(POS_FM[key]))
+    return zone_band(pos, *z)
 
 
 def fam_factor(band):
@@ -487,24 +561,47 @@ def read_world(path):
 
 def read_world_uids(path, uids):
     """(attribute names, the rows of read_world(path) whose uid is in `uids`, in file order), without parsing the other 99%: only
-    a line whose first field (the uid, never quoted) is wanted goes through the csv module. For the older files a trend or loan
-    walk looks up a handful of players in. Reads the whole file the usual way if a wanted line ends inside a quoted field."""
+    a line whose first field (the uid, never quoted) is wanted goes through the csv module (the file is unzipped and split as bytes,
+    which is much quicker than decoding every line). For the older files a trend or loan walk looks up a handful of players in.
+    Reads the whole file the usual way if a wanted line ends inside a quoted field."""
     import gzip
-    uids = set(uids)
-    with gzip.open(path, "rt", newline="", encoding="utf-8") as f:
-        header = next(csv.reader([f.readline()]))
-        if header and header[0] == "uid":
-            rows = []
-            for line in f:
-                if line[:line.find(",")] in uids:
-                    row = next(csv.reader([line]), [])
-                    if len(row) != len(header) or line.count('"') % 2:
-                        break  # a line break inside a name: let the csv module read the whole file
-                    rows.append(dict(zip(header, row)))
-            else:
-                return [k for k in header if k not in WORLD_META], rows
+    wanted = {u.encode() for u in uids}
+    with open(path, "rb") as f:
+        data = gzip.decompress(f.read())
+    lines = data.split(b"\n")
+    del data
+    header = next(csv.reader([lines[0].decode("utf-8")]), [])
+    if header and header[0] == "uid":
+        rows = []
+        for line in lines:
+            if line[:line.find(b",")] in wanted:
+                text = line.decode("utf-8")
+                row = next(csv.reader([text]), [])
+                if len(row) != len(header) or text.count('"') % 2:
+                    break  # a line break inside a name: let the csv module read the whole file
+                rows.append(dict(zip(header, row)))
+        else:
+            return [k for k in header if k not in WORLD_META], rows
     attrs, rows = read_world.__wrapped__(path)
     return attrs, [r for r in rows if r["uid"] in uids]
+
+
+_UID_ROWS = {}  # world file -> (name, size, mtime) key, the uids read, the rows read (file order): older files are read once per build
+_UID_HINT = set()  # uids the development page will ask older files about (the club's players, its loans out): read together with the first ask
+
+
+def read_world_uids_shared(path, uids):
+    """read_world_uids, but a file is read once per build for everything asked: the first read also takes _UID_HINT's uids, later asks
+    about uids already covered answer from the saved rows (only those, not whole files: the older files stay out of memory)."""
+    st = path.stat()
+    key = (path.name, st.st_size, st.st_mtime_ns)
+    hit = _UID_ROWS.get(path)
+    uids = set(uids)
+    if hit is None or hit[0] != key or not uids <= hit[1]:
+        covered = uids | _UID_HINT | (hit[1] if hit is not None and hit[0] == key else set())
+        attrs, rows = read_world_uids(path, covered)
+        hit = _UID_ROWS[path] = (key, covered, attrs, rows)
+    return hit[2], [r for r in hit[3] if r["uid"] in uids]
 
 
 class _Letters(dict):
@@ -515,6 +612,16 @@ class _Letters(dict):
 
 
 LETTERS = _Letters({"": "-"})
+
+
+class _Ints(dict):
+    """An attribute's CSV text -> its int, looked up (faster than int() on 100k rows of 45 attributes)."""
+    def __missing__(self, text):
+        self[text] = n = int(text)
+        return n
+
+
+INTS = _Ints()
 
 
 def attr_string(row, attrs):
@@ -708,13 +815,24 @@ def wage_fit(path):
     return {"beta": beta, "r2": 1 - sse / sst, "rmse": (sse / len(ys)) ** 0.5, "n": len(ys)}
 
 
+_WAGE_EST = {}  # id(fit) -> (fit, {(ca, rep, age, my_rep): estimate})
+
+
 def wage_estimate(fit, r, my_rep):
     """What a player would ask a club of reputation my_rep (€ a week, FM's rounding): the fit's median for his ability, reputation
     and age. None without a fit or those."""
     if not fit or not my_rep or not r.get("ca") or not r["age"]:
         return None
-    x = wage_x(int(r["ca"]), int(r["rep"] or 0), my_rep, int(r["age"]))
-    return fm_round(math.exp(sum(c * v for c, v in zip(fit["beta"], x))), WAGE_STEPS)
+    key = (r["ca"], r["rep"], r["age"], my_rep)  # players share abilities, reputations and ages: ~10k distinct against ~125k asks
+    memo = _WAGE_EST.get(id(fit))
+    if memo is None or memo[0] is not fit:
+        _WAGE_EST.clear()
+        memo = _WAGE_EST[id(fit)] = (fit, {})
+    est = memo[1].get(key)
+    if est is None:
+        x = wage_x(int(r["ca"]), int(r["rep"] or 0), my_rep, int(r["age"]))
+        est = memo[1][key] = fm_round(math.exp(sum(c * v for c, v in zip(fit["beta"], x))), WAGE_STEPS)
+    return est
 
 
 def warnings(r):
@@ -925,6 +1043,21 @@ def xi_page(save_dir, w, cfg, managed):
         slots.append({**s, "wl": list(wt.items()), "tot": sum(wt.values()), "keeper": s["score"] == "GK",
                       "fmi": [FM_POSITIONS.index(p) for p in s.get("fm", [])], "zone": zone(tuple(s.get("fm", [])))})
 
+    allk = sorted({a for sl in slots for a, _ in sl["wl"]})
+    getall = itemgetter(*allk) if len(allk) > 1 else (lambda r: (r[allk[0]],))
+    kpos = {a: i for i, a in enumerate(allk)}
+    for sl in slots:  # the slot's attributes picked out of a row's ints (ivec), and their weights in the same order
+        ix = [kpos[a] for a, _ in sl["wl"]]
+        sl["get"] = itemgetter(*ix) if len(ix) > 1 else (lambda v, i=ix[0]: (v[i],))
+        sl["ws"] = [x for _, x in sl["wl"]]
+    ivecs = {}  # id(row) -> its slot attributes as ints (None where he has no value), worked out once however many slot groups ask
+
+    def ivec(r):
+        v = ivecs.get(id(r))
+        if v is None:
+            v = ivecs[id(r)] = tuple([int(x) if x else None for x in getall(r)])
+        return v
+
     def band(r, slot):  # his familiarity band with the slot (None: the slot has no FM positions, or he has no ratings)
         return zone_band(r.get("positions"), *slot["zone"]) if slot["fmi"] else None
 
@@ -1025,12 +1158,11 @@ def xi_page(save_dir, w, cfg, managed):
             if fmi:  # candidates need ratings, and to be unconvincing or better there (FAMILIARITY: scored at its factor)
                 if rating is None or (f := FAMILIARITY.get(zone_band(rating, own, neigh))) is None:
                     continue
-            s = 0
-            for a, x in slot["wl"]:
-                if not (v := r[a]):
-                    break
-                s += int(v) * x
-            else:
+            vals = slot["get"](ivec(r))
+            if None not in vals:  # an attribute he has no value for: not a candidate
+                s = 0
+                for v, x in zip(vals, slot["ws"]):  # a plain running sum, not sum(): the same floats as before
+                    s += v * x
                 s = s / slot["tot"] * f
                 if weakest is None or s >= weakest + XI_MIN_GAIN:
                     p = persuadable(r, my_rep, home)
@@ -1060,12 +1192,11 @@ def xi_page(save_dir, w, cfg, managed):
                 f = 1.0
                 if slot["fmi"] and (rating is None or (f := FAMILIARITY.get(zone_band(rating, *slot["zone"]))) is None):
                     continue
-                t = 0
-                for a, x in slot["wl"]:
-                    if not (v := r[a]):
-                        break
-                    t += int(v) * x
-                else:
+                vals = slot["get"](ivec(r))
+                if None not in vals:
+                    t = 0
+                    for v, x in zip(vals, slot["ws"]):
+                        t += v * x
                     t = t / slot["tot"] * f
                     if best is None or t > best[0]:
                         best = (t, label, slot)
@@ -1102,14 +1233,16 @@ def world_charts(save_dir, w, managed):
         return None
     attrs, rows = read_world(files[-1])
     leagues = set(load_toml(DIVISIONS)["divisions"].values())
+    pick = itemgetter(*attrs) if len(attrs) > 1 else (lambda r: (r[attrs[0]],))
+    gk_groups = {"GK": w["gk"]}  # one dict for every keeper: weighted() keeps its working per groups dict
     out = []
     for r in rows:
         squad = r["club"] == managed
         if not squad and r["div"] not in leagues:
             continue
-        a = {k: int(r[k]) for k in attrs if r[k]}
+        a = {k: INTS[v] for k, v in zip(attrs, pick(r)) if v}
         keeper = bool(r["keeper"])
-        scores = weighted(a, {"GK": w["gk"]} if keeper else w["outfield"])
+        scores = weighted(a, gk_groups if keeper else w["outfield"])
         if not scores:
             continue
         out.append({"name": r["name"], "club": r["club"], "division": r["div"], "age": int(r["age"]), "squad": squad, "ref": False,
@@ -1467,19 +1600,27 @@ def staff_signings(save_dir, cfg, w, club_staff, managed):
         return []
     import gzip
     with gzip.open(files[-1], "rt", newline="", encoding="utf-8") as f:
-        rows = list(csv.DictReader(f))
+        reader = csv.reader(f)  # plain rows: a dict is built only for the few that make a list
+        header = next(reader, [])
+        rows = [row for row in reader if row]
+    ix = {k: i for i, k in enumerate(header)}
+    i_status, i_club, i_job, i_wage = ix["status"], ix["club"], ix["job"], ix["wage"]
+    cols = [(k, i) for i, k in enumerate(header) if k not in ("job", "club", "name", "nat", "status")]
     wages, game = cfg.get("wage_budget"), files[-1].name[:10]
     best = {role: max(((r[role], r["name"]) for r in club_staff if r.get(role) is not None), default=None) for role in roles}
     top = {role: [] for role in roles}
-    for r in rows:
-        if r["status"] not in ("employed", "free_agent") or r["club"] == managed or r["job"].lower() in STAFF_BOARD:
+    for row in rows:
+        if row[i_status] not in ("employed", "free_agent") or row[i_club] == managed or row[i_job].lower() in STAFF_BOARD:
             continue
-        wage = int(r["wage"]) if r["wage"] else 0
+        wage = int(row[i_wage]) if row[i_wage] else 0
         if wages is not None and wage > wages:
             continue
-        attrs = {k: words[v] for k, v in r.items() if v in words and k not in ("job", "club", "name", "nat", "status")}
+        attrs = {k: words[row[i]] for k, i in cols if row[i] in words}
+        r = None
         for role, score in weighted(attrs, roles).items():
             if best[role] is None or score > best[role][0]:
+                if r is None:
+                    r = dict(zip(header, row))
                 top[role].append((score, r, wage))
     out = []
     for role, found in top.items():
@@ -2179,7 +2320,7 @@ def loan_tiles(save_dir, managed, youth):
     for i in range(len(files) - 2, -1, -1):  # newest to oldest: walk back while he's still on the same loan
         if not pending:
             break
-        here = {r["uid"]: r for r in read_world_uids(files[i], pending)[1]}  # not cached: only the latest file stays in memory
+        here = {r["uid"]: r for r in read_world_uids_shared(files[i], pending)[1]}  # the rows asked for stay, never a whole file: only the latest file stays in memory
         for uid, club in list(pending.items()):
             o = here.get(uid)
             if o is not None and o.get("loan_from") == managed and o.get("club") == club:
@@ -2295,7 +2436,7 @@ def _trend_rows(save_dir, w, managed, squad):
                          "cdays": (datetime.date.fromisoformat(r["contract_end"]) - now).days if r.get("contract_end") else None,
                          "_pos": r.get("positions") or None, "_a": a}
     for ref, k in refs.items():
-        attrs_old, old = read_world_uids(ref, uids)
+        attrs_old, old = read_world_uids_shared(ref, uids)
         for r in old:
             o = out.get(r["uid"])
             if o is None:
@@ -2311,7 +2452,7 @@ def _trend_rows(save_dir, w, managed, squad):
     for k, ca_ref in ca_refs.items():  # the window's file has no CA: CA from the oldest later file that has
         if ca_ref is None or ca_ref in refs:
             continue
-        for r in read_world_uids(ca_ref, uids)[1]:
+        for r in read_world_uids_shared(ca_ref, uids)[1]:
             o = out.get(r["uid"])
             if o is not None and o.get(k) and r.get("ca") and o["ca"] is not None:
                 o[k]["ca"] = o["ca"] - int(r["ca"])
@@ -2380,6 +2521,11 @@ def development_page(save_dir, w, cfg, managed, xi, squad=()):
     """The development page's tiles: the youth pathway tile (from xi_page's output `xi`), then loans, trends, declines.
     `squad` = the managed club's rows (build()'s signed_up)."""
     youth = next((t for t in xi if t.get("youth")), None)
+    _UID_ROWS.clear()
+    files = world_files(save_dir)
+    _UID_HINT.clear()
+    if files:  # the club's players and its loans out: every older file is then read once for the loan walk and the trends together
+        _UID_HINT.update(r["uid"] for r in read_world(files[-1])[1] if r["club"] == managed or r.get("loan_from") == managed)
     return [*([youth] if youth else []), *loan_tiles(save_dir, managed, youth), *trend_tiles(save_dir, w, managed, squad),
             *decline_tiles(save_dir, w, managed, squad)]
 
