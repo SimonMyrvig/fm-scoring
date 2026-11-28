@@ -68,7 +68,7 @@ XI_IN_POSSESSION = 2 / 3  # of that, the in-possession role's share when a slot 
 def weighted(attrs, groups):
     """Each group's Σ(attribute × weight) / Σ(weights), for the groups whose attributes are all known."""
     return {key: sum(attrs[a] * x for a, x in w.items()) / sum(w.values())
-            for key, w in groups.items() if all(a in attrs for a in w)}
+            for key, w in groups.items() if w.keys() <= attrs.keys()}
 
 
 def role_weights(w, pos, roles):
@@ -239,6 +239,11 @@ def zone(fm):
 
 def zone_band(pos, own, neigh):
     """The best band over FM position indexes `own`, and `neigh` one band lower; None with no ratings."""
+    return _zone_band(pos, tuple(own), tuple(neigh))
+
+
+@functools.lru_cache(maxsize=None)  # a few thousand distinct (ratings string, zone) pairs against ~1M calls on a build
+def _zone_band(pos, own, neigh):
     if not pos or len(pos) < len(FM_POSITIONS):
         return None
     b = max((rating_band(ord(pos[i]) - 64) for i in own), default=0)
@@ -429,6 +434,28 @@ def read_world(path):
             return [k for k in header if k not in WORLD_META], [dict(zip(header, row)) for row in reader]
     finally:
         gc.enable()
+
+
+def read_world_uids(path, uids):
+    """(attribute names, the rows of read_world(path) whose uid is in `uids`, in file order), without parsing the other 99%: only
+    a line whose first field (the uid, never quoted) is wanted goes through the csv module. For the older files a trend or loan
+    walk looks up a handful of players in. Reads the whole file the usual way if a wanted line ends inside a quoted field."""
+    import gzip
+    uids = set(uids)
+    with gzip.open(path, "rt", newline="", encoding="utf-8") as f:
+        header = next(csv.reader([f.readline()]))
+        if header and header[0] == "uid":
+            rows = []
+            for line in f:
+                if line[:line.find(",")] in uids:
+                    row = next(csv.reader([line]), [])
+                    if len(row) != len(header) or line.count('"') % 2:
+                        break  # a line break inside a name: let the csv module read the whole file
+                    rows.append(dict(zip(header, row)))
+            else:
+                return [k for k in header if k not in WORLD_META], rows
+    attrs, rows = read_world.__wrapped__(path)
+    return attrs, [r for r in rows if r["uid"] in uids]
 
 
 class _Letters(dict):
@@ -1103,8 +1130,9 @@ def write_world_history(save, out):
     for n, shard in enumerate(shards):
         (folder / f"{n}.js").write_text(f"HISTORY({n},{json.dumps(shard, ensure_ascii=False, separators=(',', ':'))});", encoding="utf-8")
     with gzip.open(folder / "cache.json.gz", "wt", encoding="utf-8", compresslevel=3) as f:
-        json.dump({"v": HISTORY_VERSION, "files": [[p.name, (st := p.stat()).st_size, st.st_mtime_ns] for p in files], "names": names, "hist": hist},
-                  f, ensure_ascii=False, separators=(",", ":"))
+        # json.dumps (the C encoder, one pass) not json.dump (which streams 6M small chunks through the Python one): 5x faster, same text
+        f.write(json.dumps({"v": HISTORY_VERSION, "files": [[p.name, (st := p.stat()).st_size, st.st_mtime_ns] for p in files], "names": names,
+                            "hist": hist}, ensure_ascii=False, separators=(",", ":")))
     stamp_file.write_text(stamp, encoding="utf-8")
     print(f"history: {len(files) - done} of {len(files)} world files read, {time.perf_counter() - t0:.1f}s")
 
@@ -1701,7 +1729,7 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
         pool = pools.get(s["year"], {})
         wf = season_world(s["year"])
         perf_src[s["year"]] = wf.name[:10] if wf else None
-        y_attrs, y_rows = (read_world(wf) if wf == files[-1] else read_world.__wrapped__(wf)) if wf else ([], [])
+        y_attrs, y_rows = ([], []) if not wf else read_world(wf) if wf == files[-1] else read_world_uids(wf, pool)  # an older file: only this season's players
         y_uid = by_uid if wf == files[-1] else {r["uid"]: r for r in y_rows}
         pts = [(best_score(y_uid[u], y_attrs), a["rating"], bool(y_uid[u]["keeper"])) for u, a in pool.items()
                if u in y_uid and a["rating"] and (a["minutes"] or 0) >= TACTICS_RELIABLE]
@@ -1874,8 +1902,7 @@ def loan_tiles(save_dir, managed, youth):
     for i in range(len(files) - 2, -1, -1):  # newest to oldest: walk back while he's still on the same loan
         if not pending:
             break
-        old = read_world.__wrapped__(files[i])[1]  # not cached: only the latest file stays in memory
-        here = {r["uid"]: r for r in old if r["uid"] in pending}
+        here = {r["uid"]: r for r in read_world_uids(files[i], pending)[1]}  # not cached: only the latest file stays in memory
         for uid, club in list(pending.items()):
             o = here.get(uid)
             if o is not None and o.get("loan_from") == managed and o.get("club") == club:
@@ -1991,9 +2018,9 @@ def _trend_rows(save_dir, w, managed, squad):
                          "cdays": (datetime.date.fromisoformat(r["contract_end"]) - now).days if r.get("contract_end") else None,
                          "_pos": r.get("positions") or None, "_a": a}
     for ref, k in refs.items():
-        attrs_old, old = read_world(ref) if ref == files[-1] else read_world.__wrapped__(ref)  # older files aren't kept in the cache
+        attrs_old, old = read_world_uids(ref, uids)
         for r in old:
-            o = out.get(r["uid"]) if r["uid"] in uids else None
+            o = out.get(r["uid"])
             if o is None:
                 continue
             ca, _, s, a = scored(r, attrs_old, o["_pos"])  # his current positions, so only attributes move the score
@@ -2007,8 +2034,8 @@ def _trend_rows(save_dir, w, managed, squad):
     for k, ca_ref in ca_refs.items():  # the window's file has no CA: CA from the oldest later file that has
         if ca_ref is None or ca_ref in refs:
             continue
-        for r in read_world.__wrapped__(ca_ref)[1]:
-            o = out.get(r["uid"]) if r["uid"] in uids else None
+        for r in read_world_uids(ca_ref, uids)[1]:
+            o = out.get(r["uid"])
             if o is not None and o.get(k) and r.get("ca") and o["ca"] is not None:
                 o[k]["ca"] = o["ca"] - int(r["ca"])
     rows = []
@@ -2808,6 +2835,8 @@ def import_save(save, config, save_file=None, match=True, finance=True):
         if r.returncode:
             raise SystemExit(f"Reading the save failed:\n{r.stderr.strip()[-2000:]}")
         read_secs = time.time() - t0
+        if r.stdout.strip():
+            print(r.stdout.strip())  # fmsave_read's per-task seconds: the slowest one is what the import waits for
         info = json.loads((tmp / "info.json").read_text(encoding="utf-8"))
         club = next((c for c in read_csv(tmp / "managed_clubs.csv") if managed in (c["club_short_name"], c["club_name"])), None)
         if not club:

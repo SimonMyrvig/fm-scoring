@@ -11,6 +11,7 @@ Match data (OUT_DIR/match/) is read only without --no-match, and, with --match-s
 import csv
 import json
 import sys
+import time
 from concurrent.futures import ProcessPoolExecutor
 from datetime import date
 from pathlib import Path
@@ -128,6 +129,14 @@ def task_history(save, out, cur):
             .write_csv(out / "match" / "player_season_history_raw.csv")
 
 
+def timed(fn, *args):
+    """Run one task in its worker process and return (its name, seconds): main() prints them, so the slowest task (the one
+    the whole import waits for) shows."""
+    t0 = time.perf_counter()
+    fn(*args)
+    return (f"{fn.__name__}{':' + ','.join(args[2]) if fn is task_staff else ''}", time.perf_counter() - t0)
+
+
 def main(save, out, *flags):
     csv.field_size_limit(2**30)
     out = Path(out)
@@ -157,17 +166,17 @@ def main(save, out, *flags):
         reused = (d.year if d.month >= 7 else d.year - 1) == cur
     (out / "reused_history.json").write_text(json.dumps(reused), encoding="utf-8")
     with ProcessPoolExecutor(max_workers=8) as ex:
-        jobs = [ex.submit(task_players, save, out), ex.submit(task_stats, save, out),
-                ex.submit(task_staff, save, out, ("staff", "clubs", "nations", "competitions")),
-                ex.submit(task_staff, save, out, ("staff_candidates",)), ex.submit(task_leagues, save, out, match)]
+        jobs = [ex.submit(timed, task_players, save, out), ex.submit(timed, task_stats, save, out),
+                ex.submit(timed, task_staff, save, out, ("staff", "clubs", "nations", "competitions")),
+                ex.submit(timed, task_staff, save, out, ("staff_candidates",)), ex.submit(timed, task_leagues, save, out, match)]
         if finance:
-            jobs.append(ex.submit(task_finance, save, out))
+            jobs.append(ex.submit(timed, task_finance, save, out))
         if match:
-            jobs.append(ex.submit(task_team_stats, save, out))
+            jobs.append(ex.submit(timed, task_team_stats, save, out))
             if not reused:
-                jobs.append(ex.submit(task_history, save, out, cur))
-        for j in jobs:
-            j.result()  # raises what a task raised
+                jobs.append(ex.submit(timed, task_history, save, out, cur))
+        times = [j.result() for j in jobs]  # raises what a task raised
+    print("fmsave tasks (seconds, each opens the save itself): " + ", ".join(f"{n} {t:.0f}" for n, t in times))
 
 
 if __name__ == "__main__":
