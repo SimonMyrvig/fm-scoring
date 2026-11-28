@@ -1,6 +1,6 @@
-# Player scoring weights for FM27, v2: fm27.toml's positions split into FB, CB, 6, wing, 10 and 9 (WB and 8 added since), weighted by hand
+# Player scoring weights for FM27, v2: fm27.toml's positions split into FB, CB, DM, W, AM and ST (WB and CM added since), weighted by hand
 # against harvestgreen22's FM27 attribute test (fm-arena thread 20925); worked out in fm27_positions.xlsx.
-# Needs Balance, Concentration, Agility, Natural Fitness and (FB, wing, 10) Crossing in the screenshot views.
+# Needs Balance, Concentration, Agility, Natural Fitness and (FB, W, AM) Crossing in the screenshot views.
 # Score = sum(attribute * weight) / sum(weights). Attributes not listed count as 0.
 
 [outfield.FB]
@@ -56,7 +56,7 @@ Stamina = 1
 Strength = 3
 Tackling = 1
 
-[outfield.6]
+[outfield.DM]
 Acceleration = 5
 Agility = 1
 Anticipation = 2
@@ -74,8 +74,8 @@ Strength = 1
 Teamwork = 1
 "Work Rate" = 3
 
-# New, unvalidated: a box-to-box central midfielder between 6 and 10 (more Passing, Decisions, Off The Ball, Tackling than 6)
-[outfield.8]
+# New, unvalidated: a box-to-box central midfielder between DM and AM (more Passing, Decisions, Off The Ball, Tackling than DM)
+[outfield.CM]
 Acceleration = 5
 Agility = 1
 Anticipation = 2
@@ -95,7 +95,7 @@ Tackling = 1
 Teamwork = 1
 "Work Rate" = 3
 
-[outfield.wing]
+[outfield.W]
 Acceleration = 5
 Agility = 1
 Anticipation = 2
@@ -113,7 +113,7 @@ Stamina = 2
 Strength = 1
 "Work Rate" = 2
 
-[outfield.10]
+[outfield.AM]
 Acceleration = 5
 Agility = 1
 Anticipation = 3
@@ -132,7 +132,7 @@ Stamina = 3
 Strength = 1
 "Work Rate" = 2
 
-[outfield.9]
+[outfield.ST]
 Acceleration = 5
 Agility = 1
 Anticipation = 3
@@ -222,7 +222,7 @@ Finishing = 0
 Stamina = 2
 "Work Rate" = 2
 
-[curve_scores.hgOther]  # FB, 6, wing, 10: running, less in the air
+[curve_scores.hgOther]  # FB, DM, W, AM: running, less in the air
 "Jumping Reach" = 2
 
 # %win (column after the positions; outfield only): harvestgreen22's FM27 test as it stands, no flattening.
@@ -294,7 +294,7 @@ Unsuited = 2
 # Each staff role's full name, shown beside its short label (the [staff.<label>] tables below)
 [staff_names]
 Mgr = "Manager"
-AM = "Assistant Manager"
+AsstMgr = "Assistant Manager"
 HoYD = "Head of Youth Development"
 AttTct = "Coach: Attacking Tactical"
 AttTec = "Coach: Attacking Technical"
@@ -325,7 +325,7 @@ Tactical = 3
 Technical = 3
 "Working With Youngsters" = 1
 
-[staff.AM]  # Assistant Manager
+[staff.AsstMgr]  # Assistant Manager
 "Judging Player Ability" = 4
 Motivating = 4
 "People Management" = 4

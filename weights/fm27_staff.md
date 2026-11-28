@@ -62,7 +62,7 @@ Where the weights still disagree with FM27's key attributes (candidates to amend
 From the hover popups on FM27's Set Coach Assignments screen (9/4/2029). **Share of position weight** is how much of
 `weights/fm27.toml` each group's player attributes make up, per position (GK: of the `[gk]` weights).
 
-| Coaching group | Player attributes trained | CB | WB/6 | 10 | 9 | Avg |
+| Coaching group | Player attributes trained | CB | WB/DM | AM | ST | Avg |
 |---|---|---|---|---|---|---|
 | Fitness | Acceleration, Agility, Balance, Jumping Reach, Natural Fitness, Pace, Stamina, Strength, Work Rate | 50% | 51% | 36% | 47% | **46%** |
 | Possession Technical | Dribbling, First Touch, Heading, Passing, Technique | 19% | 18% | 27% | 14% | **20%** |

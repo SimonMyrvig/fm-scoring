@@ -55,6 +55,30 @@ def load_toml(path):
     return tomllib.loads(path.read_text(encoding="utf-8"))
 
 
+# Position names used to be numbers and a word ("6", "wing"); files that still use them keep working: renamed as they're read
+POS_ALIAS = {"6": "DM", "8": "CM", "10": "AM", "9": "ST", "wing": "W", "WB/6": "WB/DM"}
+STAFF_ALIAS = {"AM": "AsstMgr"}  # the Assistant Manager's label clashed with the attacking midfielder's
+
+
+def load_weights(name):
+    """weights/<name>.toml with old position names renamed (POS_ALIAS) and the staff role AM renamed (STAFF_ALIAS), order kept."""
+    w = load_toml(ROOT / "weights" / f"{name}.toml")
+    if "outfield" in w:
+        w["outfield"] = {POS_ALIAS.get(k, k): v for k, v in w["outfield"].items()}
+    for table in ("staff", "staff_names"):
+        if table in w:
+            w[table] = {STAFF_ALIAS.get(k, k): v for k, v in w[table].items()}
+    return w
+
+
+def load_save_toml(path):
+    """A save.toml with old position names in its xi slots' `score` renamed (POS_ALIAS)."""
+    cfg = load_toml(path)
+    if cfg.get("xi"):
+        cfg["xi"] = [{**x, "score": POS_ALIAS.get(x["score"], x["score"])} if "score" in x else x for x in cfg["xi"]]
+    return cfg
+
+
 def money(text):
     """'£1.5K p/w' -> 1500.0, '€2.1M' -> 2100000.0; None for N/A or blank. Any currency symbol."""
     m = re.match(r"\D*?([\d.]+)\s*([KMB]?)", text.strip(), re.I)
@@ -216,8 +240,8 @@ BAND_NAMES = {5: "natural", 4: "accomplished", 3: "competent", 2: "unconvincing"
 FAMILIARITY = {5: 1.0, 4: 1.0, 3: 0.97, 2: 0.93}
 # Which FM positions (zones) a weights position takes (keep in step with template.html's POS_FM / FM_NEIGH): its own, at their band,
 # plus each one's neighbours in FM_NEIGH, one band lower (a natural MC counts as accomplished at DM). Positions: FM_POSITIONS' letters.
-POS_FM = {"GK": ["gk"], "CB": ["dc", "sw"], "FB": ["dl", "dr", "wbl", "wbr"], "WB": ["wbl", "wbr", "dl", "dr"], "6": ["dm"], "8": ["mc"],
-          "wing": ["ml", "mr", "aml", "amr"], "10": ["amc"], "9": ["stc"]}
+POS_FM = {"GK": ["gk"], "CB": ["dc", "sw"], "FB": ["dl", "dr", "wbl", "wbr"], "WB": ["wbl", "wbr", "dl", "dr"], "DM": ["dm"], "CM": ["mc"],
+          "W": ["ml", "mr", "aml", "amr"], "AM": ["amc"], "ST": ["stc"]}
 FM_NEIGH = {"dm": ["mc"], "mc": ["dm", "amc"], "amc": ["mc"], "stc": ["amc"]}
 
 
@@ -301,8 +325,8 @@ def set_best(r, w):
         o.update(best=best, score=s, vsAge=s / bench, bestOff=off)
 
 
-POS_TITLES = {"GK": "goalkeeper", "FB": "full-back", "WB": "wing-back", "CB": "centre-back", "6": "defensive midfielder", "8": "central midfielder",
-              "wing": "winger", "10": "attacking midfielder", "9": "striker", "WB/6": "wing-back / defensive midfielder"}  # column tooltips
+POS_TITLES = {"GK": "goalkeeper", "FB": "full-back", "WB": "wing-back", "CB": "centre-back", "DM": "defensive midfielder", "CM": "central midfielder",
+              "W": "winger", "AM": "attacking midfielder", "ST": "striker", "WB/DM": "wing-back / defensive midfielder"}  # column tooltips
 
 
 def player_cols(w, with_club, with_rating=None, with_ability=False):
@@ -589,11 +613,9 @@ def world_page(save_dir, w, managed, xi=None):
                        {"key": "pa", "label": "PA", "num": True, "title": "potential ability, FM's 1–200"},
                        {"key": "potGap", "label": "Pot gap", "num": True, "title": "PA minus CA: room left to grow"}]
     # Default view for people: the rest ("more": Left, the score at each position, GKpts, Pot gap, Nat) shows with the page's "all columns" (v)
-    plain = {"6": "DM (6)", "8": "CM (8)", "10": "AM (10)", "9": "ST (9)", "wing": "Wing"}
     for c in cols:
         if c.get("fmt") == "f1" or c["key"] in ("left", "pts", "potGap", "nat"):
             c["more"] = True
-            c["label"] = plain.get(c["label"], c["label"])
     at = next(i for i, c in enumerate(cols) if c["key"] == "best") + 1
     cols.insert(at, {"key": "score", "label": "Score", "num": True, "fmt": "score", "title": "the best position's score, on FM's 1–20 scale"})
     return cols, data
@@ -1060,7 +1082,7 @@ def world_charts(save_dir, w, managed):
             "division": max(set(mine), key=mine.count) if mine else None}
 
 
-HISTORY_VERSION = "4"  # bump when write_world_history's output (or attr_string's) changes: it's part of the stamp
+HISTORY_VERSION = "5"  # bump when write_world_history's output (or attr_string's) changes: it's part of the stamp
 
 
 def _history_cache_load(folder, files):
@@ -1387,13 +1409,13 @@ PLAYER_STATS = {
     "ga": ("Goals allowed", "Goals conceded per 90 while in goal. Lower is better", "lo", 2), "sv": ("Save %", "Shots on target saved, %", "hi", 1),
 }
 PLAYER_GROUPS = {"GK": ["xgp", "sv", "ga"], "CB": ["clr", "int", "hdr", "prog", "tkl"], "FB": ["cross", "kp", "prog", "drb"],
-                 "6": ["int", "tkl", "prog", "pass"], "8": ["prog", "kp", "tkl", "won"], "wing": ["shots", "xg", "drb", "kp", "xa"],
-                 "10": ["kp", "xa", "xg", "prog", "drb"], "9": ["gls", "xg", "xa", "kp", "hdr"]}
-GROUP_NAMES = {"GK": "Goalkeepers", "CB": "Centre-backs", "FB": "Full-backs and wing-backs", "6": "Defensive midfielders", "8": "Central midfielders",
-               "wing": "Wingers and inside forwards", "10": "Attacking midfielders", "9": "Strikers"}
-SLOT_GROUP = {"GK": "GK", "CB": "CB", "FB": "FB", "WB": "FB", "6": "6", "8": "8", "wing": "wing", "10": "10", "9": "9"}  # the XI's score position -> group
-FM_GROUP = {"gk": "GK", "dc": "CB", "sw": "CB", "dl": "FB", "dr": "FB", "wbl": "FB", "wbr": "FB", "dm": "6", "mc": "8", "ml": "wing", "mr": "wing",
-            "aml": "wing", "amr": "wing", "amc": "10", "stc": "9"}  # a player's group = where FM rates them highest
+                 "DM": ["int", "tkl", "prog", "pass"], "CM": ["prog", "kp", "tkl", "won"], "W": ["shots", "xg", "drb", "kp", "xa"],
+                 "AM": ["kp", "xa", "xg", "prog", "drb"], "ST": ["gls", "xg", "xa", "kp", "hdr"]}
+GROUP_NAMES = {"GK": "Goalkeepers", "CB": "Centre-backs", "FB": "Full-backs and wing-backs", "DM": "Defensive midfielders", "CM": "Central midfielders",
+               "W": "Wingers and inside forwards", "AM": "Attacking midfielders", "ST": "Strikers"}
+SLOT_GROUP = {"GK": "GK", "CB": "CB", "FB": "FB", "WB": "FB", "DM": "DM", "CM": "CM", "W": "W", "AM": "AM", "ST": "ST"}  # the XI's score position -> group
+FM_GROUP = {"gk": "GK", "dc": "CB", "sw": "CB", "dl": "FB", "dr": "FB", "wbl": "FB", "wbr": "FB", "dm": "DM", "mc": "CM", "ml": "W", "mr": "W",
+            "aml": "W", "amr": "W", "amc": "AM", "stc": "ST"}  # a player's group = where FM rates them highest
 SUM_COLS = ["minutes", "starts", "goals", "assists", "expected_goals", "expected_assists", "shots", "key_passes", "progressive_passes",
             "crosses_completed", "dribbles", "tackles_completed", "interceptions", "possession_won", "clearances", "headers_won",
             "expected_goals_prevented", "passes_attempted", "passes_completed", "goals_allowed", "shots_on_target_faced"]
@@ -2298,8 +2320,8 @@ def build(save):
     save_dir = ROOT / "saves" / save
     if not (save_dir / "save.toml").exists():
         raise SystemExit(f"No saves/{save}/save.toml: run `python3 score.py init` to set up a save")
-    cfg = load_toml(save_dir / "save.toml")
-    w = load_toml(ROOT / "weights" / f"{cfg['weights']}.toml")
+    cfg = load_save_toml(save_dir / "save.toml")
+    w = load_weights(cfg["weights"])
     managed = cfg["managed_club"]
 
     players, obs_files = load_players(save_dir / "obs", cfg.get("aliases"))
@@ -2436,7 +2458,7 @@ def write_pages(save, config, cfg, pages, extras=None):
                   "gameDate": max(dates, default=None), "shards": WORLD_SHARDS})  # the latest game date: the history overlay's "years ago"
     theme = (ROOT / "theme.css").read_text(encoding="utf-8")
     sort_js = "<script>\n" + (ROOT / "sort.js").read_text(encoding="utf-8") + "</script>"  # click-a-header sorting, every page
-    w = load_toml(ROOT / "weights" / f"{cfg['weights']}.toml")
+    w = load_weights(cfg["weights"])
     weights = dumps({"GK": w["gk"], **w["outfield"], **w.get("staff", {})})  # for the history overlay
     win = dumps({a: [round(curve_value(pts, x), 2) for x in range(1, 19)]  # %win by level 1–18: the overlay's breakdown
                       for a, pts in w.get("win", {}).items()})
@@ -2809,7 +2831,7 @@ def import_save(save, config, save_file=None, match=True, finance=True):
     import shutil
     import tempfile
     save_dir = ROOT / "saves" / save
-    cfg = load_toml(save_dir / "save.toml")
+    cfg = load_save_toml(save_dir / "save.toml")
     path = Path(save_file or cfg.get("save_file") or "").expanduser()
     if not (save_file or cfg.get("save_file")):
         raise SystemExit(f'saves/{save}/save.toml has no save_file: add save_file = "<path to the .fm file>", or pass --file')
@@ -2820,7 +2842,7 @@ def import_save(save, config, save_file=None, match=True, finance=True):
         raise SystemExit("Reading the save needs uv (https://docs.astral.sh/uv/), or a Python 3.12+ with fmsave installed "
                          '(`pip install fmsave`) named in config.toml: fmsave_python = "<command>"')
     managed, currency, rate = cfg["managed_club"], config.get("currency", "£"), float(config.get("money_rate", 1))
-    words = load_toml(ROOT / "weights" / f"{cfg['weights']}.toml").get("staff_words", {})
+    words = load_weights(cfg["weights"]).get("staff_words", {})
 
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
@@ -2954,7 +2976,7 @@ def import_save(save, config, save_file=None, match=True, finance=True):
 def watch(save, config, args):
     """Poll the save file every 10 s; when it changes and then stays the same for 10 s (FM has finished saving), import and rebuild."""
     sys.stdout.reconfigure(line_buffering=True)  # show each message as it happens, even into a pipe
-    cfg = load_toml(ROOT / "saves" / save / "save.toml")
+    cfg = load_save_toml(ROOT / "saves" / save / "save.toml")
     path = Path(args.file or cfg.get("save_file") or "").expanduser()
     if not (args.file or cfg.get("save_file")) or not path.is_file():
         raise SystemExit(f"Can't find the save file ({path}). Set save_file in saves/{save}/save.toml, or pass --file.")
