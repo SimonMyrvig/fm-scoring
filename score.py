@@ -18,11 +18,13 @@ import csv
 import datetime
 import functools
 import gzip
+import hashlib
 import heapq
 import html
 import itertools
 import json
 import math
+import os
 import platform
 import re
 import subprocess
@@ -30,6 +32,7 @@ import sys
 import time
 import tomllib
 import webbrowser
+import zlib
 from collections import Counter
 from operator import itemgetter, mul
 from pathlib import Path
@@ -443,6 +446,25 @@ def charts(rows, squad, w, cfg):
 # --- the players page from the save: every player in the game ---
 
 WORLD_SHARDS = 128  # the history overlay loads one of these files (players whose uid % 128 = n) when it opens
+
+
+_FP_MEMO = {}
+
+
+def file_fp(path):
+    """[name, size, crc32 of the content] of a file: what a stamp or cache keys a world file on. Not the mtime: out/ and saves/ sync
+    between computers (OneDrive), which rewrite mtimes, so the same file would never match. Remembered for the run per (path, size, mtime)."""
+    path = Path(path)
+    st = path.stat()
+    k = (str(path), st.st_size, st.st_mtime_ns)
+    fp = _FP_MEMO.get(k)
+    if fp is None:
+        crc = 0
+        with open(path, "rb") as f:
+            while chunk := f.read(1 << 22):
+                crc = zlib.crc32(chunk, crc)
+        fp = _FP_MEMO[k] = [path.name, st.st_size, crc]
+    return fp
 
 
 def world_files(save_dir):
@@ -1110,7 +1132,7 @@ def _history_cache_load(folder, files):
             c = json.load(f)
     except (OSError, EOFError, ValueError, KeyError):  # a half-synced cache from OneDrive: rebuild it
         return None
-    cur = [[f.name, (st := f.stat()).st_size, st.st_mtime_ns] for f in files]
+    cur = [file_fp(f) for f in files]
     if c.get("v") != HISTORY_VERSION or not c.get("files") or c["files"] != cur[:len(c["files"])]:
         return None
     return len(c["files"]), c["names"], c["hist"]
@@ -1119,7 +1141,7 @@ def _history_cache_load(folder, files):
 def write_world_history(save, out):
     """out/<save>/history/<n>.js: each player's snapshots from the world files (only where something changed, plus his latest),
     for the history overlay, split into WORLD_SHARDS files so opening one player loads a small file (a file:// page can load
-    scripts, not fetch files). Skipped when history/.stamp (every world file's name, size and mtime, HISTORY_VERSION, WORLD_SHARDS)
+    scripts, not fetch files). Skipped when history/.stamp (every world file's name, size and content checksum, HISTORY_VERSION, WORLD_SHARDS)
     matches and every shard is there. history/cache.json.gz holds the per-uid history ({uid: [kept snapshots, latest if not the last kept]})
     with the files it covers: when those are an unchanged prefix of the world files, only the newer ones are read."""
     t0 = time.perf_counter()
@@ -1127,7 +1149,7 @@ def write_world_history(save, out):
     folder = out / "history"
     if not files:
         return
-    stamp = json.dumps([HISTORY_VERSION, WORLD_SHARDS, *[[f.name, (st := f.stat()).st_size, st.st_mtime_ns] for f in files]])
+    stamp = json.dumps([HISTORY_VERSION, WORLD_SHARDS, *[file_fp(f) for f in files]])
     stamp_file = folder / ".stamp"
     try:
         if stamp_file.read_text(encoding="utf-8") == stamp and all((folder / f"{n}.js").exists() for n in range(WORLD_SHARDS)):
@@ -1171,7 +1193,7 @@ def write_world_history(save, out):
         (folder / f"{n}.js").write_text(f"HISTORY({n},{json.dumps(shard, ensure_ascii=False, separators=(',', ':'))});", encoding="utf-8")
     with gzip.open(folder / "cache.json.gz", "wt", encoding="utf-8", compresslevel=3) as f:
         # json.dumps (the C encoder, one pass) not json.dump (which streams 6M small chunks through the Python one): 5x faster, same text
-        f.write(json.dumps({"v": HISTORY_VERSION, "files": [[p.name, (st := p.stat()).st_size, st.st_mtime_ns] for p in files], "names": names,
+        f.write(json.dumps({"v": HISTORY_VERSION, "files": [file_fp(p) for p in files], "names": names,
                             "hist": hist}, ensure_ascii=False, separators=(",", ":")))
     stamp_file.write_text(stamp, encoding="utf-8")
     print(f"history: {len(files) - done} of {len(files)} world files read, {time.perf_counter() - t0:.1f}s")
@@ -2199,7 +2221,7 @@ DECLINE_AGE = 29  # decline watch: players this old or older...
 DECLINE_CA = -2  # ...whose CA changed by this much or more (down) over the longest window...
 DECLINE_SCORE = -0.2  # ...or whose best score did
 DECLINE_SELL_MONTHS = 12  # more than this left on the contract: sell while the value holds; else let it run down
-_TREND_CACHE = {}  # one entry: (key, result). The key holds every world file's name, size and mtime, so `watch` rebuilds after an import
+_TREND_CACHE = {}  # one entry: (key, result). The key holds every world file's name, size and checksum, so `watch` rebuilds after an import
 
 
 def _world_has_ca(path):
@@ -2215,7 +2237,7 @@ def _trend_rows(save_dir, w, managed, squad):
     plus its own out on loan; loan-ins flagged) with CA, best position and score now, and per window dCA / dScore; "chg" over the longest.
     dCA is against caDate: the window's file, or when that has no CA the oldest file after it that has."""
     files = world_files(save_dir)
-    key = (str(save_dir), managed, tuple((p.name, p.stat().st_size, p.stat().st_mtime_ns) for p in files),
+    key = (str(save_dir), managed, tuple(tuple(file_fp(p)) for p in files),
            tuple(sorted(r["name"] for r in squad)), repr(w.get("outfield")), repr(w.get("gk")))
     if _TREND_CACHE.get("key") == key:
         return _TREND_CACHE["res"]
@@ -2647,6 +2669,99 @@ def build(save):
                              *staff_filters(club_staff, roles, w.get("staff_words", {}), w.get("staff_names", {}))]},
     }
     return cfg, pages, extras
+
+
+# --- the build cache: out/<save>/.cache/build.json.gz ---
+
+BUILD_CACHE_VERSION = "1"  # bump when the cache file's layout changes
+
+
+def clear_memory_caches():
+    """Drop the in-process caches (the world files' rows, the wage fits, the signing pools, the trend rows). A build starts and ends with
+    this, so `watch` keeps no 128k-row world file between builds and never serves one from before a same-date re-import."""
+    for fn in (read_world, world_strings, wage_fit):
+        fn.cache_clear()
+    _POOLS.clear()
+    _TREND_CACHE.clear()
+
+
+def build_key(save):
+    """Hash of everything build() reads: score.py's source (any code change misses), the Python's major.minor, the currency
+    (config.toml's other settings only matter to import), every file under saves/<save>/ (save.toml, obs, staff, world, match, finance:
+    path, size, content checksum), weights/*.toml and leagues/*. NOT the templates, theme.css or sort.js: write_pages reads those
+    afresh on every run. Raises OSError when a file can't be read (no caching then)."""
+    parts = [BUILD_CACHE_VERSION, list(sys.version_info[:2]), file_fp(Path(__file__).resolve())[1:], load_config().get("currency", "£")]
+    for base, pattern in ((ROOT / "saves" / save, "*"), (ROOT / "weights", "*.toml"), (LEAGUES, "*")):
+        for p in sorted(base.rglob(pattern)):
+            if p.is_file():
+                parts.append([p.relative_to(ROOT).as_posix(), *file_fp(p)[1:]])
+    return hashlib.blake2b(json.dumps(parts).encode("utf-8"), digest_size=20).hexdigest()
+
+
+class _Tee:
+    """Passes writes on to a stream and keeps them: the build's messages (warnings, timings) are replayed on a cache hit."""
+    def __init__(self, real):
+        self.real, self.parts = real, []
+
+    def write(self, text):
+        self.parts.append(text)
+        return self.real.write(text)
+
+    def __getattr__(self, name):
+        return getattr(self.real, name)
+
+
+_TIMING_LINE = re.compile(r"\d+(\.\d+)?s\b")  # a timing from the run that made the cache: stale on a hit
+
+
+def build_cached(save):
+    """build(save), from out/<save>/.cache/build.json.gz when nothing it reads has changed (build_key), else built and stored
+    (the stored copy must dump to the same JSON as the original, else it isn't kept). The cache is JSON, so it syncs between computers."""
+    path = ROOT / "out" / save / ".cache" / "build.json.gz"
+    try:
+        key = build_key(save)
+    except OSError:
+        return build(save)
+    try:
+        with gzip.open(path, "rt", encoding="utf-8") as f:
+            c = json.load(f)
+        if c.get("key") == key:
+            for line in c["log"].splitlines():
+                if not _TIMING_LINE.search(line):
+                    print(line)
+            print(f"[{save}] built pages loaded from out/{save}/.cache (nothing they read has changed)")
+            return c["cfg"], c["pages"], c["extras"]
+    except (OSError, EOFError, ValueError, KeyError, TypeError):  # none yet, or half-synced by OneDrive: build
+        pass
+    out, err = _Tee(sys.stdout), _Tee(sys.stderr)
+    sys.stdout, sys.stderr = out, err
+    try:
+        result = build(save)
+    finally:
+        sys.stdout, sys.stderr = out.real, err.real
+    try:
+        payload = {"key": key, "log": "".join(out.parts + err.parts), "cfg": result[0], "pages": result[1], "extras": result[2]}
+        blob = dumps(payload)
+        if dumps(json.loads(blob)) != blob:  # a type JSON doesn't keep (a set, a tuple key): don't cache
+            return result
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        with gzip.open(tmp, "wt", encoding="utf-8", compresslevel=1) as f:
+            f.write(blob)
+        os.replace(tmp, path)
+    except (TypeError, ValueError, OSError):  # not serialisable, or the folder isn't writable: just no cache
+        pass
+    return result
+
+
+def build_and_write(save, config):
+    """build_cached + write_pages, with the in-process caches cleared before and after. Returns out/<save>."""
+    clear_memory_caches()
+    try:
+        cfg, pages, extras = build_cached(save)
+        return write_pages(save, config, cfg, pages, extras)
+    finally:
+        clear_memory_caches()
 
 
 def dumps(data):
@@ -3222,8 +3337,7 @@ def watch(save, config, args):
             print(f"{time.strftime('%H:%M:%S')}  {path.name} changed: updating…")
             try:
                 import_save(save, config, args.file, not args.no_match, not args.no_finance)
-                cfg, pages, extras = build(save)
-                out = write_pages(save, config, cfg, pages, extras)
+                out = build_and_write(save, config)
                 print(f"{time.strftime('%H:%M:%S')}  Done: {out}. Watching again.")
                 last = now
             except SystemExit as e:  # a message for people (wrong save, FM still writing…): keep watching
@@ -3284,8 +3398,7 @@ def main():
         return watch(save, config, args)
     if args.command == "import":
         import_save(save, config, args.file, not args.no_match, not args.no_finance)
-    cfg, pages, extras = build(save)
-    out = write_pages(save, config, cfg, pages, extras)
+    out = build_and_write(save, config)
     if args.open:
         webbrowser.open((out / f"{args.open}.html").resolve().as_uri())
 
