@@ -58,7 +58,9 @@ const money = v => { if (v == null) return "–"; const a = Math.abs(v), t = a >
 const mc = v => `<span class="${v < 0 ? "neg" : ""}">${money(v)}</span>`;
 const pct = v => v == null ? "–" : v.toFixed(0) + "%";
 const UNC = "fmsave labels this field unconfirmed: check it against FM's finance screen";
-const u = label => `<span class="unc" title="${UNC}">${label}</span>`;
+const WAGE_TIP = "Total wage costs: players + staff, including bonuses (not player wages alone). Inferred from FM's wage screen and the staff wages, not checked line by line.";
+const NT_TIP = UNC + ". Net transfers doesn't reconcile with income and expenditure in some months.";
+const u = (label, tip) => `<span class="unc" title="${esc(tip || UNC)}">${label}</span>`;
 
 function render() {
   if (!T || T.error) {
@@ -67,7 +69,7 @@ function render() {
   }
   const b = T.budget;
   app.innerHTML = `
-    <div class="banner"><b>Check before trusting:</b> fmsave labels these fields unconfirmed: check one month against FM's finance screen. Fields marked <span class="unc" title="${UNC}">like this</span> are unconfirmed (income, expenditure, wage bill, net transfers); balance, net, the wage and transfer budgets and payroll are verified. The last month shown is the month before the game date's month (${esc(T.lastMonth)}, game date ${esc(T.date)}).</div>
+    <div class="banner"><b>Check before trusting:</b> fmsave labels these fields unconfirmed: check one month against FM's finance screen. Fields marked <span class="unc" title="${UNC}">like this</span> are unconfirmed (income, expenditure, net transfers); the wage bill is total wage costs (players + staff, incl. bonuses), inferred rather than checked line by line; balance, net, the wage and transfer budgets and payroll are verified. The last month shown is the month before the game date's month (${esc(T.lastMonth)}, game date ${esc(T.date)}).</div>
     <div class="tile"><div class="ttitle">${esc(T.managed)} · money notes</div>
       <div class="chips"><span class="chip">compared with <b>${esc(T.peerLabel)}</b></span><span class="chip">game date <b>${esc(T.date)}</b></span>${T.ground ? `<span class="chip">ground capacity <b>${T.ground.capacity.toLocaleString("en")}</b>${T.ground.seated ? ` (${T.ground.seated.toLocaleString("en")} seated)` : ""}</span>` : ""}</div>
       <ul class="notes">${T.notes.map(n => `<li class="${n.level}">${esc(n.text)}</li>`).join("")}</ul></div>
@@ -76,7 +78,7 @@ function render() {
         <div class="legend"><span><i style="background:var(--green)"></i>income</span><span><i style="background:var(--red)"></i>expenditure</span></div><div id="ie"></div></div>
       <div class="tile"><div class="ttitle">Balance at the end of each month</div><div class="sub">Verified field. Bars under the line: the month's net (verified).</div><div id="bal"></div></div>
     </div>
-    <div class="tile"><div class="ttitle">Seasons</div><div class="sub">Sums of the monthly rows, in months fmsave has. Wages as a share of income excluding transfers; rank 1 = the lowest share in the comparison.</div>${seasons()}</div>
+    <div class="tile"><div class="ttitle">Seasons</div><div class="sub">Sums of the monthly rows, in months fmsave has. Wages as a share of income excluding transfers are shown for complete seasons only (a part season's income is lumpy: see the 12-month figure in the notes and the league table); rank 1 = the lowest share in the comparison.</div>${seasons()}</div>
     <div class="grid">
       <div class="tile"><div class="ttitle">Wage and transfer budget</div><div class="sub">Verified. FM's screen shows these as the weekly figure × 52.</div>
         <table><thead><tr><th class="l"></th><th>per week</th><th>per year (×52)</th></tr></thead><tbody>
@@ -86,30 +88,30 @@ function render() {
         <div class="chips"><span class="chip">transfer budget remaining <b>${money(b.transferRemaining)}</b></span><span class="chip">balance <b>${money(b.balance)}</b></span></div></div>
       <div class="tile"><div class="ttitle">Sponsorships</div><div class="sub">Running contracts at the game date. Orange: ends within 365 days. Annual total ${money(T.spTotal)}; ${T.spMedian == null ? "no comparison clubs" : `median of the comparison ${money(T.spMedian)}`}${T.spSimilar == null ? "" : `; clubs of similar reputation ${money(T.spSimilar)}`}.</div>${sponsors()}</div>
     </div>
-    <div class="tile"><div class="ttitle">League comparison · latest season so far</div><div class="sub">Sorted by wage share, lowest first. ${esc(T.peerLabel)}.</div>${league()}</div>`;
+    <div class="tile"><div class="ttitle">League comparison · latest season so far</div><div class="sub">Sorted by wage share over the last 12 months (wages % of income excl. transfers), lowest first; the other columns are the season so far. ${esc(T.peerLabel)}.</div>${league()}</div>`;
   chartIE(); chartBal();
 }
 
 function seasons() {
   if (!T.seasons.length) return `<div class="sub">No rows.</div>`;
   const rows = [["Total income", s => s.totalIncome, 1], ["Income excl. transfers", s => s.income, 1], ["Total expenditure", s => s.totalExpenditure, 1], ["Expenditure excl. transfers", s => s.expenditure, 1],
-    ["Wage bill", s => s.wages, 1], ["Net transfers (+ = spend)", s => s.transfers, 1], ["Net (verified)", s => s.net, 0]];
+    ["Wage bill (all)", s => s.wages, 1, WAGE_TIP], ["Net transfers (+ = spend)", s => s.transfers, 1, NT_TIP], ["Net (verified)", s => s.net, 0]];
   return `<table><thead><tr><th class="l"></th>${T.seasons.map(s => `<th>${esc(s.label)}</th>`).join("")}</tr></thead><tbody>
-    ${rows.map(([l, f, un]) => `<tr><td class="l">${un ? u(l) : l}</td>${T.seasons.map(s => `<td>${mc(f(s))}</td>`).join("")}</tr>`).join("")}
-    <tr><td class="l">${u("Wages % of income")}</td>${T.seasons.map(s => `<td>${pct(s.wagePct)}</td>`).join("")}</tr>
+    ${rows.map(([l, f, un, tip]) => `<tr><td class="l">${un ? u(l, tip) : l}</td>${T.seasons.map(s => `<td>${mc(f(s))}</td>`).join("")}</tr>`).join("")}
+    <tr><td class="l">${u("Wages % of income", WAGE_TIP)}</td>${T.seasons.map(s => `<td${s.partial ? ' title="Part season: see the 12-month figure"' : ""}>${pct(s.wagePct)}</td>`).join("")}</tr>
     <tr><td class="l">Division median</td>${T.seasons.map(s => `<td>${pct(s.medWagePct)}</td>`).join("")}</tr>
-    <tr><td class="l">Rank of ${T.seasons[0].nWagePct}</td>${T.seasons.map(s => `<td>${s.rankWagePct ?? "–"}${s.rankWagePct ? " / " + s.nWagePct : ""}</td>`).join("")}</tr></tbody></table>`;
+    <tr><td class="l">Rank of ${Math.max(...T.seasons.map(s => s.nWagePct))}</td>${T.seasons.map(s => `<td>${s.rankWagePct ?? "–"}${s.rankWagePct ? " / " + s.nWagePct : ""}</td>`).join("")}</tr></tbody></table>`;
 }
 
 function sponsors() {
   if (!T.sponsors.length) return `<div class="sub">No running contracts.</div>`;
   return `<table><thead><tr><th class="l">Kind</th><th>per year</th><th>start</th><th>end</th><th>days left</th></tr></thead><tbody>${T.sponsors.map(s =>
-    `<tr style="${s.expiring ? "color:var(--orange)" : ""}"><td class="l">${esc(s.kind)}</td><td>${money(s.annual)}</td><td>${esc(s.start)}</td><td>${esc(s.end)}</td><td>${s.days}</td></tr>`).join("")}
+    `<tr style="${s.expiring ? "color:var(--orange)" : ""}"><td class="l"${s.unnamed ? ` title="fmsave doesn't name this sponsorship kind"` : ""}>${esc(s.kind)}</td><td>${money(s.annual)}</td><td>${esc(s.start)}</td><td>${esc(s.end)}</td><td>${s.days}</td></tr>`).join("")}
     <tr><td class="l"><b>Total</b></td><td><b>${money(T.spTotal)}</b></td><td></td><td></td><td></td></tr></tbody></table>`;
 }
 
 function league() {
-  return `<table><thead><tr><th class="l">Club</th><th>months</th><th>${u("income")}</th><th>${u("expenditure")}</th><th>${u("wage bill")}</th><th>${u("wages %")}</th><th>net</th><th>balance</th><th>wage budget /wk</th><th>payroll /wk</th><th>sponsors /yr</th></tr></thead><tbody>
+  return `<table><thead><tr><th class="l">Club</th><th>months</th><th>${u("income")}</th><th>${u("expenditure")}</th><th>${u("wage bill (all)", WAGE_TIP)}</th><th>${u("wages % (12 mo)", WAGE_TIP)}</th><th>net</th><th>balance</th><th>wage budget /wk</th><th>payroll /wk</th><th>sponsors /yr</th></tr></thead><tbody>
     ${T.table.map(r => `<tr class="${r.me ? "me" : ""}"><td>${esc(r.club)}</td><td>${r.n}</td><td>${money(r.income)}</td><td>${money(r.expenditure)}</td><td>${money(r.wages)}</td><td>${pct(r.wagePct)}</td><td>${mc(r.net)}</td><td>${mc(r.balance)}</td><td>${money(r.wageBudget)}</td><td>${money(r.payroll)}</td><td>${r.sponsors == null ? "–" : money(r.sponsors)}</td></tr>`).join("")}</tbody></table>`;
 }
 

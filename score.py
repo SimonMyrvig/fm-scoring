@@ -2626,7 +2626,8 @@ def development_page(save_dir, w, cfg, managed, xi, squad=()):
 
 # --- the finance page: the managed club's money against its division, from finance/<date>/ ---
 
-FIN_WAGE_PCT = 70  # note: wages above this share of income (excluding transfers)
+FIN_WAGE_PCT = 70  # note: wages above this share of income (excluding transfers), over the last FIN_WAGE_MONTHS
+FIN_WAGE_MONTHS = 12  # the wages-to-income window: rolling, to the latest month (a season's income is lumpy)
 FIN_NET_MONTHS = 6  # note: the net of this many latest months
 FIN_FALL_MONTHS = 3  # note: balance down this many months running
 FIN_EXPIRY_DAYS = 365  # note: sponsorships ending within this many days of the game date
@@ -2645,8 +2646,9 @@ def fin_money(v, currency):
 
 def finance_page(save_dir, managed, currency="£"):
     """The finance page's data, from the latest finance/<date>/ (written by `import`), the managed club's division from the latest world file.
-    None without finance data. Fields fmsave labels verified: balance, net, budgets, payroll; unconfirmed: income, expenditure, wage bill,
-    net transfers. The last row of a club's series is the month before the game date's month."""
+    None without finance data. Fields fmsave labels verified: balance, net, budgets, payroll; unconfirmed: income, expenditure, net transfers
+    (which doesn't always reconcile with income and expenditure). The wage bill is total wage costs (players + staff, incl. bonuses; not just
+    player wages), inferred from FM's wage screen and the staff wages, not checked line by line. The last row of a club's series is the month before the game date's month."""
     import gzip
     from datetime import date as Date
     from statistics import median
@@ -2715,12 +2717,41 @@ def finance_page(save_dir, managed, currency="£"):
         mine = season_sums(managed).get(y)
         if not mine:
             continue
-        pcts = {c: row_of(season_sums(c)[y])["wagePct"] for c in peers if y in season_sums(c)}
+        # wages % only for complete seasons (12 months): a part season's income is lumpy, the 12-month figure covers it
+        full = mine["n"] >= 12
+        pcts = {c: row_of(season_sums(c)[y])["wagePct"] for c in peers if y in season_sums(c) and season_sums(c)[y]["n"] >= 12} if full else {}
         pcts = {c: v for c, v in pcts.items() if v is not None}
         me_pct = pcts.get(managed)
-        seasons.append({"label": f"{y}/{str(y + 1)[2:]}" + (f" so far ({mine['n']} months)" if y == cur and mine["n"] < 12 else ""), "year": y, **row_of(mine),
+        seasons.append({"label": f"{y}/{str(y + 1)[2:]}" + ("" if full else f" so far ({mine['n']} months)"), "year": y, **row_of(mine),
+                        "wagePct": row_of(mine)["wagePct"] if full else None, "partial": not full,
                         "medWagePct": median(pcts.values()) if pcts else None,
                         "rankWagePct": 1 + sum(v < me_pct for v in pcts.values()) if me_pct is not None else None, "nWagePct": len(pcts)})
+
+    # wages as a share of income over the last FIN_WAGE_MONTHS months to the latest month: the club's and every peer's (only clubs with all the months)
+    ly, lm = int(last_month[:4]), int(last_month[5:7])
+    window = []
+    for i in range(FIN_WAGE_MONTHS):
+        window.append(f"{ly:04d}-{lm:02d}")
+        lm -= 1
+        if lm == 0:
+            ly, lm = ly - 1, 12
+    window_set = set(window)
+
+    def wage12(club):
+        rows = [r for r in byclub[club] if r["month"][:7] in window_set]
+        if len(rows) < FIN_WAGE_MONTHS:
+            return None
+        inc = sum(num(r["income_excluding_transfers"]) or 0 for r in rows)
+        wag = sum(num(r["wage_bill"]) or 0 for r in rows)
+        return {"income": inc, "wages": wag, "pct": wag / inc * 100 if inc > 0 else None}
+
+    w12 = {c: wage12(c) for c in peers}
+    p12 = {c: v["pct"] for c, v in w12.items() if v and v["pct"] is not None}
+    me12 = w12.get(managed)
+    wage12_info = None
+    if me12 and me12["pct"] is not None:
+        wage12_info = {"from": min(window), "to": max(window), "pct": me12["pct"], "wages": me12["wages"], "income": me12["income"],
+                       "median": median(p12.values()), "rank": 1 + sum(v < me12["pct"] for v in p12.values()), "n": len(p12)}
 
     # monthly lines: the club's, and the peers' median of income and expenditure (excluding transfers) per month
     months = []
@@ -2738,7 +2769,10 @@ def finance_page(save_dir, managed, currency="£"):
     running = lambda c: [r for r in sponsors.get(c, []) if r["end"] and r["end"] >= game and num(r["annual_value"])]
     sp_total = lambda c: sum(num(r["annual_value"]) for r in running(c))
     mine_sp = sorted(running(managed), key=lambda r: r["end"])
-    sp_rows = [{"kind": r["kind"], "annual": num(r["annual_value"]), "total": num(r["total_value"]), "start": r["start"], "end": r["end"],
+    def sp_kind(k):  # fmsave doesn't name every sponsorship kind: import writes those as "Type <n>"
+        mt = re.fullmatch(r"Type (\d+)", k)
+        return (f"Other (type {mt.group(1)})", True) if mt else (k, False)
+    sp_rows = [{"kind": sp_kind(r["kind"])[0], "unnamed": sp_kind(r["kind"])[1], "annual": num(r["annual_value"]), "total": num(r["total_value"]), "start": r["start"], "end": r["end"],
                 "days": (Date.fromisoformat(r["end"]) - gdate).days} for r in mine_sp]
     for r in sp_rows:
         r["expiring"] = r["days"] <= FIN_EXPIRY_DAYS
@@ -2758,17 +2792,20 @@ def finance_page(save_dir, managed, currency="£"):
         lc = byclub[c][-1]
         table.append({"club": c, "me": c == managed, **row_of(t), "balance": num(lc["balance"]), "wageBudget": num(lc["wage_budget_weekly"]),
                       "payroll": num(lc["wage_payroll_weekly"]), "sponsors": sp_total(c) if c in sponsors else None})
+        table[-1]["wagePct"] = (w12.get(c) or {}).get("pct")  # the 12-month basis, not the season's
     table.sort(key=lambda r: (r["wagePct"] is None, r["wagePct"] or 0))
 
     m = lambda v: fin_money(v, currency)
-    notes = [{"level": "info", "text": "Income, expenditure, wage bill and net transfers are fields fmsave labels unconfirmed; the notes on wages and income below rest on them. "
+    notes = [{"level": "info", "text": "Income, expenditure and net transfers are fields fmsave labels unconfirmed (net transfers doesn't always reconcile with income and expenditure); "
+                                      "the wage bill is total wage costs (players + staff, incl. bonuses), inferred rather than checked line by line. "
                                       "Balance, net, the budgets and payroll are verified against FM's finance screen. Check one month against FM before acting."}]
-    cs = seasons[0] if seasons else None
-    if cs and cs["wagePct"] is not None:
-        pct, med, rank = cs["wagePct"], cs["medWagePct"], cs["rankWagePct"]
-        txt = (f"Wages are {pct:.0f}% of income (excluding transfers) in {cs['label']}" + (f"; division median {med:.0f}%, you rank {rank} of {cs['nWagePct']} (1 = lowest share)" if med is not None else "")
-               + f" [unconfirmed fields: wage bill {m(cs['wages'])}, income {m(cs['income'])}].")
-        notes.append({"level": "warn" if pct > FIN_WAGE_PCT else "ok", "text": txt + (f" Above the {FIN_WAGE_PCT}% line." if pct > FIN_WAGE_PCT else f" Under the {FIN_WAGE_PCT}% line.")})
+    if wage12_info:
+        w = wage12_info
+        txt = (f"Wages are {w['pct']:.0f}% of income over the last {FIN_WAGE_MONTHS} months ({w['from']} to {w['to']}, income excluding transfers); "
+               f"division median {w['median']:.0f}%, you rank {w['rank']} of {w['n']} (1 = lowest share) "
+               f"[wage bill (players + staff, incl. bonuses) {m(w['wages'])}, income {m(w['income'])}].")
+        over = w["pct"] > FIN_WAGE_PCT
+        notes.append({"level": "warn" if over else "ok", "text": txt + (f" Above {FIN_WAGE_PCT}% of income, a common warning level." if over else f" Under {FIN_WAGE_PCT}% of income, a common warning level.")})
     rec = byclub[managed][-FIN_NET_MONTHS:]
     tot = sum(num(r["net"]) or 0 for r in rec)
     notes.append({"level": "warn" if tot < 0 else "ok", "text": f"Net over the last {len(rec)} months ({rec[0]['month'][:7]} to {rec[-1]['month'][:7]}): {m(tot)}" + (" (spending more than it earns, transfers included)." if tot < 0 else ".")})
@@ -2806,7 +2843,7 @@ def finance_page(save_dir, managed, currency="£"):
     ground = None
     if (fdir / "stadium.json").exists():
         ground = json.loads((fdir / "stadium.json").read_text(encoding="utf-8"))
-    return {"managed": managed, "date": game, "div": div, "peerLabel": peer_label, "lastMonth": last_month[:7], "months": months, "seasons": seasons,
+    return {"managed": managed, "date": game, "div": div, "peerLabel": peer_label, "lastMonth": last_month[:7], "months": months, "seasons": seasons, "wage12": wage12_info,
             "budget": budget, "sponsors": sp_rows, "spTotal": my_sp, "spMedian": sp_med, "spSimilar": sp_sim, "table": table, "ground": ground, "notes": notes}
 
 
