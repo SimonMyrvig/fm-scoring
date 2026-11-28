@@ -92,10 +92,29 @@ XI_ROLE_TOTAL = 9  # a slot's roles together add this much on top of its positio
 XI_IN_POSSESSION = 2 / 3  # of that, the in-possession role's share when a slot has two roles (in possession first, then out): in possession matters more. A slot with one role gets it all
 
 
+_WEIGHTED_PLANS = {}  # id(groups) -> (groups, plan): the groups' attribute getters, weights and totals, built once per groups dict
+
+
+def _weighted_plan(groups):
+    hit = _WEIGHTED_PLANS.get(id(groups))
+    if hit is not None and hit[0] is groups:
+        return hit[1]
+    plan = []
+    for key, w in groups.items():
+        ks = tuple(w)
+        get = itemgetter(*ks) if len(ks) > 1 else (lambda attrs, a=ks[0]: (attrs[a],))
+        plan.append((key, frozenset(ks), get, tuple(w.values()), sum(w.values())))
+    if len(_WEIGHTED_PLANS) > 64:  # throwaway groups dicts (roles built per call) must not pile up
+        _WEIGHTED_PLANS.clear()
+    _WEIGHTED_PLANS[id(groups)] = (groups, plan)
+    return plan
+
+
 def weighted(attrs, groups):
     """Each group's Σ(attribute × weight) / Σ(weights), for the groups whose attributes are all known."""
-    return {key: sum(attrs[a] * x for a, x in w.items()) / sum(w.values())
-            for key, w in groups.items() if w.keys() <= attrs.keys()}
+    keys = attrs.keys()
+    return {key: sum(map(mul, get(attrs), ws)) / total
+            for key, ks, get, ws, total in _weighted_plan(groups) if keys >= ks}
 
 
 def role_weights(w, pos, roles):
@@ -261,16 +280,12 @@ def zone(fm):
     """(own, neighbours): FM position indexes for a tuple of FM positions; neighbours are FM_NEIGH's, less the own ones."""
     own = [FM_POSITIONS.index(p) for p in fm]
     neigh = sorted({FM_POSITIONS.index(n) for p in fm for n in FM_NEIGH.get(p, [])} - set(own))
-    return own, neigh
-
-
-def zone_band(pos, own, neigh):
-    """The best band over FM position indexes `own`, and `neigh` one band lower; None with no ratings."""
-    return _zone_band(pos, tuple(own), tuple(neigh))
+    return tuple(own), tuple(neigh)
 
 
 @functools.lru_cache(maxsize=None)  # a few thousand distinct (ratings string, zone) pairs against ~1M calls on a build
-def _zone_band(pos, own, neigh):
+def zone_band(pos, own, neigh):
+    """The best band over FM position indexes `own` (a tuple, from zone()), and `neigh` one band lower; None with no ratings."""
     if not pos or len(pos) < len(FM_POSITIONS):
         return None
     b = max((rating_band(ord(pos[i]) - 64) for i in own), default=0)
@@ -279,9 +294,17 @@ def _zone_band(pos, own, neigh):
     return b
 
 
+_POS_ZONE = {}  # weights position -> zone(its FM positions)
+
+
 def pos_band(key, pos):
     """Familiarity band of weights position `key` (None: no ratings, or a position with no mapping)."""
-    return zone_band(pos, *zone(tuple(POS_FM[key]))) if key in POS_FM else None
+    z = _POS_ZONE.get(key)
+    if z is None:
+        if key not in POS_FM:
+            return None
+        z = _POS_ZONE[key] = zone(tuple(POS_FM[key]))
+    return zone_band(pos, *z)
 
 
 def fam_factor(band):
