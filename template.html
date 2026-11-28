@@ -102,6 +102,8 @@ __THEME__
   #xipre u { text-decoration: none; color: var(--fg); }
   .warn { color: var(--orange); font-size: 11px; margin-left: 6px; cursor: help; }
   .pre { color: var(--green); font-size: 11px; cursor: help; }
+  details.tile.collapse > summary { cursor: pointer; } details.tile.collapse:not([open]) { padding-top: 8px; padding-bottom: 8px; }
+  details.tile.collapse[open] > summary { margin-bottom: 8px; }
   .tiles .tile.xi { grid-column: 1 / -1; } .xi td.slot { white-space: normal; max-width: 280px; } .xi .roles { display: block; font-size: 11px; }
   #xifree u { text-decoration: none; color: var(--fg); }
   #toggles button u { text-decoration: none; color: var(--fg); }
@@ -924,11 +926,11 @@ TILE_RENDER.decline = f => `<div class="tile xi"><div class="ttitle">${esc(f.pos
     <th class="num">Value</th><th class="num">Contract</th><th>Hint</th></tr></thead>
   <tbody>${f.rows.map(o => `<tr><td>${trendWho(o)}</td><td class="num">${o.age}</td><td>${esc(o.best ?? "–")}</td>${trendD(o.dca, 0)}${trendD(o.dscore, 1)}
     <td class="num">${o.value ? FMT.money(o.value) : "–"}</td>${contractCell(o)}<td class="${o.hint === "sell while value holds" ? "t1" : "dim"}">${esc(o.hint || "")}</td></tr>`).join("")}</tbody></table></div>`;
-TILE_RENDER.contracts = f => `<div class="tile xi"><div class="ttitle">${esc(f.pos)} <span class="sub">· ${f.n} · ${esc(f.sub || "")}</span></div>
-  <table><thead><tr><th>Player</th><th class="num">Age</th><th class="num">CA</th><th class="num">PA</th><th>Best</th><th class="num">Ends</th><th class="num">Left</th><th>Where</th><th>Hint</th></tr></thead>
+TILE_RENDER.contracts = f => `<details class="tile xi collapse"><summary><span class="ttitle">${esc(f.pos)}</span> <span class="sub">· ${f.n} within 12 months${f.soon ? `, <span class="t0">${f.soon} within 6</span>` : ""}: ${esc([...f.rows].sort((a, b) => (a.where === "first team" ? 0 : 1) - (b.where === "first team" ? 0 : 1)).slice(0, 3).map(r => r.name).join(", "))}${f.n > 3 ? ` and ${f.n - 3} more` : ""}</span></summary>
+  <div class="sub">${esc(f.sub || "")}</div><table><thead><tr><th>Player</th><th class="num">Age</th><th class="num">CA</th><th class="num">PA</th><th>Best</th><th class="num">Ends</th><th class="num">Left</th><th>Where</th><th>Hint</th></tr></thead>
   <tbody>${f.rows.map(r => `<tr><td>${esc(r.name)}</td><td class="num">${r.age}</td><td class="num">${r.ca ?? "–"}</td><td class="num">${r.pa ?? "–"}</td>
     <td>${esc(r.best || "")}${r.score != null ? ` <span class="sub">${r.score.toFixed(1)}</span>` : ""}</td><td class="num">${esc(r.end || "")}</td>
-    <td class="num ${r.months <= 6 ? "t0" : r.months <= 12 ? "t2" : ""}">${r.months.toFixed(1)} mo</td><td>${esc(r.where)}</td><td class="${/^renew if/.test(r.hint || "") ? "t2" : /^renew/.test(r.hint || "") ? "t4" : /^let go/.test(r.hint || "") ? "t1" : ""}">${esc(r.hint || "")}</td></tr>`).join("")}</tbody></table></div>`;
+    <td class="num ${r.months <= 6 ? "t0" : r.months <= 12 ? "t2" : ""}">${r.months.toFixed(1)} mo</td><td>${esc(r.where)}</td><td class="${/^renew if/.test(r.hint || "") ? "t2" : /^renew/.test(r.hint || "") ? "t4" : /^let go/.test(r.hint || "") ? "t1" : ""}">${esc(r.hint || "")}</td></tr>`).join("")}</tbody></table></details>`;
 // Development page: players out on loan (loan_tiles() in score.py), and young players who could go
 const LOAN_CLASS = { "working": "t4", "few minutes": "t1", "check": "dim" };
 TILE_RENDER.loans = f => `<div class="tile xi"><div class="ttitle">${esc(f.pos)} <span class="sub">· ${f.n} players</span></div><div class="sub">${esc(f.sub)}</div><table>

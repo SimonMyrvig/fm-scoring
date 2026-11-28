@@ -1826,7 +1826,7 @@ def contract_alerts(save_dir, managed, squad_rows, xi=None):
     if not out:
         return []
     out.sort(key=lambda x: (x["months"], x["name"]))
-    return [{"kind": "contracts", "pos": "Contracts running out", "n": len(out), "rows": out,
+    return [{"kind": "contracts", "pos": "Contracts running out", "n": len(out), "rows": out, "soon": sum(1 for x in out if x["months"] <= 6),
              "sub": f"contracts ending within 12 months of the latest save, soonest first; hints against the XI's CA bar" + (f" ({bar})" if bar is not None else "")}]
 
 
