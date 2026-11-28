@@ -93,7 +93,7 @@ __THEME__
   @media (max-width: 1400px) { .tiles .tile:not(.xi) { padding: 12px 14px; font-size: 12.5px; } }
   .tiles .tile:not(.xi) th, .tiles .tile:not(.xi) td:first-child { white-space: normal; }
   .tiles .tile:not(.xi) td.num { white-space: nowrap; }
-  .tiles .tile:not(.xi) .roles { display: block; font-size: 11px; white-space: nowrap; }  /* CA / PA under the name instead of wrapping beside it */
+  .tiles .tile:not(.xi) .roles { display: block; font-size: 11px; }  /* CA / PA under the name instead of wrapping beside it */
   .tiles .section { grid-column: 1 / -1; color: var(--purple); font-weight: 700; font-size: 16px; padding: 14px 2px 2px; border-bottom: 1px solid var(--line); }
   .tiles .section:first-child { padding-top: 0; }
   #above:not(:empty) { margin-bottom: 14px; } #below:not(:empty) { margin-top: 14px; }
@@ -1053,7 +1053,7 @@ const warnTags = c => (c.warn || []).map(([t, tip]) => `<span class="warn" title
 const abilTag = c => c.ca != null ? `<span class="sub" title="current / potential ability, FM's 1–200"> ${c.ca}/${c.pa ?? "?"}</span>` : "";
 const contractCell = c => `<td class="num ${c.cdays != null && c.cdays <= 183 ? "t2" : ""}"${c.cend ? ` data-sort="${c.cend}"` : ""}${c.cend ? ` title="contract ends ${c.cend}"` : ""}>${cShort(c.cend)}${c.pre ? ` <span class="pre" title="contract ends within 6 months: he can sign a pre-contract with you, no fee">pre</span>` : ""}</td>`;
 const askCell = c => `<td class="num${c.est != null && c.est > (c.wage || 0) ? "" : " dim"}" title="estimate: what a club of your reputation might pay him (not FM's number)">${c.est == null ? "–" : "~" + FMT.money(c.est)}</td>`;
-const candWho = c => `${xiWho(c)}${abilTag(c)}${warnTags(c)}`;
+const candWho = c => `${xiWho(c)}${warnTags(c)}`;  // xiWho already shows CA / PA
 function xiCandsTile(f) {
   const rows = xiMode === "a" ? f.free : xiMode === "e" ? f.pre : f.rows;
   const body = rows.length ? rows.map(c => `<tr><td>${candWho(c)}</td><td class="wrap">${esc(c.club)} <span class="sub">${esc(c.div || "")}</span></td>${contractCell(c)}
