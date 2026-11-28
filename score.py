@@ -2830,6 +2830,8 @@ def import_save(save, config, save_file=None, match=True, finance=True):
         if r.returncode:
             raise SystemExit(f"Reading the save failed:\n{r.stderr.strip()[-2000:]}")
         read_secs = time.time() - t0
+        if r.stdout.strip():
+            print(r.stdout.strip())  # fmsave_read's per-task seconds: the slowest one is what the import waits for
         info = json.loads((tmp / "info.json").read_text(encoding="utf-8"))
         club = next((c for c in read_csv(tmp / "managed_clubs.csv") if managed in (c["club_short_name"], c["club_name"])), None)
         if not club:
