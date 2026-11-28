@@ -13,11 +13,14 @@ Reads saves/<save>/obs/<YYYY-MM-DD>_<source>_<view>.csv (players) and saves/<sav
 scores them with weights/<save.toml's weights>.toml, and writes one page per entry in PAGES.
 """
 import argparse
+import bisect
 import csv
 import datetime
 import functools
 import gzip
+import heapq
 import html
+import itertools
 import json
 import math
 import platform
@@ -28,7 +31,7 @@ import time
 import tomllib
 import webbrowser
 from collections import Counter
-from operator import itemgetter
+from operator import itemgetter, mul
 from pathlib import Path
 
 ROOT = Path(__file__).parent
@@ -838,6 +841,38 @@ def youth_tile(rows, mine, slots, sc, pick, xi, managed, score, trainable=lambda
             "sub": f"your players aged {YOUTH_MAX_AGE} or under (loaned-out ones too), against the starter of the XI slot each fits best"}
 
 
+_POOLS = {}
+
+
+def signing_pool(rows, managed, game, fit, my_rep, budget=None, wages=None):
+    """Everyone in the world file who could be signed, filtered once: {keeper?: [(row, value, wage, FM's position ratings, one letter each
+    (None: no ratings), pre-contract, wage estimate)]}. Not the club's own nor those it has loaned out; not Not for Sale (no value) unless
+    pre-contract; reputation at most PERSUADE_CAP x the club's; value within `budget` (pre-contracts at any value); the larger of his wage
+    and his estimate within `wages`. Shared by the signings (xi_page) and the replacement finder (similar_players)."""
+    key = (id(rows), len(rows), managed, game, my_rep, budget, wages)
+    if key in _POOLS:
+        return _POOLS[key]
+    pool = _POOLS[key] = {False: [], True: []}  # memoised: the signings and the replacement finder ask for the same one
+    cap = PERSUADE_CAP * my_rep if my_rep else None
+    for r in rows:
+        if r["club"] == managed or r.get("loan_from") == managed:  # not your own, nor those you've loaned out
+            continue
+        left = days_left(r, game)
+        pre = bool(r["club"]) and left is not None and 0 <= left <= PRE_CONTRACT_DAYS  # a pre-contract costs no fee: the value doesn't count
+        if r["club"] and not r["value"] and not pre:  # no value: FM's Not for Sale
+            continue
+        if cap is not None and int(r["rep"] or 0) > cap:  # no one above the cap would come (persuadable())
+            continue
+        value, wage = int(r["value"] or 0), int(r["wage"] or 0)
+        est = wage_estimate(fit, r, my_rep)
+        ask = max(wage, est or 0)  # what he'd cost a week: his wage now, or the estimate if that's more
+        if (budget is not None and value > budget and not pre) or (wages is not None and ask > wages):
+            continue
+        pos = r.get("positions")
+        pool[bool(r["keeper"])].append((r, value, wage, pos if pos and len(pos) >= len(FM_POSITIONS) else None, pre, est))
+    return pool
+
+
 def xi_page(save_dir, w, cfg, managed):
     """The filters page's XI tiles: save.toml's `xi` (the tactic's slots: a label, the weights position to score it on and
     FM positions the player must be accomplished in), the squad's best XI for it (the assignment of players to slots with
@@ -953,24 +988,7 @@ def xi_page(save_dir, w, cfg, managed):
     sell.sort(key=lambda c: -(c["value"] or 0))
     out.append({"sell": True, "pos": "Sell list", "n": len(sell), "bar": bar, "rows": sell[:SELL_LIST],
                 "sub": f"in no slot's XI nor its first reserve, by value · young players whose PA reaches {bar} (the XI's median CA) are kept" if bar else "by value"})
-    pool = {False: [], True: []}  # everyone who could be signed, filtered once, outfield and keepers: (row, value, wage, FM's position ratings, one letter each, pre-contract, wage estimate)
-    cap = PERSUADE_CAP * my_rep if my_rep else None
-    for r in rows:
-        if r["club"] == managed or r.get("loan_from") == managed:  # not your own, nor those you've loaned out
-            continue
-        left = days_left(r, game)
-        pre = bool(r["club"]) and left is not None and 0 <= left <= PRE_CONTRACT_DAYS  # a pre-contract costs no fee: the value doesn't count
-        if r["club"] and not r["value"] and not pre:  # no value: FM's Not for Sale
-            continue
-        if cap is not None and int(r["rep"] or 0) > cap:  # no one above the cap would come (persuadable())
-            continue
-        value, wage = int(r["value"] or 0), int(r["wage"] or 0)
-        est = wage_estimate(fit, r, my_rep)
-        ask = max(wage, est or 0)  # what he'd cost a week: his wage now, or the estimate if that's more
-        if (budget is not None and value > budget and not pre) or (wages is not None and ask > wages):
-            continue
-        pos = r.get("positions")
-        pool[bool(r["keeper"])].append((r, value, wage, pos if pos and len(pos) >= len(FM_POSITIONS) else None, pre, est))
+    pool = signing_pool(rows, managed, game, fit, my_rep, budget, wages)  # everyone who could be signed, outfield and keepers
     seen = {}
     for i, slot in enumerate(slots):
         seen.setdefault((slot["score"], tuple(slot.get("fm", [])), tuple(slot.get("roles", []))), []).append(i)
@@ -1220,6 +1238,140 @@ def write_player_stats(save, out):
         return
     path.parent.mkdir(exist_ok=True)
     path.write_text(f"STATS({json.dumps(data, ensure_ascii=False, separators=(',', ':'))});", encoding="utf-8")
+
+
+# --- replacement finder: the history overlay's "Similar players you could sign" ---
+
+SIMILAR_LIST = 10  # signable players listed per squad player
+SIMILAR_MAX_DROP = 1.0  # a replacement may score at most this far below the player at his best position (familiarity factor included)
+SIMILAR_CA_BELOW, SIMILAR_CA_ABOVE = 12, 20  # prefilter: candidates' CA from this far below to this far above his (a replacement may be better)
+SIMILAR_MIN_BAND = 3  # candidates must be at least competent at his best position (BANDS; 3 = competent, scored at FAMILIARITY's factor)
+SIMILAR_SCALE = 4.0  # match % = 100 x (1 - distance / this), the distance being the weighted RMS gap in attribute points (1-20) over the position's weights
+
+
+def similar_players(save_dir, w, cfg, managed, squad):
+    """{"date", "players": {uid: {"pos", "score", "ca", "pa", "rows": [candidate, ...]}}} for out/<save>/history/similar.js: for each of the
+    squad's players (rows with a uid; loan-ins skipped), the SIMILAR_LIST signable players from the latest world file whose attributes are
+    closest to his over his best position's weights (weighted RMS gap, so what matters for the role dominates), ranked by that, as "match %".
+    The pool is the signings' (signing_pool: budgets, reputation cap, Not for Sale); candidates need FM position ratings with at least
+    SIMILAR_MIN_BAND at his best position, a CA within SIMILAR_CA_BELOW / SIMILAR_CA_ABOVE of his, and a score no more than
+    SIMILAR_MAX_DROP under his. None without a world file."""
+    files = world_files(save_dir)
+    uids = {str(r["uid"]) for r in squad if r.get("uid") is not None and r.get("loan") != "in"}
+    if not files or not uids:
+        return None
+    path = files[-1]
+    attrs, rows = read_world(path)
+    game = path.name[:10]
+    fit = wage_fit(path)
+    mine = [r for r in rows if r["club"] == managed]
+    my_rep = next((int(r["club_rep"]) for r in mine if r.get("club_rep")), None)
+    my_div = Counter(r["div"] for r in mine).most_common(1)[0][0] if mine else ""
+    home = home_nations(my_div)
+    pool = signing_pool(rows, managed, game, fit, my_rep, cfg.get("transfer_budget"), cfg.get("wage_budget"))
+    col = {a: i for i, a in enumerate(attrs)}
+    vecs = {}  # uid -> his attributes as bytes (letter = level + 64; '-' = unknown), built the first time a candidate passes the cheap filters
+
+    def vec(r):
+        v = vecs.get(r["uid"])
+        if v is None:
+            v = vecs[r["uid"]] = attr_string(r, attrs).encode("ascii")
+        return v
+
+    by_ca = {}  # per kind (outfield / keeper): the pool with ratings and a CA, by CA
+    for kind, entries in pool.items():
+        es = sorted(((int(e[0]["ca"]), e) for e in entries if e[3] is not None and e[0].get("ca")), key=lambda t: t[0])
+        by_ca[kind] = ([c for c, _ in es], [e for _, e in es])
+    # The squad's players: his best position (playable_score), its weights and his levels there; grouped by kind and position so each
+    # group's candidates (competent or better there, with their raw score and factor) are built once, over the CA range its players need
+    todo = []
+    for s in (r for r in rows if r["uid"] in uids):
+        if not s.get("ca") or not s["age"]:
+            continue
+        keeper = bool(s["keeper"])
+        groups = {"GK": w["gk"]} if keeper else w["outfield"]
+        sv = vec(s)
+        levels = {a: sv[col[a]] - 64 for a in {a for g in groups.values() for a in g}}
+        if any(v < 1 for v in levels.values()):
+            continue
+        raws = weighted(levels, groups)
+        best, top, _ = playable_score(raws, s.get("positions"))
+        todo.append((s, keeper, best, top, raws[best], sv))
+    out = {}
+    t0 = time.perf_counter()
+    for (keeper, best), grp in itertools.groupby(sorted(todo, key=lambda t: (t[1], t[2])), key=lambda t: (t[1], t[2])):
+        grp = list(grp)
+        wt = (w["gk"] if keeper else w["outfield"][best])
+        cols = [col[a] for a in wt]
+        weights = list(wt.values())
+        total = sum(weights)
+        get = itemgetter(*cols) if len(cols) > 1 else (lambda b, c=cols[0]: (b[c],))
+        cas, entries = by_ca[keeper]
+        lo = bisect.bisect_left(cas, min(int(t[0]["ca"]) for t in grp) - SIMILAR_CA_BELOW)
+        hi = bisect.bisect_right(cas, max(int(t[0]["ca"]) for t in grp) + SIMILAR_CA_ABOVE)
+        own, neigh = zone(tuple(POS_FM[best]))
+        zone_key = itemgetter(*own, *neigh, *own, *neigh)  # (at least two indexes, so it always returns a tuple) the ratings that matter here
+        bands = {}  # those ratings -> his band here (-1: none): a few dozen distinct, against ~100k distinct ratings strings
+        gc, graw, gfac, gband, gv, gsq, gent = [], [], [], [], [], [], []  # the group's candidates, by CA: CA, raw score, familiarity factor, band, levels, Σ weight × level² (when first needed), pool entry
+        for ca_, e in zip(cas[lo:hi], entries[lo:hi]):
+            key = zone_key(e[3])
+            band = bands.get(key)
+            if band is None:
+                pb = pos_band(best, e[3])
+                band = bands[key] = -1 if pb is None else pb
+            if band < SIMILAR_MIN_BAND:
+                continue
+            v = get(vec(e[0]))
+            if 45 in v:  # an attribute he hasn't got a value for ('-')
+                continue
+            gc.append(ca_)
+            graw.append(sum(map(mul, weights, v)) / total - 64)
+            gfac.append(FAMILIARITY[band])
+            gband.append(band)
+            gv.append(v)
+            gsq.append(None)
+            gent.append(e)
+        for s, _, _, top, raw, sv in grp:
+            ca = int(s["ca"])
+            mine_v = get(sv)
+            ws = [x * a for x, a in zip(weights, mine_v)]
+            const = sum(map(mul, ws, mine_v))
+            floor = top - SIMILAR_MAX_DROP
+            i0, i1 = bisect.bisect_left(gc, ca - SIMILAR_CA_BELOW), bisect.bisect_right(gc, ca + SIMILAR_CA_ABOVE)
+            # d (the weighted RMS gap) is at least |raw score gap| (Cauchy-Schwarz): look at the nearest scores first, stop once they can't beat the 10th
+            near = sorted((abs(graw[i] - raw), i) for i in range(i0, i1) if graw[i] * gfac[i] >= floor)
+            heap = []  # (-d2, i): the SIMILAR_LIST closest so far
+            for gap, i in near:
+                if len(heap) == SIMILAR_LIST and gap * gap >= -heap[0][0]:
+                    break
+                if gsq[i] is None:
+                    gsq[i] = sum(map(mul, weights, map(mul, gv[i], gv[i])))
+                d2 = (gsq[i] - 2 * sum(map(mul, ws, gv[i])) + const) / total  # Σ w (v - s)² expanded, so the inner sum is one multiply per attribute
+                if len(heap) < SIMILAR_LIST:
+                    heapq.heappush(heap, (-d2, i))
+                elif d2 < -heap[0][0]:
+                    heapq.heapreplace(heap, (-d2, i))
+            rows_ = []
+            for nd2, i in sorted(heap, reverse=True):
+                r, value, wage, rating, pre, est = gent[i]
+                p = persuadable(r, my_rep, home)
+                rows_.append({"name": r["name"], "uid": int(r["uid"]), "club": r["club"] or "Free agent", "div": r["div"], "age": int(r["age"]) if r["age"] else None,
+                              "score": round(graw[i] * gfac[i], 2), "ca": gc[i], "pa": int(r["pa"]) if r.get("pa") else None, "value": value or None, "wage": wage or None, "est": est,
+                              "pers": None if p is None else round(p * 100), "pre": pre, "cend": r.get("contract_end") or None, "cdays": days_left(r, game),
+                              "warn": warnings(r), "match": round(max(0.0, 1 - math.sqrt(-nd2) / SIMILAR_SCALE) * 100), "fam": BAND_NAMES[gband[i]] if gband[i] < 4 else None})
+            out[s["uid"]] = {"pos": best, "score": round(top, 2), "ca": ca, "pa": int(s["pa"]) if s.get("pa") else None, "rows": rows_}
+    print(f"similar: {len(out)} squad players, {time.perf_counter() - t0:.1f}s")
+    return {"date": game, "drop": SIMILAR_MAX_DROP, "players": out}
+
+
+def write_similar(out, data):
+    """out/<save>/history/similar.js: SIMILAR({...}), loaded lazily by the squad page's history overlay. Removed without a world file."""
+    path = out / "history" / "similar.js"
+    if not data:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(f"SIMILAR({json.dumps(data, ensure_ascii=False, separators=(',', ':'))});", encoding="utf-8")
 
 
 # --- staff ---
@@ -2485,6 +2637,7 @@ def build(save):
     ss = staff_signings(save_dir, cfg, w, club_staff, managed)
     extras = {
         "squad": {"top": contract_alerts(save_dir, managed, signed_up, xi)},
+        "similar": similar_players(save_dir, w, cfg, managed, signed_up),  # not a page: write_pages puts it in history/similar.js
         # the divisions' medians of the charts page's attributes, then players' search minimums per position
         "players": {"bottom": [{"section": "FM search helpers", "collapsed": True}, *filter(None, [division_medians(chart)]),
                                *filters(signed_up, w)]},
@@ -2547,6 +2700,7 @@ def write_pages(save, config, cfg, pages, extras=None):
         (out / f"{page}.html").write_text(page_html, encoding="utf-8")
     write_world_history(save, out)
     write_player_stats(save, out)
+    write_similar(out, extras.get("similar"))
     print(f"[{save}] out/{save}/: " + ", ".join(f"{p} ({world_count(d) if isinstance(d, dict) and 'total' in d else len(d['rows']) if isinstance(d, dict) else sum(0 in r.get('batches', [0]) for r in d)})" for p, (_, d, *_) in pages.items()
                                                  if p not in (*TILE_PAGES, "charts", "tactics", "finance")))
     return out

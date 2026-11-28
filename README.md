@@ -204,7 +204,7 @@ Press the number keys to move between pages, and **?** on any page for its keybo
 If you've added screenshots, **Latest** and **Latest staff** links appear at the end of the menu: just the players and staff from your latest screenshots.
 
 Click any column heading in any table to sort by it (click again to reverse). Double-click a player (or press Enter) to see their history:
-attributes, CA and PA over time, and season stats. Press **d** on one player, then open another, to compare the two side by side.
+attributes, CA and PA over time, and season stats. On the squad page it also lists the players in the game most like him that you could sign (**f** jumps to the list): a replacement finder for a player who is leaving or out of contract. Press **d** on one player, then open another, to compare the two side by side.
 Type in the box at the top to filter: for example, `age<=21 best=CB` shows centre-backs aged 21 and under, `pa>=140` players with a PA of 140 or more.
 
 To open the pages yourself, ask your assistant to "open my squad page".
