@@ -35,6 +35,10 @@ __THEME__
   th.num, td.num { text-align: right; }
   th { cursor: pointer; user-select: none; font-weight: 600; font-size: 12px; color: var(--purple); border-bottom: 1px solid var(--line); }
   #main thead th { position: sticky; top: var(--barh, 0px); z-index: 2; background: var(--surface); }
+  /* A table wider than the page scrolls sideways in #main, which makes #main the sticky container, so the header can't stick to the page. Then syncHead() moves the header with a transform instead */
+  #main.scrolls thead { position: relative; z-index: 2; }
+  #main.scrolls thead th { position: static; }
+  html { scroll-padding-top: calc(var(--barh, 0px) + var(--headh, 0px)); }  /* keyboard moves scroll the cursor cell out from under the bar and the header */
   tbody td { border-bottom: 1px solid #262a3c; }
   th.sorted { color: var(--cyan); }
   th[title] { text-decoration: underline dotted var(--line); text-underline-offset: 4px; }
@@ -507,9 +511,23 @@ function render(again = true) {
   }).join("") + "</tr>"; }).join("");
   const mainEl = document.getElementById("main");
   mainEl.classList.toggle("scrolls", mainEl.firstElementChild.scrollWidth > mainEl.clientWidth + 1);
+  document.documentElement.style.setProperty("--headh", document.querySelector("#main thead").offsetHeight + "px");
+  syncHead();
   document.querySelector("td.cur")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   save();
 }
+
+// Sideways-scrolling table (#main.scrolls): keep the header under the toolbar while the page scrolls down by translating it
+let headRaf = 0;
+function syncHead() {
+  const mainEl = document.getElementById("main"), thead = mainEl.querySelector("thead"), table = mainEl.firstElementChild;
+  if (!mainEl.classList.contains("scrolls")) { thead.style.transform = ""; return; }
+  const barh = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--barh")) || 0;
+  const off = Math.max(0, Math.min(barh - table.getBoundingClientRect().top, table.offsetHeight - thead.offsetHeight * 2));
+  thead.style.transform = off ? `translateY(${off}px)` : "";
+}
+addEventListener("scroll", () => { if (!headRaf) headRaf = requestAnimationFrame(() => { headRaf = 0; syncHead(); }); }, { passive: true });
+addEventListener("resize", () => syncHead());
 
 // Cursor moves within the shown page only change classes (no rebuild of 100 rows, the header and the toolbar)
 function moveCursor() {
