@@ -77,6 +77,7 @@ function render() {
       <ul class="notes">${T.notes.map(n => `<li>${esc(n)}</li>`).join("")}</ul>
       ${T.curN < 5 ? `<div class="sub">This season (${esc(T.curLabel)}): only ${T.curN} league match${T.curN === 1 ? "" : "es"} so far; it shows here from 5.</div>` : ""}</div>
     <div class="tile"><div class="ttitle">Table · ${esc(S.label)}</div>${table(S)}</div>
+    <div id="opp">${oppTile()}</div>
     <div class="grid">
       <div class="tile"><div class="ttitle">Chances for and against</div><div class="sub">xG for per match (right = more) against xG against (up = fewer). Top right is best.</div><div id="scatter"></div></div>
       <div class="tile"><div class="ttitle">Recent matches</div><div class="sub">League and cup, newest first. xG when the match's stats were kept.</div>${recent()}</div>
@@ -132,32 +133,118 @@ function formChart(S) {
     <div class="chips">${series.map(s => `<span class="chip"><b style="color:var(--${s.c})">●</b> ${esc(s.l)}</span>`).join("")}<span class="chip">x = match number (rolling window ends there)</span></div>`;
 }
 
-function standTile(S) {
-  const me = S.clubs.find(c => c.me), N = S.clubs.length;
-  const rows = T.metrics.map(m => {
-    const vs = S.clubs.map(c => c.vals[m.key]).filter(v => v != null), v = me.vals[m.key];
+// One club's number on every metric against the league: value, league mean, sd, rank. Used for the managed club's strengths and the next opponent's.
+function standRows(S, club) {
+  return T.metrics.map(m => {
+    const vs = S.clubs.map(c => c.vals[m.key]).filter(v => v != null), v = club.vals[m.key];
     if (v == null || vs.length < 3) return null;
     const mean = vs.reduce((a, b) => a + b, 0) / vs.length, sd = Math.sqrt(vs.reduce((a, b) => a + (b - mean) ** 2, 0) / vs.length);
     const dir = m.better === "lo" ? -1 : 1, z = sd ? (v - mean) / sd : 0;
     const rank = 1 + vs.filter(x => dir * x > dir * v).length;
     return { m, v, mean, z, zg: z * dir, rank, n: vs.length };
   }).filter(Boolean);
-  const unit = m => m.key === "poss" || m.key === "pass" ? "%" : m.key === "xgs" ? " per shot" : " per match";
-  const num = (r, x) => x.toFixed(r.m.dec) + unit(r.m);
-  const line = r => r.m.better
-    ? `${r.m.label}: ${num(r, r.v)} against a league average of ${num(r, r.mean)}, ${Math.abs(r.z).toFixed(1)} sd ${r.zg >= 0 ? "better" : "worse"} (${ord(r.rank)} best of ${r.n}).`
-    : `${r.m.label}: ${num(r, r.v)} against a league average of ${num(r, r.mean)}, ${Math.abs(r.z).toFixed(1)} sd ${r.z >= 0 ? "above" : "below"} (${ord(r.rank)} highest of ${r.n}).`;
+}
+const unitOf = m => m.key === "poss" || m.key === "pass" ? "%" : m.key === "xgs" ? " per shot" : " per match";
+const numOf = (r, x) => x.toFixed(r.m.dec) + unitOf(r.m);
+const lineOf = r => r.m.better
+  ? `${r.m.label}: ${numOf(r, r.v)} against a league average of ${numOf(r, r.mean)}, ${Math.abs(r.z).toFixed(1)} sd ${r.zg >= 0 ? "better" : "worse"} (${ord(r.rank)} best of ${r.n}).`
+  : `${r.m.label}: ${numOf(r, r.v)} against a league average of ${numOf(r, r.mean)}, ${Math.abs(r.z).toFixed(1)} sd ${r.z >= 0 ? "above" : "below"} (${ord(r.rank)} highest of ${r.n}).`;
+// The 3 best and 3 worst numbers (xG diff left out) and the neutral style numbers, furthest from average first
+function strengthsOf(rows) {
   const good = rows.filter(r => r.m.better && r.m.key !== "xgd").sort((a, b) => b.zg - a.zg);
-  const style = rows.filter(r => !r.m.better).sort((a, b) => Math.abs(b.z) - Math.abs(a.z)).slice(0, 3);
-  const list = arr => `<ul class="notes">${arr.map(r => `<li>${esc(line(r))}</li>`).join("")}</ul>`;
-  const strengths = good.slice(0, 3).filter(r => r.zg > 0), weak = good.slice(-3).reverse().filter(r => r.zg < 0);
+  return { strengths: good.slice(0, 3).filter(r => r.zg > 0), weak: good.slice(-3).reverse().filter(r => r.zg < 0),
+           style: rows.filter(r => !r.m.better).sort((a, b) => Math.abs(b.z) - Math.abs(a.z)) };
+}
+
+function standTile(S) {
+  const me = S.clubs.find(c => c.me), N = S.clubs.length;
+  const rows = standRows(S, me);
+  const { strengths, weak, style } = strengthsOf(rows);
+  const list = arr => `<ul class="notes">${arr.map(r => `<li>${esc(lineOf(r))}</li>`).join("")}</ul>`;
   return `<div class="grid" style="margin-bottom:8px"><div><div class="ttitle" style="color:var(--green)">Strengths</div>${strengths.length ? list(strengths) : `<div class="sub">Nothing above the league average.</div>`}</div>
     <div><div class="ttitle" style="color:var(--red)">Weaknesses</div>${weak.length ? list(weak) : `<div class="sub">Nothing below the league average.</div>`}</div></div>
     <div class="sub">sd = standard deviations from the league average across the ${N} clubs (about ±1 is clearly different, ±2 is extreme). The xG diff is left out, as it is just xG for minus xG against.</div>
-    <div class="ttitle" style="margin-top:10px">Style (neither good nor bad): furthest from average</div>${list(style)}
+    <div class="ttitle" style="margin-top:10px">Style (neither good nor bad): furthest from average</div>${list(style.slice(0, 3))}
     <div class="ttitle" style="margin-top:10px">Rank on every number</div>
     <table><thead><tr><th class="l">Metric</th><th>${esc(T.managed)}</th><th>League avg</th><th title="1st = best; for numbers where neither is better, 1st = highest">Rank</th><th title="standard deviations from the league average, positive = better where one is better">vs avg (sd)</th></tr></thead><tbody>
     ${rows.map(r => `<tr><td class="l" title="${esc(r.m.tip)}">${esc(r.m.label)}</td><td>${r.v.toFixed(r.m.dec)}</td><td>${r.mean.toFixed(r.m.dec)}</td><td>${ord(r.rank)} / ${r.n}</td><td><span class="z ${r.m.better ? zc(r.zg) : ""}">${sg(r.m.better ? r.zg : r.z, 1)}</span></td></tr>`).join("")}</tbody></table>`;
+}
+
+// ---- Next-opponent report: the latest season's numbers for any club, against the managed club's ----
+let oppUid = null;
+function oppTile() {
+  const O = T.opp, S = T.seasons[0];
+  if (!O || !S || !S.clubs.some(c => c.me)) return "";
+  const me = S.clubs.find(c => c.me), N = S.clubs.length;
+  const cands = S.clubs.filter(c => c.now && !c.me).sort((a, b) => S.table.findIndex(t => t.uid === a.uid) - S.table.findIndex(t => t.uid === b.uid));
+  if (!cands.some(c => c.uid === oppUid)) oppUid = cands.some(c => c.uid === O.default) ? O.default : cands[0]?.uid;
+  const op = cands.find(c => c.uid === oppUid);
+  if (!op) return "";
+  const D = O.clubs[op.uid], M = O.clubs[me.uid], nx = O.next[op.uid];
+  const pos = c => S.table.findIndex(t => t.uid === c.uid) + 1, tr = c => S.table.find(t => t.uid === c.uid);
+  const gdf = t => t.gf - t.ga, nm = esc(op.name);
+  const isDef = op.uid === O.default;
+  const nextTxt = nx ? `${nx.date}, ${nx.home ? "home" : "away"}${nx.cup ? ", cup" : ""}` : "no fixture in the match data";
+  const opts = cands.map(c => { const n = O.next[c.uid]; return `<option value="${esc(c.uid)}"${c.uid === op.uid ? " selected" : ""}>${pos(c)}. ${esc(c.name)}${n ? ` · next ${n.date} ${n.home ? "H" : "A"}${n.cup ? " (cup)" : ""}` : ""}</option>`; }).join("");
+  // form
+  const fm = d => d.last5.map(m => { const r = m.gf > m.ga ? ["W", "bw"] : m.gf < m.ga ? ["L", "bl"] : ["D", "bd"];
+    return `<span class="badge ${r[1]}" title="${esc(m.date)} ${esc(m.opp)} ${m.home ? "home" : "away"} ${m.gf}–${m.ga}${m.xgf == null ? "" : `, xG ${m.xgf.toFixed(1)}–${m.xga.toFixed(1)}`}">${r[0]}</span> <span class="sub">${m.gf}–${m.ga}</span>`; }).join(" ");
+  const f5 = d => { const g = d.last5.filter(m => m.xgf != null); return g.length ? [g.reduce((a, m) => a + m.xgf, 0) / g.length, g.reduce((a, m) => a + m.xga, 0) / g.length, g.length] : null; };
+  const x5 = d => { const v = f5(d); return v ? `${v[0].toFixed(2)} – ${v[1].toFixed(2)}${v[2] < d.last5.length ? ` <span class="sub">(${v[2]} matches)</span>` : ""}` : "–"; };
+  const luck = c => { const t = c.tot, d = t.pts - t.xpts; return `<span class="z ${zc(d / 3)}">${sg(d, 1)}</span>`; };
+  const cmp = `<table><thead><tr><th class="l">${esc(S.label)}</th><th>${nm}</th><th>${esc(T.managed)}</th></tr></thead><tbody>
+    <tr><td class="l">Table position</td><td>${ord(pos(op))} of ${N}</td><td>${ord(pos(me))} of ${N}</td></tr>
+    <tr><td class="l">Points / matches</td><td>${tr(op).pts} / ${tr(op).p}</td><td>${tr(me).pts} / ${tr(me).p}</td></tr>
+    <tr><td class="l">Goal difference</td><td>${sg(gdf(tr(op)), 0)}</td><td>${sg(gdf(tr(me)), 0)}</td></tr>
+    <tr><td class="l" title="expected points from xG, over the matches with stats">xPts</td><td>${op.tot.xpts.toFixed(1)}</td><td>${me.tot.xpts.toFixed(1)}</td></tr>
+    <tr><td class="l" title="points minus xPts: positive = more points than the chances deserved">Pts−xPts (luck)</td><td>${luck(op)}</td><td>${luck(me)}</td></tr>
+    <tr><td class="l">Last 5 league matches</td><td>${fm(D) || "–"}</td><td>${fm(M) || "–"}</td></tr>
+    <tr><td class="l" title="average over those matches that have stats: xG for – xG against">Last 5 xG for – against</td><td>${x5(D)}</td><td>${x5(M)}</td></tr></tbody></table>`;
+  // strengths and weaknesses: the same numbers as "Where ... stand", with the managed club's value beside
+  const rows = standRows(S, op), mine = Object.fromEntries(standRows(S, me).map(r => [r.m.key, r]));
+  const { strengths, weak, style } = strengthsOf(rows);
+  const sdCell = r => `<span class="z ${r.m.better ? zc(r.zg) : ""}">${sg(r.m.better ? r.zg : r.z, 1)}</span>`;
+  const sw = (arr, empty) => arr.length ? `<table><thead><tr><th class="l">Metric</th><th>${nm}</th><th title="standard deviations from the league average, positive = better">sd</th><th>Rank</th><th>${esc(T.managed)}</th><th>sd</th></tr></thead><tbody>
+    ${arr.map(r => { const q = mine[r.m.key]; return `<tr><td class="l" title="${esc(r.m.tip)}">${esc(r.m.label)}</td><td>${r.v.toFixed(r.m.dec)}</td><td>${sdCell(r)}</td><td>${ord(r.rank)}/${r.n}</td><td>${q ? q.v.toFixed(r.m.dec) : "–"}</td><td>${q ? sdCell(q) : "–"}</td></tr>`; }).join("")}</tbody></table>` : `<div class="sub">${empty}</div>`;
+  const sty = `<table><thead><tr><th class="l">Style</th><th>${nm}</th><th>sd</th><th>${esc(T.managed)}</th><th>sd</th></tr></thead><tbody>
+    ${style.map(r => { const q = mine[r.m.key]; return `<tr><td class="l" title="${esc(r.m.tip)}">${esc(r.m.label)}</td><td>${r.v.toFixed(r.m.dec)}</td><td>${sdCell(r)}</td><td>${q ? q.v.toFixed(r.m.dec) : "–"}</td><td>${q ? sdCell(q) : "–"}</td></tr>`; }).join("")}</tbody></table>`;
+  // home / away, with this match's venue marked; ranks over the league for the notes
+  const venue = nx && !nx.cup ? (nx.home ? "away" : "home") : null;  // where THEY play
+  const ha = ["home", "away"].map(k => { const x = D[k]; return x ? `<tr class="${venue === k ? "me" : ""}"><td class="l">${k === "home" ? "At home" : "Away"}${venue === k ? " <span class='sub'>this match</span>" : ""}</td><td>${x.n}</td><td>${x.ppg.toFixed(2)}</td><td>${x.xpts.toFixed(2)}</td><td>${x.xgf.toFixed(2)}</td><td>${x.xga.toFixed(2)}</td><td>${x.gf.toFixed(2)}</td><td>${x.ga.toFixed(2)}</td></tr>` : ""; }).join("");
+  const haTab = ha ? `<table><thead><tr><th class="l">${nm}</th><th title="matches with stats">M</th><th>Pts/game</th><th title="expected points per game from xG">xPts/game</th><th>xG for</th><th>xG against</th><th>Goals for</th><th>Goals against</th></tr></thead><tbody>${ha}</tbody></table>` : `<div class="sub">No matches with stats.</div>`;
+  const venueRank = (k, key) => { const vs = S.clubs.map(c => O.clubs[c.uid]?.[k]).filter(x => x && x.n >= 3).map(x => x[key]), v = D[k]?.[key];
+    return v == null || D[k].n < 3 ? null : [1 + vs.filter(x => x > v).length, vs.length]; };
+  // earlier meetings
+  const h2h = D.h2h.length ? `<table><thead><tr><th class="l">Date</th><th class="l">Venue</th><th>Score</th><th>xG</th></tr></thead><tbody>${D.h2h.map(m => `<tr><td class="l">${esc(m.date)}</td><td class="l">${m.home ? "home" : "away"}</td><td>${esc(T.managed)} ${m.gf}–${m.ga}</td><td>${m.xgf == null ? "–" : `${m.xgf.toFixed(1)}–${m.xga.toFixed(1)}`}</td></tr>`).join("")}</tbody></table>` : `<div class="sub">No league meeting with ${nm} yet in ${esc(S.label)}.</div>`;
+  // key players
+  const thr = D.threats.length ? `<table><thead><tr><th class="l">Attacking threat</th><th>Mins</th><th>Goals</th><th>Assists</th><th title="expected goals per 90">xG/90</th><th title="expected assists per 90">xA/90</th><th title="xG + xA per 90">Sum</th></tr></thead><tbody>
+    ${D.threats.map(p => `<tr><td class="l">${esc(p.name)}</td><td>${p.min}</td><td>${p.goals}</td><td>${p.assists}</td><td>${p.xg90.toFixed(2)}</td><td>${p.xa90.toFixed(2)}</td><td><b>${(p.xg90 + p.xa90).toFixed(2)}</b></td></tr>`).join("")}</tbody></table>` : `<div class="sub">No one with ${O.minutes}+ minutes and xG / xA recorded.</div>`;
+  const dfn = D.defs.length ? `<table><thead><tr><th class="l">Defensive player</th><th>Mins</th><th title="tackles per 90, per 50% of the opponents' possession">Tackles/90⁎</th><th title="interceptions per 90, per 50% of the opponents' possession">Int/90⁎</th><th>Sum</th></tr></thead><tbody>
+    ${D.defs.map(p => `<tr><td class="l">${esc(p.name)}</td><td>${p.min}</td><td>${p.tkl.toFixed(2)}</td><td>${p.int.toFixed(2)}</td><td><b>${(p.tkl + p.int).toFixed(2)}</b></td></tr>`).join("")}</tbody></table>` : `<div class="sub">No one with ${O.minutes}+ minutes.</div>`;
+  // notes
+  const notes = [], t = tr(op), v = op.vals, lastN = D.last5.length, lk = op.tot.pts - op.tot.xpts;
+  notes.push(`${op.name} are ${ord(pos(op))} of ${N} with ${t.pts} points from ${t.p} matches (goal difference ${sg(gdf(t), 0)}); xPts says ${op.tot.xpts.toFixed(1)}, so ${Math.abs(lk) < 1.5 ? "their results match their chances" : lk > 0 ? `they have ${lk.toFixed(1)} points more than their chances deserved` : `they have ${(-lk).toFixed(1)} points fewer than their chances deserved`}.`);
+  if (lastN) { const w = D.last5.filter(m => m.gf > m.ga).length, d = D.last5.filter(m => m.gf === m.ga).length, l = lastN - w - d, v5 = f5(D);
+    notes.push(`Last ${lastN}: ${w}W ${d}D ${l}L, ${D.last5.reduce((a, m) => a + m.gf, 0)} goals for and ${D.last5.reduce((a, m) => a + m.ga, 0)} against${v5 ? `; xG ${v5[0].toFixed(2)} for and ${v5[1].toFixed(2)} against per match (season: ${v.xgf.toFixed(2)} and ${v.xga.toFixed(2)})` : ""}.`); }
+  for (const k of venue ? [venue] : ["home", "away"]) { const a = venueRank(k, "xga"), b = venueRank(k, "xgf"), x = D[k];
+    if (a) notes.push(`They concede ${x.xga.toFixed(2)} xG a match ${k === "home" ? "at home" : "away"}, the ${ord(a[0])} most of ${a[1]} clubs${venue ? ` (this match is ${venue === "home" ? "at their ground" : "at yours"})` : ""}.`);
+    if (b) notes.push(`They create ${x.xgf.toFixed(2)} xG a match ${k === "home" ? "at home" : "away"}, the ${ord(b[0])} most of ${b[1]} clubs.`); }
+  if (strengths[0]) notes.push(`Strongest on ${strengths[0].m.label}: ${lineOf(strengths[0]).replace(/^[^:]+: /, "")}`);
+  if (weak[0]) notes.push(`Weakest on ${weak[0].m.label}: ${lineOf(weak[0]).replace(/^[^:]+: /, "")}`);
+  if (D.threats[0]) { const p = D.threats[0]; notes.push(`${p.name} is their main threat: ${p.goals} goal${p.goals === 1 ? "" : "s"} and ${p.assists} assist${p.assists === 1 ? "" : "s"} in ${p.min} minutes, ${(p.xg90 + p.xa90).toFixed(2)} xG + xA per 90.`); }
+  if (D.defs[0]) { const p = D.defs[0]; notes.push(`${p.name} is their busiest defender: ${p.tkl.toFixed(2)} tackles and ${p.int.toFixed(2)} interceptions per 90 (per 50% of the opponents' possession).`); }
+  if (D.h2h.length) notes.push("Earlier this season: " + D.h2h.map(m => `${m.home ? "at home" : "away"} ${m.gf}–${m.ga} on ${m.date}${m.xgf == null ? "" : ` (xG ${m.xgf.toFixed(1)}–${m.xga.toFixed(1)})`}`).join("; ") + ".");
+  return `<div class="tile"><div class="ttitle">Next opponent · ${esc(S.label)}</div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin:4px 0 8px"><label>Opponent <select id="oppsel" style="font:inherit;color:var(--fg);background:var(--desk);border:1px solid var(--line);border-radius:6px;padding:2px 6px">${opts}</select></label>
+      <span class="sub">${isDef ? `Default: ${esc(O.rule)}.` : `Default is ${esc(S.clubs.find(c => c.uid === O.default)?.name || "")} (${esc(O.rule)}).`} Selected: ${esc(nextTxt)}.</span></div>
+    <ul class="notes">${notes.map(n => `<li>${esc(n)}</li>`).join("")}</ul>
+    <div class="grid" style="margin-top:8px"><div>${cmp}</div><div><div class="ttitle">Home and away</div>${haTab}<div class="ttitle" style="margin-top:10px">Earlier meetings</div>${h2h}</div></div>
+    <div class="grid" style="margin-top:10px"><div><div class="ttitle" style="color:var(--green)">Their strengths</div>${sw(strengths, "Nothing above the league average.")}</div>
+      <div><div class="ttitle" style="color:var(--red)">Their weaknesses</div>${sw(weak, "Nothing below the league average.")}</div></div>
+    <div class="sub">Numbers and sd as in “Where ${esc(T.managed)} stand” (standard deviations from the league average; the managed club's own number beside for contrast).</div>
+    <div class="ttitle" style="margin-top:10px">Style (neither good nor bad)</div>${sty}
+    <div class="grid" style="margin-top:10px"><div><div class="ttitle">Key threats</div>${thr}</div><div><div class="ttitle">Defensive leaders</div>${dfn}</div></div>
+    <div class="sub">Players of ${nm} with ${O.minutes}+ ${esc(S.label)} league minutes. Threats: xG + xA per 90. Defenders: tackles + interceptions per 90, per 50% of the opponents' possession (⁎, as on the starters tile).</div></div>`;
 }
 
 function splitsTile(S) {
@@ -256,6 +343,7 @@ function scatter(S) {
       <text x="${X(c.vals.xgf) + (X(c.vals.xgf) > P + (W - P - 10) * 0.65 ? -8 : 8)}" y="${Y(c.vals.xga) + 4}" text-anchor="${X(c.vals.xgf) > P + (W - P - 10) * 0.65 ? "end" : "start"}" class="${c.me ? "me" : "lbl"}">${esc(c.name)}</text></g>`).join("")}</svg>`;
 }
 
+document.addEventListener("change", e => { if (e.target.id === "oppsel") { oppUid = e.target.value; document.getElementById("opp").innerHTML = oppTile(); } });
 document.addEventListener("click", e => {
   const s = e.target.closest("[data-s]"), h = e.target.closest("#metrics th[data-k]");
   const fm = e.target.closest("[data-fm]"), fw = e.target.closest("[data-fw]");

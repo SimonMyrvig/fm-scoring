@@ -1525,9 +1525,10 @@ def poisson_xpts(xh, xa, cap=12):
 
 
 def team_form(my_matches, standings, acc, me):
-    """The managed club's season for the tactics page: its league matches with stats in date order (`form`), the league averages
-    per team per match (`lg`) and the splits (home / away, and by the opponent's place in the final table: top, middle, bottom third)."""
-    my_matches = sorted(my_matches, key=lambda m: m["date"])
+    """One club's season for the tactics page (the managed club's, or an opponent's for the next-opponent report): its league matches
+    with stats in date order (`form`; copies, `my_matches` is left as it was), the league averages per team per match (`lg`) and the
+    splits (home / away, and by the opponent's place in the final table: top, middle, bottom third; `me` is left out of the thirds)."""
+    my_matches = [dict(m) for m in sorted(my_matches, key=lambda m: m["date"])]
     rank = {t["uid"]: i for i, t in enumerate(standings, 1)}
     others = [t["uid"] for t in standings if t["uid"] != me]
     k = len(others)
@@ -1556,6 +1557,61 @@ def team_form(my_matches, standings, acc, me):
           "poss": sum(c["poss"] for c in acc.values()) / max(1, sum(c["pn"] for c in acc.values())),
           "ppg": sum(c["ptss"] for c in acc.values()) / nt} if nt else None
     return {"form": my_matches, "lg": lg, "splits": [x for x in splits if x]}
+
+
+def opponent_report(top, me, mine, comp, played, pool, groups, poss_map, minutes):
+    """The next-opponent tile's data for the latest season shown (`top`): per club of that season its last 5 league results, its home and away
+    lines (`team_form`, the same code as the managed club's), the earlier meetings with the managed club, its 3 main threats (xG + xA per 90) and 2 best
+    defenders (possession-adjusted tackles + interceptions per 90) among players with `minutes`+ (TACTICS_POOL) whose most-played club it is.
+    `mine` = the first team's fixtures. The default opponent is the next unplayed fixture's, else the club above in the table."""
+    by_club, played_by, acc, standings = top["_by_club"], top["_played"], top["_acc"], top["table"]
+    in_league = {c["uid"] for c in top["clubs"] if c["now"]}
+    upcoming = sorted((f for f in mine if not played(f)), key=lambda f: (f["date"], f["home_club_uid"]))
+    nxt = {}
+    for f in upcoming:
+        home = f["home_club_uid"] == me
+        opp = f["away_club_uid" if home else "home_club_uid"]
+        if opp != me:
+            nxt.setdefault(opp, {"date": f["date"], "home": home, "cup": f["competition_id"] != comp})
+    default, rule = None, ""
+    for f in upcoming:  # the next fixture against a club of this league
+        opp = f["away_club_uid" if f["home_club_uid"] == me else "home_club_uid"]
+        if opp in in_league and opp != me:
+            n = nxt[opp]
+            default, rule = opp, f"the next fixture: {n['date']}, {'home' if n['home'] else 'away'}, {'cup' if n['cup'] else 'league'}"
+            break
+    if default is None:  # no fixture in the file after the game date: the club above in the table (the one below at the top)
+        order = [t["uid"] for t in standings if t["uid"] in in_league]
+        i = order.index(me) if me in order else 0
+        default = order[i - 1] if i > 0 else order[1] if len(order) > 1 else None
+        rule = "no later fixture in the match data: the club above in the table" if i > 0 else "no later fixture in the match data: the club below in the table"
+    clubs = {}
+    for c in top["clubs"]:
+        uid = c["uid"]
+        sp = {x["label"]: x for x in team_form(by_club.get(uid, []), standings, acc, uid)["splits"] if x["label"] in ("Home", "Away")}
+        keep = lambda x: {k: round(x[k], 3) for k in ("ppg", "xpts", "xgf", "xga", "gf", "ga")} | {"n": x["n"]} if x else None
+        last = sorted(played_by.get(uid, []), key=lambda m: m["date"])[-5:]
+        poss = poss_map.get(uid)
+        mates = [(u, a) for u, a in pool.items() if a["clubs"] and a["clubs"].most_common(1)[0][0] == uid and groups.get(u) not in (None, "GK")
+                 and (a["minutes"] or 0) >= minutes]
+        threats, defs = [], []
+        for u, a in mates:
+            m = a["minutes"]
+            xg, xa = a["expected_goals"], a["expected_assists"]
+            if xg is not None and xa is not None:
+                threats.append({"name": a["name"], "min": int(m), "goals": int(a["goals"] or 0), "assists": int(a["assists"] or 0),
+                                "xg90": round(xg / m * 90, 2), "xa90": round(xa / m * 90, 2), "s": (xg + xa) / m * 90})
+            t, i = player_stat(a, "tkl", poss), player_stat(a, "int", poss)
+            if t is not None and i is not None:
+                defs.append({"name": a["name"], "min": int(m), "tkl": round(t, 2), "int": round(i, 2), "s": t + i})
+        for lst in (threats, defs):
+            lst.sort(key=lambda x: -x["s"])
+        clubs[uid] = {"last5": [{k: v for k, v in m.items() if k != "opp_uid"} for m in last],
+                      "home": keep(sp.get("Home")), "away": keep(sp.get("Away")),
+                      "h2h": [{k: v for k, v in m.items() if k != "opp_uid"} for m in played_by.get(me, []) if m["opp_uid"] == uid] if uid != me else [],
+                      "threats": [{k: v for k, v in x.items() if k != "s"} for x in threats[:3]],
+                      "defs": [{k: v for k, v in x.items() if k != "s"} for x in defs[:2]], "poss": None if poss is None else round(poss, 1)}
+    return {"label": top["label"], "default": default, "rule": rule, "next": nxt, "minutes": minutes, "clubs": clubs}
 
 
 def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
@@ -1605,7 +1661,7 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
 
     seasons, poss_by_year = [], {}  # poss_by_year: {season: {club uid: mean league possession %}}
     for year in sorted({int(f["season_start_year"]) for f in league if played(f)}, reverse=True)[:3]:
-        acc, table, my_matches = {}, {}, []
+        acc, table, by_club, played_by = {}, {}, {}, {}  # by_club / played_by: {club uid: its league matches with stats / all played}
         for f in league:
             if int(f["season_start_year"]) != year or not played(f):
                 continue
@@ -1617,6 +1673,12 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
                 t["ga"] += gaa
                 t["w" if gf > gaa else "l" if gf < gaa else "d"] += 1
             ms = match_stats(f)
+            for uid, gf, gaa, home in ((f["home_club_uid"], hg, ag, True), (f["away_club_uid"], ag, hg, False)):
+                opp = f["away_club_uid" if home else "home_club_uid"]
+                x = ms[0 if home else 1] if ms else None
+                o = ms[1 if home else 0] if ms else None
+                played_by.setdefault(uid, []).append({"date": f["date"], "home": home, "opp_uid": opp, "opp": names.get(opp, opp), "gf": gf, "ga": gaa,
+                                                      "xgf": round(fnum(x["expected_goals"]), 2) if x else None, "xga": round(fnum(o["expected_goals"]), 2) if o else None})
             if not ms:
                 continue
             h, a = ms
@@ -1624,11 +1686,10 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
             for uid, gf, gaa, x, o, xp in ((f["home_club_uid"], hg, ag, h, a, xph), (f["away_club_uid"], ag, hg, a, h, xpa)):
                 c = acc.setdefault(uid, Counter())
                 pts_m = 3 if gf > gaa else 1 if gf == gaa else 0
-                if uid == me:
-                    opp = f["away_club_uid" if uid == f["home_club_uid"] else "home_club_uid"]
-                    my_matches.append({"date": f["date"], "home": uid == f["home_club_uid"], "opp_uid": opp, "opp": names.get(opp, opp), "gf": gf, "ga": gaa,
-                                       "xgf": round(fnum(x["expected_goals"]), 2), "xga": round(fnum(o["expected_goals"]), 2),
-                                       "poss": fnum(x["possession_percent"]), "pts": pts_m, "xpts": round(xp, 3)})
+                opp = f["away_club_uid" if uid == f["home_club_uid"] else "home_club_uid"]
+                by_club.setdefault(uid, []).append({"date": f["date"], "home": uid == f["home_club_uid"], "opp_uid": opp, "opp": names.get(opp, opp), "gf": gf, "ga": gaa,
+                                                    "xgf": round(fnum(x["expected_goals"]), 2), "xga": round(fnum(o["expected_goals"]), 2),
+                                                    "poss": fnum(x["possession_percent"]), "pts": pts_m, "xpts": round(xp, 3)})
                 for k, v in (("xpts", xp), ("ptss", pts_m), ("n", 1), ("gf", gf), ("ga", gaa), ("xgf", fnum(x["expected_goals"])), ("xga", fnum(o["expected_goals"])),
                              ("sh", fnum(x["shots"])), ("sha", fnum(o["shots"])), ("sot", fnum(x["shots_on_target"])), ("poss", fnum(x["possession_percent"])),
                              ("pc", fnum(x["passes_completed"])), ("pa", fnum(x["passes_attempted"])), ("cross", fnum(x["crosses_attempted"])),
@@ -1648,7 +1709,7 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
         standings = sorted(({"uid": u, "name": names.get(u, u), "me": u == me, **t, "pts": 3 * t["w"] + t["d"]} for u, t in table.items()),
                            key=lambda t: (-t["pts"], -(t["gf"] - t["ga"]), -t["gf"]))
         seasons.append({"year": year, "label": season_label(year), "clubs": clubs, "table": standings,
-                        **team_form(my_matches, standings, acc, me)})
+                        **team_form(by_club.get(me, []), standings, acc, me), "_by_club": by_club, "_played": played_by, "_acc": acc})
     if not seasons:
         return None
 
@@ -1777,8 +1838,14 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
                          "ca": int(r["ca"]) if r.get("ca") else None, "pa": int(r["pa"]) if r.get("pa") else None})
         perf[s["year"]] = rows
 
-    # A few plain-English observations about the latest season shown
     top = seasons[0]
+    opponents = opponent_report(top, me, mine, comp, played, pools.get(top["year"], {}), groups, poss_by_year.get(top["year"], {}),
+                                TACTICS_POOL["now" if top["year"] == cur_year else "last"])
+    for s in seasons:  # the per-club working tables are not for the page
+        for k in ("_by_club", "_played", "_acc"):
+            s.pop(k, None)
+
+    # A few plain-English observations about the latest season shown
     mec = next(c for c in top["clubs"] if c["me"])
     mev = mec["vals"]
 
@@ -1819,7 +1886,7 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
             "groups": {g: {"name": GROUP_NAMES[g], "stats": ks} for g, ks in PLAYER_GROUPS.items()},
             "min": TACTICS_MIN, "pool": TACTICS_POOL, "perfMin": TACTICS_PERF_MIN, "reliable": TACTICS_RELIABLE, "possAdj": list(TACTICS_POSS_ADJ),
             "perfSrc": {str(y): d for y, d in perf_src.items()},
-            "seasons": seasons, "recent": recent, "starters": starters, "perf": {str(y): v for y, v in perf.items()}, "notes": notes}
+            "opp": opponents, "seasons": seasons, "recent": recent, "starters": starters, "perf": {str(y): v for y, v in perf.items()}, "notes": notes}
 
 
 def squad_changes(squad, w):
