@@ -73,7 +73,7 @@
     "finance:days left": "Days until the contract ends", "finance:months": "Months of finance data counted this season",
     "finance:income": "Income this season so far, excluding transfers", "finance:expenditure": "Expenditure this season so far, excluding transfers",
     "finance:wage bill": "Wages paid this season so far", "finance:wages %": "Wage bill as a share of income",
-    "finance:net": "Net result this season so far", "finance:balance": "Bank balance at the end of the latest month",
+    "finance:net": "Income minus expenditure this season so far, transfers included", "finance:balance": "Bank balance at the end of the latest month",
     "finance:wage budget /wk": "Weekly wage budget", "finance:payroll /wk": "Weekly wage bill of the current squad",
     "finance:sponsors /yr": "Sponsorship income per year",
   };
