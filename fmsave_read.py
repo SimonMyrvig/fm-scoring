@@ -96,9 +96,21 @@ def task_leagues(save, out, match, cur):
         rows = [{"competition_id": t.competition_id, "teams": [{"club_uid": r.club_uid, "team_slot": r.team_slot} for r in t.rows]}
                 for t in s.league_tables()]
         (out / "league_tables.json").write_text(json.dumps(rows), encoding="utf-8")
+        fixtures = s.fixtures()
+        # Membership that survives the season rollover: a finished league's table is gone (or reset) in the off-season, but its
+        # fixtures stay: the club set (first teams) per competition and season, this season and last (the next season's
+        # fixtures, once FM has made them, already carry promotions and relegations). score.py reads only the coded leagues.
+        seen = {}
+        for f in fixtures:
+            if f.season_start_year is None or f.season_start_year < cur - 1:
+                continue
+            for uid, slot in ((f.home_club_uid, f.home_team_slot), (f.away_club_uid, f.away_team_slot)):
+                if uid is not None and slot == 0:
+                    seen.setdefault(f.competition_id, {}).setdefault(f.season_start_year, set()).add(uid)
+        (out / "league_clubs.json").write_text(json.dumps({str(c): {str(y): sorted(u) for y, u in ys.items() if len(u) >= 8}
+                                                           for c, ys in seen.items()}), encoding="utf-8")
         if match:
             comps = {t["competition_id"] for t in rows}
-            fixtures = s.fixtures()
             # cur = the game's season (from the game date), not the latest season of any played fixture: a few played fixtures
             # labelled with next season (2032 in the Danish save) pushed the cut past the league's own season and emptied the output.
             # A knockout cup (the Danish cup) and the European competitions have no league table: also keep every fixture the managed club
