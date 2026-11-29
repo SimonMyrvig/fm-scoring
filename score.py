@@ -1778,7 +1778,8 @@ def batch_label(files, names):
 TACTICS_MIN_MATCHES = 5                   # a season shows when the managed club has this many league matches with match stats
 TACTICS_MIN = {"last": 450, "now": 270}   # minutes before a starter's per-90 numbers are coloured (last season / this season)
 TACTICS_POOL = {"last": 450, "now": 180}  # minutes before a division player counts in the same-position average
-TACTICS_PERF_MIN = 180                    # the over/under-performers table: minutes (the expected-rating fit takes TACTICS_RELIABLE+)
+TACTICS_RECENT = 8                        # the recent-matches table: rows
+TACTICS_PERF_MIN = 450                    # the over/under-performers tile: minutes (the same as TACTICS_RELIABLE, which the expected-rating fit uses)
 TACTICS_RELIABLE = 450                    # ratings and per-90s from fewer minutes are dimmed on the page
 TACTICS_WORLD_LAG = 60                    # a season's expected rating uses a world file from within it or this many days after its end
 # Possession-adjusted per 90 (per 50% possession): actions without the ball × 50 / the opponents' possession %,
@@ -1902,18 +1903,6 @@ def season_pool(rows, comp=None, league_clubs=None):
     for a in out.values():
         a["rating"] = a["rw"] / a["w"] if a["w"] else None
     return out
-
-
-def finishing_note(sh):
-    """Sentence on the best and worst finishers (goals minus xG) among the rows `sh`."""
-    def part(x):
-        g = round(x["goals"])
-        return f"{x['name']} {g} goal{'' if g == 1 else 's'} from {x['xg']:.1f} xG"
-    best, worst = max(sh, key=lambda x: x["goals"] - x["xg"]), min(sh, key=lambda x: x["goals"] - x["xg"])
-    if best is worst or best["name"] == worst["name"]:
-        return f"Finishing by player: {part(best)}."
-    g = round(worst["goals"])
-    return f"Best finisher: {part(best)}; worst: {worst['name']} {g} from {worst['xg']:.1f}."
 
 
 def poisson_xpts(xh, xa, cap=12):
@@ -2227,15 +2216,18 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
 
     # The match log: the club's latest played matches (league and cup), with xG and possession when the stats were kept
     recent = []
-    for f in sorted((f for f in mine if played(f)), key=lambda f: f["date"], reverse=True)[:12]:
+    for f in sorted((f for f in mine if played(f)), key=lambda f: f["date"], reverse=True)[:TACTICS_RECENT]:
         home = f["home_club_uid"] == me
         ms = match_stats(f)
         mx, ox = (ms if home else ms[::-1]) if ms else (None, None)
         hg, ag = int(f["home_goals"]), int(f["away_goals"])
+        gf, ga = (hg, ag) if home else (ag, hg)
+        xp = poisson_xpts(fnum(mx["expected_goals"]), fnum(ox["expected_goals"]))[0] if ms else None  # the club's expected points from this match's xG
         recent.append({"date": f["date"], "opp": names.get(f["away_club_uid" if home else "home_club_uid"]), "home": home,
-                       "gf": hg if home else ag, "ga": ag if home else hg, "cup": f["competition_id"] != comp,
+                       "gf": gf, "ga": ga, "cup": f["competition_id"] != comp,
                        "xgf": fnum(mx["expected_goals"]) if mx else None, "xga": fnum(ox["expected_goals"]) if ox else None,
-                       "poss": fnum(mx["possession_percent"]) if mx else None})
+                       "poss": fnum(mx["possession_percent"]) if mx else None,
+                       "pts": 3 if gf > ga else 1 if gf == ga else 0, "xpts": None if xp is None else round(xp, 3)})
 
     # Players: the world file gives each uid's positions and attributes; season rows come from last seasons' history and this season's stats
     _, wrows = read_world(files[-1])
@@ -2376,7 +2368,7 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
         for k in ("_by_club", "_played", "_acc"):
             s.pop(k, None)
 
-    # A few plain-English observations about the latest season shown
+    # Three plain-English observations about the latest season shown (more is on the page's other tiles)
     mec = next(c for c in top["clubs"] if c["me"])
     mev = mec["vals"]
 
@@ -2389,23 +2381,15 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
     r, n = rank("xga", hi=False)
     notes = [f"{managed} concede {mev['xga']:.2f} xG a match in {lab}: the {ordinal(r)} fewest of {n} clubs (league average {avg('xga'):.2f})." if r <= (n + 1) // 2
              else f"{managed} concede {mev['xga']:.2f} xG a match in {lab}: the {ordinal(n + 1 - r)} most of {n} clubs (league average {avg('xga'):.2f})."]
-    rs, _ = rank("xgs")
-    rp, _ = rank("poss")
-    fp = ("That is the counter-attacking fingerprint: little of the ball, good chances. " if rp > n / 2 and rs <= 4
-          else "That is not the typical counter-attacking pattern (little of the ball, but good chances). " if rp > n / 2 and rs > n - 4 else "")
-    notes.append(f"Possession {mev['poss']:.0f}% ({ordinal(rp)} most of {n}) and xG per shot {mev['xgs']:.3f} ({ordinal(rs)} best of {n}). {fp}".strip())
     gx = mec["tot"]["gf"] - mec["tot"]["xgf"]
     notes.append(f"{mec['tot']['gf']} goals scored from {mec['tot']['xgf']:.1f} xG ({gx:+.1f} over {mec['n']} matches). " +
                  ("Finishing is above the chances created, which often fades." if gx >= 3 else "Finishing is below the chances created: some goals may be due." if gx <= -3
                   else "Finishing is in line with the chances created."))
     pos_in_table = next(i for i, t in enumerate(top["table"], 1) if t["me"])
     rd, _ = rank("xgd")
-    notes.append(f"Table position {ordinal(pos_in_table)} of {len(top['table'])}, but {ordinal(rd)} of {n} on xG difference: " +
+    notes.append(f"Table position {ordinal(pos_in_table)} of {len(top['table'])}; {ordinal(rd)} of {n} on xG difference, so " +
                  ("results are better than the chances suggest." if pos_in_table < rd - 1 else "results are worse than the chances suggest." if pos_in_table > rd + 1
                   else "results match the chances."))
-    sh = [x for x in perf.get(top["year"], []) if x["xg"] is not None and not x["keeper"] and x["xg"] >= 1]
-    if sh:
-        notes.append(finishing_note(sh))
     tac = None
     if (mdir / "tactics.json").exists():
         tac = next((t for t in json.loads((mdir / "tactics.json").read_text(encoding="utf-8")) if t.get("club_uid") == me), None)
