@@ -115,7 +115,7 @@ function wageRoom() {
   if (r.over && sg) {
     const soon = r.rows.filter(x => pick.has(x.name) && x.soon);
     sug = sg.names.length
-      ? `<div class="sug">${sg.enough ? "Fewest players to let go" : "Even letting every surplus player go is not enough"}: <b>${sg.names.map(esc).join(", ")}</b>, saving <b>${money(sg.total)}/wk</b> of the ${money(r.gap)}/wk.${soon.length ? ` ${soon.map(x => esc(x.name)).join(", ")} ${soon.length > 1 ? "have" : "has"} under 6 months left, so ${soon.length > 1 ? "their" : "his"} wage goes anyway.` : ""}</div>`
+      ? `<div class="sug">${sg.enough ? "Fewest players to let go" : "Even letting every surplus player go is not enough"}: <b>${sg.names.map(esc).join(", ")}</b>, saving <b>${money(sg.total)}/wk</b> of the ${money(r.gap)}/wk.${soon.length ? ` ${soon.map(x => esc(x.name)).join(", ")} ${soon.length > 1 ? "have" : "has"} under 6 months left, so ${soon.length > 1 ? "their" : "his"} wage goes anyway.` : ""}${!sg.enough ? ` The rest has to come from the first team${sg.cover ? `: cover <b>${esc(sg.cover.name)}</b> (${money(sg.cover.wage)}/wk) alone closes it` : ""}. Young players whose PA reaches the XI's level are never suggested.` : ""}</div>`
       : `<div class="sug">No player outside the XI and first reserves earns a wage.</div>`;
   } else if (r.over) {
     sug = `<div class="sug">No best XI in save.toml, so no suggestion.</div>`;

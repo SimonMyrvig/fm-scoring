@@ -3959,8 +3959,10 @@ def decision_brief(currency, game, xi, fin, youth, trends, vac, tactics):
             names = sug["names"]
             head += f": selling {', '.join(names) if len(names) <= 3 else ', '.join(names[:2]) + f' and {len(names) - 2} more'} (in no XI slot or cover) covers it"
         elif sug:
-            head += (f": selling all {len(sug['names'])} players in no XI slot or cover ({money(sug['total'])}/wk) still leaves {money(gap - sug['total'])} to find,"
-                     " so a starter or cover must go too")
+            head += (f": the surplus players (no XI slot, no cover; prospects kept) earn only {money(sug['total'])}/wk, so the saving has to come from the first team"
+                     + (f", e.g. cover {sug['cover']['name']} ({money(sug['cover']['wage'])}/wk)" if sug.get("cover") else ""))
+        if sug and sug.get("ending"):
+            head += f"; {money(sug['ending'])}/wk of contracts end within 6 months anyway"
         add("money", [head])
     # 2. contracts: starters and cover with a year or less left; the ones who can sign a pre-contract elsewhere (PRE_CONTRACT_DAYS) first
     tile = next((t for t in xi or [] if t.get("xi")), None)
@@ -4287,13 +4289,23 @@ def wage_room(save_dir, w, cfg, managed, payroll, wage_budget):
     gap = payroll - wage_budget
     out = {"payroll": payroll, "budget": wage_budget, "gap": gap, "over": gap > 0, "rows": rows, "sum": sum(x["wage"] for x in rows), "date": game, "suggest": None}
     if gap > 0 and tile:
+        # the same players as the plan page's sell list: in no XI slot nor cover, minus the young ones (YOUNG_AGE or less) whose PA reaches
+        # the XI's median CA (prospects are kept, never sold for wages)
+        xi_ca = sorted(s["player"]["ca"] for s in tile["slots"] if s["player"] and s["player"].get("ca"))
+        bar = xi_ca[len(xi_ca) // 2] if xi_ca else None
+        pa = {r["name"]: int(r["pa"]) for r in wrows if r["club"] == managed and r.get("pa")}
+        kept = lambda x: x["age"] is not None and x["age"] <= YOUNG_AGE and bar is not None and pa.get(x["name"], 0) >= bar
         picks, total = [], 0
-        for x in (x for x in rows if x["role"] == "not in XI" and x["wage"] > 0):
+        for x in (x for x in rows if x["role"] == "not in XI" and x["wage"] > 0 and not kept(x)):
             if total >= gap:
                 break
             picks.append(x["name"])
             total += x["wage"]
-        out["suggest"] = {"names": picks, "total": total, "enough": total >= gap}
+        # not enough: the cheapest first reserve (cover) whose wage closes what is left, so the advice names one real first-team saving
+        cover = min((x for x in rows if x["role"] == "first reserve" and x["wage"] >= gap - total), key=lambda x: (x["wage"], x["name"]), default=None)             if total < gap else None
+        out["suggest"] = {"names": picks, "total": total, "enough": total >= gap,
+                          "cover": {"name": cover["name"], "wage": cover["wage"]} if cover else None,
+                          "ending": sum(x["wage"] for x in rows if x["soon"])}  # wages whose contracts end within PRE_CONTRACT_DAYS (they go anyway)
     return out
 
 
