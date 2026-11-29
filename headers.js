@@ -65,6 +65,7 @@
     "tactics:Pts": "Points", "tactics:xPts@Opponent": "Expected points from this match's xG",
     "tactics:Mins": "Minutes played this season", "tactics:Goals": "Goals scored", "tactics:Assists": "Assists",
     "tactics:±": "Rating minus expected rating",
+    "tactics:Poss": "Possession, share of the ball in that match", "tactics:G−xG": "Goals minus expected goals",
     "tactics:Rank": "Place among the league's clubs on this number; 1st = best (where neither way is better, 1st = highest)",
     "tactics:vs avg (sd)": "Standard deviations from the league average; positive = better where one way is better",
     "tactics:Style": "Style numbers: neither good nor bad, furthest from the league average first",
