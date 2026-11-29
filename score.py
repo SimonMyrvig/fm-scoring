@@ -1890,13 +1890,20 @@ STAFF_BOARD = {"chairperson", "director", "managing director", "president", "own
 
 
 def staff_bar(role, club_staff):
-    """What a signing for `role` has to beat: the best score among the club's staff who hold that job now (by their FM job), else (nobody holds
-    it) the best scorer at the role of everyone the club has. ((score, name, job), held) or (None, False)."""
+    """What a signing for `role` has to beat, i.e. whom he would replace: the WEAKEST score at the role among the club's staff who hold that job now
+    (by their FM job; for the shared job Coach, the weakest Coach on this role), else (nobody holds it: a vacancy) the best scorer at the role of
+    everyone the club has, the stand-in. ((score, name, job), held) or (None, False)."""
     mine = [r for r in club_staff if r.get(role) is not None]
     held = [r for r in mine if (r.get("job") or "").lower() in STAFF_JOBS.get(role, ())]
-    pool = held or mine
-    best = max(pool, key=lambda r: r[role], default=None)
-    return ((best[role], best["name"], best.get("job")) if best else None), bool(held)
+    pick = min(held, key=lambda r: r[role]) if held else max(mine, key=lambda r: r[role], default=None)
+    return ((pick[role], pick["name"], pick.get("job")) if pick else None), bool(held)
+
+
+def staff_holders(role, club_staff):
+    """(how many hold the job of `role`, the best holder, the weakest holder), the holders as (score, name, job); (0, None, None) for a vacancy."""
+    held = [r for r in club_staff if r.get(role) is not None and (r.get("job") or "").lower() in STAFF_JOBS.get(role, ())]
+    t = lambda r: (r[role], r["name"], r.get("job")) if r else None
+    return len(held), t(max(held, key=lambda r: r[role], default=None)), t(min(held, key=lambda r: r[role], default=None))
 
 
 def staff_pool(save_dir, cfg, w, managed):
@@ -1966,20 +1973,24 @@ def staff_cand_row(header, row, wage, score, game, interest, role=None, gain=Non
 
 def staff_filtered(found, interest, make):
     """The lists a staff tile's filters switch between, from `found` (best first): `rows` the top STAFF_SIGNINGS overall, `free` the top ones with no
-    club, `willing` the top free agents or "likely" ones (`staff_interest`), so a filter shows real candidates, not the subset of the top 5; `nFree` /
-    `nWilling` count them all. `interest(t)` is a candidate's interest, `make(t)` his row."""
-    top, free, willing, nf, nw = [], [], [], 0, 0
+    club, `likely` the top "likely" ones (`staff_interest`), `willing` the top of free agents or likely ones (both filters on), so a filter shows
+    real candidates, not the subset of the top 5; `nFree` / `nLikely` / `nWilling` count them all. `interest(t)` is a candidate's interest,
+    `make(t)` his row."""
+    top, free, likely, willing, nf, nl = [], [], [], [], 0, 0
     for t in found:
         it = interest(t)
         nf += it == "free"
-        nw += bool(it)
+        nl += it == "likely"
         if len(top) < STAFF_SIGNINGS:
             top.append(t)
         if it == "free" and len(free) < STAFF_SIGNINGS:
             free.append(t)
+        if it == "likely" and len(likely) < STAFF_SIGNINGS:
+            likely.append(t)
         if it and len(willing) < STAFF_SIGNINGS:
             willing.append(t)
-    return {"rows": [make(t) for t in top], "free": [make(t) for t in free], "willing": [make(t) for t in willing], "nFree": nf, "nWilling": nw}
+    return {"rows": [make(t) for t in top], "free": [make(t) for t in free], "likely": [make(t) for t in likely], "willing": [make(t) for t in willing],
+            "nFree": nf, "nLikely": nl, "nWilling": nf + nl}
 
 
 def staff_team_views(club_staff, roles):
@@ -1997,8 +2008,9 @@ def staff_team_views(club_staff, roles):
 
 
 def staff_signings(save_dir, cfg, w, club_staff, managed):
-    """Per staff role (not the manager's): the best staff in the game's latest staff world file (`staff_pool`) who'd beat the person who holds
-    that job at the club now (`staff_bar`): top STAFF_SIGNINGS, each tagged `interest` (free agent / likely: `staff_interest`). [] without the file."""
+    """Per staff role (not the manager's): the best staff in the game's latest staff world file (`staff_pool`) who'd beat the WEAKEST holder of that
+    job at the club (`staff_bar`: the one he'd replace; in a team view the weakest in that team); a job nobody holds is a vacancy (the bar is the
+    stand-in, or none). Top STAFF_SIGNINGS, each with its `gain` over the bar and tagged `interest` (free agent / likely: `staff_interest`). [] without the file."""
     roles, words = {k: v for k, v in w.get("staff", {}).items() if k != STAFF_USER}, w.get("staff_words", {})
     pool = staff_pool(save_dir, cfg, w, managed) if roles else None
     if not pool:
@@ -2018,23 +2030,30 @@ def staff_signings(save_dir, cfg, w, club_staff, managed):
             if score > low[role]:
                 top[role].append((score, row, wage))
     job_names = w.get("staff_names", {})
+    peer = staff_peer_short(save_dir, managed, reps, me)  # first-team jobs the club has fewer staff in than its peers' median: each role's `short` tag
+    shortj = {j.lower(): f"{n} vs median {m:g}" for j, n, m in (peer["jobs"] if peer else [])}
 
-    def entry(found, b):
-        """One role's tile fields against the bar `b` (staff_bar's result): the candidates in `found` (best first) who beat it."""
+    def entry(found, b, staff, role):
+        """One role's tile fields against the bar `b` (staff_bar's result: the weakest holder, or the stand-in of a vacancy) among `staff`: the
+        candidates in `found` (best first) who beat it, each row with its gain over it."""
         best, held = b
         found = [t for t in found if best is None or t[0] > best[0]]
-        sub = ("no one of yours" if best is None else
-               f"beating your {best[2] or 'staff'} {best[1]} ({best[0]:.1f})" if held else
-               f"no one at the club holds this job: beating {best[1]} ({best[0]:.1f}), your best at the role")
-        return {"held": held, "holder": {"name": best[1], "job": best[2], "score": best[0]} if best else None,
+        nh, top_h, _ = staff_holders(role, staff)
+        who = lambda x: f"{x[1]} ({x[0]:.1f})"
+        sub = ("vacancy: no one at the club has the attributes, any candidate fills it" if best is None else
+               f"replaces your weakest {best[2] or 'staff'} {who(best)}" + (f" · {nh} hold this job, best {who(top_h)}" if nh > 1 else " · the only one in this job") if held else
+               f"vacancy: no one holds this job, fills it (stand-in {who(best)}, your best at the role)")
+        return {"held": held, "vacancy": not held, "holder": {"name": best[1], "job": best[2], "score": best[0]} if best else None, "nHold": nh,
                 "sub": sub + f" · {len(found)} in the game", "n": len(found), "best": best[0] if best else None,
                 **staff_filtered(found, lambda t: staff_interest(t[1], i_club, reps, me),
-                                 lambda t: staff_cand_row(header, t[1], t[2], t[0], game, staff_interest(t[1], i_club, reps, me)))}
+                                 lambda t: {**staff_cand_row(header, t[1], t[2], t[0], game, staff_interest(t[1], i_club, reps, me)),
+                                            "gain": t[0] - best[0] if best else None})}
     out = []
     for role, found in top.items():
         found.sort(key=lambda t: -t[0])
-        o = {"staffCands": True, "pos": role, "title": job_names.get(role), **entry(found, bar[role])}
-        teams = {str(slot): entry(found, tbar[(slot, role)]) for slot, (rs, rl) in tv.items() if role in rl}  # per team: the bar is the holder in that team
+        o = {"staffCands": True, "pos": role, "title": job_names.get(role), **entry(found, bar[role], club_staff, role),
+             "short": next((shortj[j] for j in sorted(STAFF_JOBS.get(role, ())) if j in shortj), None)}
+        teams = {str(slot): entry(found, tbar[(slot, role)], rs, role) for slot, (rs, rl) in tv.items() if role in rl}  # per team: the bar is the holder in that team
         if teams:
             o["teams"] = teams
         if o["rows"] or any(t["rows"] for t in teams.values()):
@@ -2046,7 +2065,7 @@ STAFF_TEAM_JOBS = {"assistant manager", "coach", "fitness coach", "goalkeeping c
 
 
 def staff_vacancy_jobs(club_staff, roles, cfg=None):
-    """The club's empty staff jobs, [(team label or None, job label, [roles], that team's staff)]: first team (club-wide): a role (not the manager's)
+    """The club's empty staff jobs, [(team label or None, job label, [roles], that team's staff, team slot)]: first team (club-wide): a role (not the manager's)
     whose FM jobs (STAFF_JOBS) nobody at the club holds. Each other team (slot > 0 with staff, or named in save.toml's `team_names`): a core job
     (STAFF_TEAM_JOBS) that nobody registered to that team (`tslot`) holds. fmsave reads no limit on staff per job, so a vacancy is a job nobody
     holds; roles that share their jobs (the six coach roles: "Coach") are one vacancy."""
@@ -2058,38 +2077,98 @@ def staff_vacancy_jobs(club_staff, roles, cfg=None):
                 out.setdefault(frozenset(jobs), []).append(role)
         return [(" / ".join(sorted(j.title() for j in jobs)), rs) for jobs, rs in out.items()]
     jobs_of = lambda rows: {(r.get("job") or "").lower() for r in rows}
-    out = [(None, job, rs, club_staff) for job, rs in groups(jobs_of(club_staff))]
+    out = [(None, job, rs, club_staff, 0) for job, rs in groups(jobs_of(club_staff))]
     names = {}
     for k, v in ((cfg or {}).get("team_names") or {}).items():
         if str(k).isdigit():
             names[int(k)] = v
     for slot in sorted({r["tslot"] for r in club_staff if (r.get("tslot") or 0) > 0} | {k for k in names if k > 0}):
         team = [r for r in club_staff if r.get("tslot") == slot]
-        out += [(names.get(slot, f"Team {slot + 1}"), job, rs, team) for job, rs in groups(jobs_of(team), STAFF_TEAM_JOBS)]
+        out += [(names.get(slot, f"Team {slot + 1}"), job, rs, team, slot) for job, rs in groups(jobs_of(team), STAFF_TEAM_JOBS)]
     return out
 
 
+STAFF_PEERS = 12  # peers a club is compared with when its division code can't name them (the world file's division codes are unreliable: a Superliga club's players can all read DEN5)
+STAFF_PEER_SKIP = STAFF_BOARD | {"manager"}  # not counted in the peer check: the board is not staff to hire, the manager is the user
+
+
+def staff_peer_short(save_dir, managed, reps, me):
+    """The managed club's staff count per FM job against its peers', from the latest world/*_staff.csv.gz (employed staff by club, all of a club's
+    teams together: the file has no team slot for other clubs). Peers = the other clubs of its division code when that is 4-40 clubs, else the
+    STAFF_PEERS clubs of its nation closest to it in reputation (`reps` = {club: (reputation, division)}, `me` = the managed club's). Per job
+    (every FM job in the file bar STAFF_PEER_SKIP, scored by this tool or not), the median over the peers counting a club without that job as 0.
+    Returns {"peers": label, "n": peers, "jobs": [(FM job, club's count, median)] where the club has fewer than the median} or None."""
+    files = sorted(save_dir.glob("world/*_staff.csv.gz"))
+    if not files or not me:
+        return None
+    import gzip
+    from statistics import median
+    cnt = {}
+    with gzip.open(files[-1], "rt", newline="", encoding="utf-8") as f:
+        reader = csv.reader(f)
+        header = next(reader, [])
+        i_club, i_job, i_status = header.index("club"), header.index("job"), header.index("status")
+        for row in reader:
+            if row and row[i_status] == "employed" and row[i_club] and row[i_job] and row[i_job].lower() not in STAFF_PEER_SKIP:
+                c = cnt.setdefault(row[i_club], {})
+                c[row[i_job]] = c.get(row[i_job], 0) + 1
+    others = [c for c in cnt if c != managed and c in reps]
+    same = [c for c in others if me[1] and reps[c][1] == me[1]]
+    if 4 <= len(same) <= 40:
+        peers, label = same, f"{me[1]} clubs"
+    else:
+        nat = div_parts(me[1])[0]
+        near = sorted((c for c in others if nat and div_parts(reps[c][1])[0] == nat), key=lambda c: abs(reps[c][0] - me[0]))[:STAFF_PEERS]
+        if len(near) < 4:
+            return None
+        peers, label = near, f"the {len(near)} {nat} clubs closest in reputation"
+    mine = cnt.get(managed, {})
+    short = []
+    for job in sorted({j for c in [*peers, managed] for j in cnt.get(c, {})}):
+        med = median(cnt.get(c, {}).get(job, 0) for c in peers)
+        if mine.get(job, 0) < med:
+            short.append((job, mine.get(job, 0), med))
+    return {"peers": label, "n": len(peers), "jobs": short, "mine": {j: mine.get(j, 0) for j in mine}}
+
+
+def staff_vacancy_map(tile):
+    """{(team slot, FM job lower case): "vacant" | "short"} from the Vacancies tile (`staff_vacancies()[0]`); slot 0 = the first team / club-wide.
+    "vacant" = nobody holds the job (first team: nobody at the club; other team: nobody registered to it), "short" = fewer than the median of its peers."""
+    return {(v["slot"], j): v["kind"] for v in tile.get("rows", []) for j in v["jobs"]}
+
+
 def staff_vacancies(save_dir, cfg, w, club_staff, managed):
-    """The staff page's Vacancies tile (a list of one tile): per empty job (`staff_vacancy_jobs`), the top STAFF_SIGNINGS in the game by the job's role
-    score (for a shared job each person's best of its roles; same pool as `staff_signings`, tagged free agent / likely), the stand-in (the club's best
-    scorer at that role now) and each candidate's gain over him. With no vacancy: a tile with no rows (a one-line note). [] without the staff world file."""
+    """The staff page's Vacancies tile (a list of one tile; fmsave holds no staff limits and no advertised vacancies for the club, see AGENTS.md).
+    Rows, hard vacancies first (kind "vacant": `staff_vacancy_jobs`), then jobs the club is short in against its peers (kind "short":
+    `staff_peer_short`, club-wide, first team), each with the top STAFF_SIGNINGS in the game by the job's role score (for a shared job each person's
+    best of its roles; same pool as `staff_signings`, tagged free agent / likely), the stand-in (`staff_bar`: the weakest holder a short job's new
+    hire sits beside, else the club's best at the role) and each candidate's gain over him. A job this tool has no role for (Chief Doctor, Loan
+    Manager...) has `roles` [] and no candidates. Each row carries `slot`, `kind`, `why` and `jobs` (FM jobs, lower case); the tile's `vacant` is
+    the same as a list of {slot, job, kind} (`staff_vacancy_map`). With none: rows [] and a one-line note. [] without the staff world file."""
     roles, words = {k: v for k, v in w.get("staff", {}).items() if k != STAFF_USER}, w.get("staff_words", {})
     vac = staff_vacancy_jobs(club_staff, roles, cfg)
-    note = "jobs nobody at the club holds (first team) or nobody in a non-first team holds (assistant manager, coach, fitness coach, goalkeeping coach, physio), with the best candidates for each (the save has no staff limits)"
-    if not vac:
-        return [{"kind": "vacancies", "pos": "Vacancies", "rows": [], "sub": "no vacancies: every staff job has someone at the club"}]
+    note = "vacant: jobs nobody at the club holds (first team) or nobody in a non-first team holds (assistant manager, coach, fitness coach, goalkeeping coach, physio); short: jobs where the club has fewer staff than its peers' median (the save has no staff limits)"
     pool = staff_pool(save_dir, cfg, w, managed)
     if not pool:
         return []
     header, keep, game, reps, me = pool
+    peer = staff_peer_short(save_dir, managed, reps, me)
+    held_jobs = {j.lower() for _, job, _, _, slot in vac if slot == 0 for j in job.split(" / ")}
+    jobs_roles = lambda job: [r for r in roles if job.lower() in STAFF_JOBS.get(r, ())]
+    todo = [(team, job, rs, ts, slot, "vacant", None) for team, job, rs, ts, slot in vac]
+    todo += [(None, job, jobs_roles(job), club_staff, 0, "short", f"fewer than most {peer['peers']} (you {n} vs median {m:g})")
+             for job, n, m in (peer["jobs"] if peer else []) if job.lower() not in held_jobs]
+    if not todo:
+        return [{"kind": "vacancies", "pos": "Vacancies", "rows": [], "vacant": [], "peers": peer and peer["peers"],
+                 "sub": "no vacancies: every staff job has someone at the club" + (f" and none is short against {peer['peers']}" if peer else "")}]
     i_club = header.index("club")
     cols = [(k, i) for i, k in enumerate(header) if k not in ("job", "club", "name", "nat", "status")]
     names = w.get("staff_names", {})
     out = []
-    for team, job, rs, team_staff in vac:
+    for team, job, rs, team_staff, slot, kind, why in todo:
         bars = {role: staff_bar(role, team_staff)[0] for role in rs}
         found = []
-        for row, wage in keep:
+        for row, wage in (keep if rs else []):
             scores = weighted({k: words[row[i]] for k, i in cols if row[i] in words}, {r: roles[r] for r in rs})
             role = max(scores, key=scores.get)
             found.append((scores[role], role, row, wage))
@@ -2100,40 +2179,48 @@ def staff_vacancies(save_dir, cfg, w, club_staff, managed):
             return staff_cand_row(header, row, wage, score, game, staff_interest(row, i_club, reps, me), role, score - bars[role][0] if bars[role] else None)
         lists = staff_filtered(found, lambda t: staff_interest(t[2], i_club, reps, me), cand)
         rows = lists["rows"]
-        likely = lists["willing"][0] if lists["willing"] else None
+        best_likely = lists["likely"][0] if lists["likely"] else None
         standin = max((b for b in bars.values() if b), default=None, key=lambda b: b[0])
-        out.append({"job": job, "team": team, "roles": [{"role": r, "title": names.get(r)} for r in rs], "n": len(found),
+        out.append({"job": job, "team": team, "slot": slot, "kind": kind, "why": why, "jobs": sorted(j.lower() for j in job.split(" / ")),
+                    "roles": [{"role": r, "title": names.get(r)} for r in rs], "n": len(found),
                     "standin": {"name": standin[1], "job": standin[2], "score": standin[0]} if standin else None,
-                    "rows": rows, "free": lists["free"], "willing": lists["willing"], "nFree": lists["nFree"], "nWilling": lists["nWilling"],
-                    "likely": likely if likely and likely["name"] not in {r["name"] for r in rows} else None})
-    return [{"kind": "vacancies", "pos": "Vacancies", "rows": out, "sub": note}]
+                    "rows": rows, "free": lists["free"], "likely": lists["likely"], "willing": lists["willing"], "nFree": lists["nFree"],
+                    "nLikely": lists["nLikely"], "nWilling": lists["nWilling"],
+                    "bestLikely": best_likely if best_likely and best_likely["name"] not in {r["name"] for r in rows} else None})
+    tile = {"kind": "vacancies", "pos": "Vacancies", "rows": out, "sub": note, "peers": peer and peer["peers"]}
+    tile["vacant"] = [{"slot": s, "job": j, "kind": k} for (s, j), k in staff_vacancy_map(tile).items()]
+    return [tile]
 
 
 def staff_coverage(club_staff, signings, roles, names):
     """The staff page's "Staffing" tile: one row per role (not the manager's): who holds that job now and his score, the club's best scorer at the
     role (flagged when it's someone else, e.g. an analyst who'd make the best fitness coach), and the best realistic signing with his gain."""
+    shorts = {t["pos"]: t.get("short") for t in signings}  # first-team roles short against peers (staff_signings)
+
     def rows_for(staff, role_list, sign):
         out = []
         for role in role_list:
             if role == STAFF_USER:
                 continue
-            best, held = staff_bar(role, staff)
+            best, held = staff_bar(role, staff)  # held: best = the weakest holder (whom a signing replaces); else the vacancy's stand-in
             mine = max((r for r in staff if r.get(role) is not None), key=lambda r: r[role], default=None)
-            n = sum((r.get("job") or "").lower() in STAFF_JOBS.get(role, ()) for r in staff)
+            n, top_h, weak = staff_holders(role, staff)
             top = sign.get(role)
             bar = best[0] if best else None
-            out.append({"role": role, "title": names.get(role), "n": n,
-                        "holder": {"name": best[1], "job": best[2], "score": best[0]} if held else None,
+            pr = lambda x: {"name": x[1], "job": x[2], "score": x[0]} if x else None
+            out.append({"role": role, "title": names.get(role), "n": n, "vacancy": not held, "short": shorts.get(role) if staff is club_staff else None,
+                        "holder": pr(top_h), "weakest": pr(weak),
                         "mine": {"name": mine["name"], "job": mine.get("job"), "score": mine[role]} if mine else None,
-                        "elsewhere": bool(mine and held and mine["name"] != best[1]),
-                        "sign": {"name": top["name"], "club": top["club"], "free": top["free"], "score": top["score"], "gain": top["score"] - (bar or 0)} if top else None})
+                        "elsewhere": bool(mine and held and (mine.get("job") or "").lower() not in STAFF_JOBS.get(role, ()) and mine[role] > weak[0]),
+                        "sign": {"name": top["name"], "club": top["club"], "free": top["free"], "score": top["score"],
+                                 "gain": top["score"] - bar if bar is not None else None} if top else None})
         return out
     out = rows_for(club_staff, roles, {t["pos"]: t["rows"][0] for t in signings if t["rows"]})
     # per team (the staff page's pills): the holder, your best and the best signing judged inside that team, and only the roles it staffs
     teams = {str(slot): rows_for(rs, rl, {t["pos"]: t["teams"][str(slot)]["rows"][0] for t in signings if str(slot) in t.get("teams", {}) and t["teams"][str(slot)]["rows"]})
              for slot, (rs, rl) in staff_team_views(club_staff, roles).items()}
     return [{"kind": "staffing", "pos": "Staffing", "rows": out, **({"teams": teams} if teams else {}),
-             "sub": "per role: who holds that job at the club now (by FM job), your best scorer at it, and the best signing you could realistically get"}] if out else []
+             "sub": "per role: how many hold that job at the club now (by FM job) and the best and weakest of them, your best scorer at it, and the best signing you could get; gain is over the weakest holder, whom he'd replace (a job nobody holds is a vacancy: the gain is over your best at the role)"}] if out else []
 
 
 # --- pages ---

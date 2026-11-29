@@ -205,7 +205,7 @@ __THEME__
     <tr><td><b>m</b> <b>h</b> <b>a</b> <b>e</b> <b>l</b></td><td>players page from the save (your own players are on the squad page): maybe, i.e. likely persuadable (≥ 70%) · home: clubs in your club's nation (and its free agents) · free agents only (off at first) · <b>e</b>xpiring: contract ends within 12 months of the game date (off at first; or filter <b>contract&lt;=6</b>, in months left; also <b>ca</b> <b>pa</b> <b>potgap</b>) · divisions below yours. Targets page: <b>a</b> shows only free agents as XI signings, <b>e</b> only free agents and contracts ending within 6 months (pre-contract)</td></tr>
     <tr><td><b>w</b></td><td>targets page: value for money. Ranks every signings group by <b>gain per 1M</b> of two-year cost (fee, none for free agents and pre-contracts, plus two years of the wage he'd ask, the larger of his wage and the estimate; cost floor 50K) instead of by gain. Remembered between visits. The <b>2y cost</b> and <b>Gain/M</b> columns are always shown and sort by click</td></tr>
     <tr><td><b>t</b></td><td>squad and staff pages: show everyone, then one team at a time (First team, the youth sides, out on loan on the squad page); or click a team above the table</td></tr>
-    <tr><td><b>a</b> <b>w</b></td><td>staff page: filter the candidate lists (Vacancies and "Staff who'd beat yours"), which stay ranked by role score. <b>a</b> free agents only (no club, no compensation); <b>w</b> willing: free agents plus those marked <i>likely</i>, an estimate (he is at a club in your nation below yours: a lower division, or the same one with less reputation; the save holds no staff interest or applicant data). Each list keeps its top 5 under the filter; again to turn off. Remembered between visits</td></tr>
+    <tr><td><b>a</b> <b>w</b></td><td>staff page: filter the candidate lists (Vacancies and "Staff who'd beat yours"), which stay ranked by role score. two independent ticks: <b>a</b> free agents (no club, no compensation); <b>w</b> likely: marked <i>likely</i>, an estimate (he is at a club in your nation below yours: a lower division, or the same one with less reputation; the save holds no staff interest or applicant data). Neither = all candidates, one = that kind only, both = free or likely. Each list keeps its top 5 under the filter; again to turn off. Remembered between visits</td></tr>
     <tr><td><b>v</b></td><td>players and squad pages: show all columns (players: %win, vs Age, Left, the score at each position, GKpts, Pot gap, and Maybe where its model isn't fitted; squad: Value, Left, the score at each position, %win, GKpts) or just the main ones; the filter box finds hidden columns too (e.g. <b>pot gap&gt;=20</b>, <b>cb&gt;=12</b>; the positions are <b>gk fb wb cb dm cm w am st</b>)</td></tr>
     <tr><td>Gain</td><td>players page, with a best XI: his Score at the position he can play where he beats your weakest XI starter by most (his score there, with position familiarity, minus that starter's score at it: position scores only, no slot roles). The page opens sorted on it. <b>Maybe</b>: the chance he'd consider joining you; a player on loan is judged by his parent club</td></tr>
     <tr><td><b>o</b></td><td>positions: a little pitch of all 15 of FM's positions; click one for natural (rating 18+), again for accomplished (13+), again for off. Players must cover every position set; a <b>Pos</b> column shows their naturals (green) and accomplished positions, 13–17 (light green). on the pitch, <b>← ↑ ↓ →</b> move and <b>enter</b> clicks. <b>x</b> (or the <b>clear</b> link) clears, <b>esc</b> closes. From the save (import)</td></tr>
@@ -434,12 +434,12 @@ let toggles = Object.fromEntries(TOGGLES.map(t => [t.key, t.on ?? true]));
 // Teams (squad page, once an import has written team_slot): All, then one team at a time. TEAMS = [{slot, label, title, n}] (score.py squad_teams); teamSel = a slot, or null for all
 const TEAMS = EXTRAS.teams || [];
 let teamSel = null;
-// Staff candidate filters (staff page, keys a / w): "" everyone, "a" free agents only, "w" willing = free agents + "likely" (score.py staff_filtered). Saved with the page state (`sf`)
+// Staff candidate filters (staff page, keys a / w), two independent ticks held in `sfMode` ("", "a", "w" or "aw"): a = free agents, w = "likely" (at a club below yours in your nation); neither = everyone, one = that kind, both = free or likely (score.py staff_filtered). Saved with the page state (`sf2`; an old `sf` "a" stays a, an old "w" (willing = free + likely) becomes both)
 const SF_ON = PAGE === "staff" && [...(EXTRAS.top || []), ...(EXTRAS.bottom || [])].some(f => (f.kind === "vacancies" && f.rows.length) || f.kind === "staffBeat");
 let sfMode = "";
 const SF_BTN = {
-  a: { label: "free <u>a</u>gents only", title: "staff candidates: only free agents (no club, no compensation) in the Vacancies and Staff who'd beat yours tiles (key a)" },
-  w: { label: "<u>w</u>illing", title: "staff candidates: free agents plus clubs below you in your nation. Likely is an estimate: he is at a club below yours in your nation (a lower division, or the same one with less reputation), so he'd probably consider a move; the save holds no staff interest or applicant data (key w)" },
+  a: { label: "free <u>a</u>gents", title: "staff candidates: free agents (no club, no compensation) in the Vacancies and Staff who'd beat yours tiles. Tick with likely (w) to show both kinds (key a)" },
+  w: { label: "likely (<u>w</u>)", title: "staff candidates: likely = at a club below yours in your nation (a lower division, or the same one with less reputation), so he'd probably consider a move; an estimate, the save holds no staff interest or applicant data. Tick with free agents (a) to show both kinds (key w)" },
 };
 const PAGE_ROWS = 100;
 let pageStart = 0, base = [];
@@ -459,11 +459,11 @@ try {
   if (HAS_POS && s.posSel) posSel = s.posSel;
   if (s.allCols) allCols = true;
   if (TEAMS.some(t => t.slot === s.team)) teamSel = s.team;
-  if (SF_ON && (s.sf === "a" || s.sf === "w")) sfMode = s.sf;
+  if (SF_ON) { const v = typeof s.sf2 === "string" ? s.sf2 : s.sf === "w" ? "aw" : s.sf; sfMode = (String(v || "").includes("a") ? "a" : "") + (String(v || "").includes("w") ? "w" : ""); }
 } catch (e) {}
 setVis();
 function save() {
-  try { localStorage.setItem(STORE, JSON.stringify({ sortKey: sortKey === POS_COL.key ? null : sortKey, dir, q: input.value, toggles, tv: 5, posSel, allCols, team: teamSel, sf: sfMode })); } catch (e) {}
+  try { localStorage.setItem(STORE, JSON.stringify({ sortKey: sortKey === POS_COL.key ? null : sortKey, dir, q: input.value, toggles, tv: 5, posSel, allCols, team: teamSel, sf2: sfMode })); } catch (e) {}
 }
 
 function tier(v, [lo, hi]) {
@@ -553,7 +553,7 @@ function render(again = true) {
   tg.innerHTML = (!TEAMS.length ? "" : pill(teamSel === null, 'data-team="all"', `All ${n(ROWS.length)}`, `every player at the club (key t cycles the teams)`)
     + TEAMS.map(t => pill(teamSel === t.slot, `data-team="${t.slot}"`, `${esc(t.label)} ${n(t.n)}`, `${t.title} (key t cycles the teams)`)).join(""))
     + TOGGLES.map(t => `<button data-t="${t.key}" class="${toggles[t.key] ? "on" : ""}" aria-pressed="${!!toggles[t.key]}" title="${t.title} (key ${t.hint})">${t.label}</button>`).join("")
-    + (SF_ON ? Object.entries(SF_BTN).map(([k, b]) => `<button data-sf="${k}" class="${sfMode === k ? "on" : ""}" aria-pressed="${sfMode === k}" title="${esc(b.title)}">${b.label}</button>`).join("") : "")
+    + (SF_ON ? Object.entries(SF_BTN).map(([k, b]) => `<button data-sf="${k}" class="${sfMode.includes(k) ? "on" : ""}" aria-pressed="${sfMode.includes(k)}" title="${esc(b.title)}">${b.label}</button>`).join("") : "")
     + (HAS_MORE ? `<button data-t="allcols" class="${allCols ? "on" : ""}" aria-pressed="${allCols}" title="show every column: ${PAGE === "squad" ? "Value, Left, the score at each position, %win, GKpts" : "%win, vs Age, Left, the score at each position, GKpts, Pot gap"} (key v)">all columns (<u>v</u>)</button>` : "");
   renderPos();
   if (BATCHES.length) {
@@ -968,8 +968,10 @@ function redrawExtras() {  // re-render the tiles above and below the table (sta
   renderExtras();
   document.querySelectorAll("#above details, #below details").forEach((d, i) => { if (open[i] !== undefined) d.open = open[i]; });
 }
-function setStaffFilter(k) {  // a / w: switch the staff candidate lists (Vacancies, Staff who'd beat yours); again to turn off. The tiles keep their open / closed state
-  sfMode = sfMode === k ? "" : k;
+function setStaffFilter(k) {  // a / w: tick or untick free agents / likely in the staff candidate lists (Vacancies, Staff who'd beat yours). The tiles keep their open / closed state
+  const on = { a: sfMode.includes("a"), w: sfMode.includes("w") };
+  on[k] = !on[k];
+  sfMode = (on.a ? "a" : "") + (on.w ? "w" : "");
   save();
   redrawExtras();
 }
@@ -1122,13 +1124,14 @@ const clubTip = c => `<span title="${esc(c)}">${esc(clip(c))}</span>`;
 // With a team pill selected, a tile's per-team data (`teams[slot]`) replaces the whole-club one; the team's name goes in the title
 const teamLabel = () => { const t = teamSel !== null && TEAMS.find(t => t.slot === teamSel); return t ? t.label : ""; };
 TILE_RENDER.staffing = f0 => { const tv = teamSel !== null && f0.teams && f0.teams[teamSel], f = tv ? { ...f0, rows: tv } : f0; return `<div class="tile xi" id="t-staffing"><div class="ttitle">${esc(f.pos)}${tv ? ` <span class="t2">· ${esc(teamLabel())}</span>` : ""} <span class="sub">· ${esc(tv ? f.sub.replace("at the club now", "in this team now") : f.sub)}</span></div><table>
-  <thead><tr><th>Role</th><th title="the best of your staff whose FM job is this one">Holds it now</th><th class="num">Score</th><th title="your best scorer at the role, whatever his job">Your best at it</th><th class="num">Score</th>
-    <th title="the best staff member in the game who beats the holder, within your wage budget and reputation reach">Best signing</th><th class="num" title="his score minus the holder's">Gain</th></tr></thead>
-  <tbody>${f.rows.map(r => `<tr><td title="${esc(r.title || r.role)}">${esc(r.role)} <span class="sub">${esc(r.title || "")}</span></td>
-    ${r.holder ? `<td>${esc(r.holder.name)} <span class="sub">${esc(r.holder.job || "")}${r.n > 1 ? ` · best of ${r.n}` : ""}</span></td><td class="num ${tier(r.holder.score, RANGE.f1)}">${r.holder.score.toFixed(1)}</td>`
-      : `<td class="t2">no one holds this job</td><td class="num dim">–</td>`}
-    ${r.mine ? `<td${r.elsewhere || !r.holder ? "" : ` class="dim"`}>${r.elsewhere ? `<span class="t2">${esc(r.mine.name)} (${esc(r.mine.job || "")}) scores best here</span>` : r.holder ? "same" : `${esc(r.mine.name)} <span class="sub">${esc(r.mine.job || "")}</span>`}</td><td class="num ${tier(r.mine.score, RANGE.f1)}">${r.mine.score.toFixed(1)}</td>` : `<td class="dim">–</td><td class="num dim">–</td>`}
-    ${r.sign ? `<td>${esc(r.sign.name)} <span class="sub">${r.sign.free ? `<span class="t4">free agent</span>` : clubTip(r.sign.club)}</span></td><td class="num t4">+${r.sign.gain.toFixed(1)}</td>` : `<td class="dim">no one beats him</td><td class="num dim">–</td>`}</tr>`).join("")}</tbody></table></div>`; };
+  <thead><tr><th>Role</th><th class="num" title="how many of your staff hold this job (by FM job)">Hold</th><th title="the best of your staff whose FM job is this one">Best holder</th><th class="num">Score</th><th title="the weakest of them: the one a signing replaces">Weakest holder</th><th class="num">Score</th><th title="your best scorer at the role, whatever his job">Your best at it</th><th class="num">Score</th>
+    <th title="the best staff member in the game who beats the weakest holder (or fills the vacancy), within your wage budget and reputation reach">Best signing</th><th class="num" title="his score minus the weakest holder's (a vacancy: minus your best at the role)">Gain</th></tr></thead>
+  <tbody>${f.rows.map(r => { const hc = (p, cls = "") => p ? `<td${cls}>${esc(p.name)} <span class="sub">${esc(p.job || "")}</span></td><td class="num ${tier(p.score, RANGE.f1)}">${p.score.toFixed(1)}</td>` : `<td class="dim">–</td><td class="num dim">–</td>`; return `<tr><td title="${esc(r.title || r.role)}">${esc(r.role)} <span class="sub">${esc(r.title || "")}</span></td>
+    <td class="num ${r.n ? "" : "t2"}">${r.n || "vacancy"}</td>
+    ${r.n ? hc(r.holder) : `<td class="t2">no one holds this job</td><td class="num dim">–</td>`}
+    ${r.n > 1 ? hc(r.weakest) : r.n ? `<td class="dim">same</td><td class="num dim">–</td>` : `<td class="dim">–</td><td class="num dim">–</td>`}
+    ${r.mine ? `<td${r.elsewhere || !r.n ? "" : ` class="dim"`}>${r.elsewhere ? `<span class="t2">${esc(r.mine.name)} (${esc(r.mine.job || "")}) scores best here</span>` : r.n ? "same" : `${esc(r.mine.name)} <span class="sub">${esc(r.mine.job || "")}</span>`}</td><td class="num ${tier(r.mine.score, RANGE.f1)}">${r.mine.score.toFixed(1)}</td>` : `<td class="dim">–</td><td class="num dim">–</td>`}
+    ${r.sign ? `<td>${esc(r.sign.name)} <span class="sub">${r.sign.free ? `<span class="t4">free agent</span>` : clubTip(r.sign.club)}${r.vacancy ? ` <span class="t2">fills vacancy</span>` : r.short ? ` <span class="t2" title="fewer than the median of your peers: ${esc(r.short)}">short of peers</span>` : ""}</span></td><td class="num t4">${r.sign.gain == null ? "–" : "+" + r.sign.gain.toFixed(1)}</td>` : `<td class="dim">no one beats him</td><td class="num dim">–</td>`}</tr>`; }).join("")}</tbody></table></div>`; };
 // Staff search minimums: a role dropdown, one table at a time (staff_filters() in score.py)
 let staffMinRole = null, staffMinTile = null;
 TILE_RENDER.staffMins = f => {
@@ -1147,11 +1150,12 @@ TILE_RENDER.staffBeat = f0 => {
   // a team pill: each role's per-team entry (the holder in that team is the bar), only the roles that team staffs; whole club: only roles with someone who beats the bar
   const inTeam = teamSel !== null && f0.roles.some(r => r.teams);
   const f = { ...f0, roles: f0.roles.map(r => inTeam ? (r.teams && r.teams[teamSel] ? { ...r, ...r.teams[teamSel] } : null) : r).filter(r => r && r.rows.length) };
-  const gain = r => sfRows(r)[0].score - (r.best ?? 0), withBest = f.roles.filter(r => r.best != null && sfRows(r).length);
+  // the bar is the weakest holder of the job (the one replaced), or a vacancy's stand-in (none: no gain shown)
+  const gain = r => r.best == null ? -Infinity : sfRows(r)[0].score - r.best, withBest = f.roles.filter(r => sfRows(r).length);
   const top = [...withBest].sort((a, b) => gain(b) - gain(a)).slice(0, 3);
-  const one = r => `${esc(r.pos)} ${esc(sfRows(r)[0].name)} <span class="t4">+${gain(r).toFixed(1)}</span>${sfRows(r)[0].free ? " (free agent)" : ""}`;
-  return `<details class="tile xi collapse"><summary><span class="ttitle">${esc(f.pos)}${inTeam ? ` <span class="t2">· ${esc(teamLabel())}</span>` : ""}</span> <span class="sub">· ${sfMode ? `<b class="t4">${sfMode === "a" ? "free agents only" : "free agents and likely"}</b> · ` : ""}${withBest.length} roles with a better option in the game; ${withBest.length ? `biggest gains: ${top.map(one).join(", ")}${withBest.length > 3 ? " …" : ""}` : "none under this filter"}</span></summary>
-    <div class="sub">per role: the best staff in the game (employed or free agents, within your wage budget) who'd beat your current best; gain = score minus your best's score</div>
+  const one = r => `${esc(r.pos)} ${esc(sfRows(r)[0].name)} ${r.best == null ? "" : `<span class="t4">+${gain(r).toFixed(1)}</span>`}${r.vacancy ? " (vacancy)" : r.short ? " (short of peers)" : ""}${sfRows(r)[0].free ? " (free agent)" : ""}`;
+  return `<details class="tile xi collapse"><summary><span class="ttitle">${esc(f.pos)}${inTeam ? ` <span class="t2">· ${esc(teamLabel())}</span>` : ""}</span> <span class="sub">· ${sfMode ? `<b class="t4">${sfMode === "aw" ? "free agents and likely" : sfMode === "a" ? "free agents only" : "likely only"}</b> · ` : ""}${withBest.length} roles with a better option in the game; ${withBest.length ? `biggest gains: ${top.map(one).join(", ")}${withBest.length > 3 ? " …" : ""}` : "none under this filter"}</span></summary>
+    <div class="sub">per role: the best staff in the game (employed or free agents, within your wage budget) who'd beat the weakest person holding that job (the one he'd replace), or fill a vacancy; gain = score minus the one replaced</div>
     <div class="tiles">${f.roles.map(staffCandsTile).join("")}</div></details>`;
 };
 const sectionHtml = f => `<div class="section">${f.section}${f.xi ? ` <button id="xifree" class="${xiMode === "a" ? "on" : ""}" title="signings: free agents only (a)">free <u>a</u>gents only</button><button id="xipre" class="${xiMode === "e" ? "on" : ""}" title="signings: free agents and contracts ending within 6 months, who can sign a pre-contract for no fee (e)">pr<u>e</u>-contract / free</button><button id="xivfm" class="${xiVfm ? "on" : ""}" title="signings: rank each group by gain per 1M of two-year cost (fee plus two years of wages) instead of by gain (w)">value for money (<u>w</u>)</button>` : ""}</div>`;
@@ -1311,18 +1315,19 @@ function youngTile(f) {
       || `<tr><td colspan="${maybe ? 10 : 9}" class="dim">no one that young is good enough within the budget</td></tr>`}</tbody></table></div>`;
 }
 // Staff signings: per role, the best staff in the game who'd beat yours, within the wage budget (staff_signings() in score.py)
-// The rows a staff list shows under the active filter (sfMode): everyone, free agents only (a), or willing = free + likely (w)
-const sfRows = f => sfMode === "a" ? f.free : sfMode === "w" ? f.willing : f.rows;
-const sfNone = () => sfMode === "a" ? "no free agent" : "no free agent or likely candidate";
+// The rows a staff list shows under the active ticks (sfMode): neither = everyone, a = free agents, w = likely, both = free or likely
+const sfRows = f => sfMode === "aw" ? f.willing : sfMode === "a" ? f.free : sfMode === "w" ? f.likely : f.rows;
+const sfNone = () => sfMode === "aw" ? "no free agent or likely candidate" : sfMode === "a" ? "no free agent" : "no likely candidate";
+const sfCount = f => sfMode === "aw" ? `${f.nWilling} free agents or likely` : sfMode === "a" ? `${f.nFree} free agents` : sfMode === "w" ? `${f.nLikely} likely` : "";
 function staffCandsTile(f) {
   const rows = sfRows(f);
-  const cnt = sfMode === "a" ? `${f.nFree} free agents` : sfMode === "w" ? `${f.nWilling} free agents or likely` : "";
-  if (!rows.length) return `<div class="tile"><div class="ttitle">${esc(f.pos)}${f.title ? ` <span class="sub">· ${esc(f.title)}</span>` : ""}</div><div class="sub">${esc(f.sub)}</div><div class="dim">${sfNone()} beats your current best</div></div>`;
+  const cnt = sfCount(f);
+  if (!rows.length) return `<div class="tile"><div class="ttitle">${esc(f.pos)}${f.title ? ` <span class="sub">· ${esc(f.title)}</span>` : ""}</div><div class="sub">${esc(f.sub)}</div><div class="dim">${sfNone()} ${f.vacancy ? "for this vacancy" : "beats your weakest holder"}</div></div>`;
   return `<div class="tile"><div class="ttitle">${esc(f.pos)}${f.title ? ` <span class="sub">· ${esc(f.title)}</span>` : ""}</div>
     <div class="sub">${esc(f.sub)}${cnt ? ` · filter: ${cnt}` : ""}</div><table>
-    <thead><tr><th>Name</th><th>Club</th><th class="num">Age</th><th class="num">Score</th><th class="num">Wage</th><th class="num">Contract</th></tr></thead>
+    <thead><tr><th>Name</th><th>Club</th><th class="num">Age</th><th class="num">Score</th><th class="num" title="his score minus the one he replaces (the weakest holder, or a vacancy's stand-in)">Gain</th><th class="num">Wage</th><th class="num">Contract</th></tr></thead>
     <tbody>${rows.map(c => `<tr><td>${esc(c.name)}${c.job ? ` <span class="sub">${esc(c.job)}</span>` : ""}${c.ca != null ? ` <span class="sub" title="current / potential ability">${c.ca}/${c.pa ?? "?"}</span>` : ""}</td>
-      <td>${staffClub(c)}</td><td class="num">${c.age ?? "–"}</td><td class="num ${tier(c.score, RANGE.f1)}">${c.score.toFixed(1)}</td>
+      <td>${staffClub(c)}</td><td class="num">${c.age ?? "–"}</td><td class="num ${tier(c.score, RANGE.f1)}">${c.score.toFixed(1)}</td><td class="num ${c.gain != null ? "t4" : "dim"}">${c.gain == null ? "–" : "+" + c.gain.toFixed(1)}</td>
       <td class="num">${c.wage == null ? "–" : FMT.money(c.wage)}</td>${contractCell(c)}</tr>`).join("")}</tbody></table></div>`;
 }
 // The club cell of a staff candidate: free agent (no compensation), or the club plus "likely" when it is below yours in your nation (an estimate: the save has no staff interest data)
@@ -1331,16 +1336,18 @@ const staffClub = c => c.free ? `<span class="t4" title="no club: no compensatio
 // The staff page's Vacancies tile (staff_vacancies() in score.py)
 TILE_RENDER.vacancies = f => {
   if (!f.rows.length) return `<div class="tile xi note" id="t-vacancies">${esc(f.pos)}: ${esc(f.sub)}</div>`;
-  const line = v => { const c = sfRows(v)[0]; const j = esc(v.job) + (v.team ? ` (${esc(v.team)})` : ""); return c ? `${j}: ${esc(c.name)} ${c.score.toFixed(1)}${c.gain != null ? ` <span class="t4">+${c.gain.toFixed(1)}</span>` : ""}${c.free ? " (free agent)" : c.interest === "likely" ? " (likely)" : ""}` : `${j}: ${sfMode ? sfNone() : "no candidate"}`; };
+  const line = v => { const c = sfRows(v)[0]; const j = esc(v.job) + (v.team ? ` (${esc(v.team)})` : ""); return !v.roles.length ? `${j}: not scored here` : c ? `${j}: ${esc(c.name)} ${c.score.toFixed(1)}${c.gain != null ? ` <span class="t4">+${c.gain.toFixed(1)}</span>` : ""}${c.free ? " (free agent)" : c.interest === "likely" ? " (likely)" : ""}` : `${j}: ${sfMode ? sfNone() : "no candidate"}`; };
   const row = (c, tag) => `<tr><td>${esc(c.name)}${c.job ? ` <span class="sub">${esc(c.job)}</span>` : ""}${c.ca != null ? ` <span class="sub" title="current / potential ability">${c.ca}/${c.pa ?? "?"}</span>` : ""}${tag ? ` <span class="sub">${tag}</span>` : ""}</td>
     <td>${staffClub(c)}</td><td class="num">${c.age ?? "–"}</td><td>${esc(c.role)}</td><td class="num ${tier(c.score, RANGE.f1)}">${c.score.toFixed(1)}</td>
     <td class="num ${c.gain != null && c.gain > 0 ? "t4" : "dim"}">${c.gain == null ? "–" : (c.gain > 0 ? "+" : "") + c.gain.toFixed(1)}</td><td class="num">${c.wage == null ? "–" : FMT.money(c.wage)}</td>${contractCell(c)}</tr>`;
-  const tile = v => `<div class="tile"><div class="ttitle">${esc(v.job)}${v.team ? ` <span class="t2">· ${esc(v.team)}</span>` : ""} <span class="sub">· ${v.roles.map(r => esc(r.role)).join(", ")} · ${sfMode === "a" ? `${v.nFree} free agents` : sfMode === "w" ? `${v.nWilling} free agents or likely` : `${v.n} in the game`}</span></div>
-    <div class="sub">${v.standin ? `stand-in now${v.team ? ` in ${esc(v.team)}` : ""}: ${esc(v.standin.name)} (${esc(v.standin.job || "")}, ${v.standin.score.toFixed(1)}); gain = candidate minus him` : "no stand-in: no one at the club has the attributes"}</div><table>
+  const ns = f.rows.filter(v => v.kind === "short").length, nv = f.rows.length - ns;
+  const tile = v => `<div class="tile"><div class="ttitle">${esc(v.job)}${v.team ? ` <span class="t2">· ${esc(v.team)}</span>` : ""} <span class="sub">· ${v.kind === "short" ? `<span class="t2">short of peers</span> · ` : ""}${v.roles.length ? `${v.roles.map(r => esc(r.role)).join(", ")} · ${sfMode ? sfCount(v) : `${v.n} in the game`}` : "no role scored for this job"}</span></div>
+    ${v.why ? `<div class="sub">${esc(v.why)}</div>` : ""}
+    ${!v.roles.length ? `<div class="dim">this tool has no attribute weights for ${esc(v.job)}, so there are no candidates to rank</div></div>` : `<div class="sub">${v.standin ? `stand-in now${v.team ? ` in ${esc(v.team)}` : ""}: ${esc(v.standin.name)} (${esc(v.standin.job || "")}, ${v.standin.score.toFixed(1)}); gain = candidate minus him` : "no stand-in: no one at the club has the attributes"}</div><table>
     <thead><tr><th>Name</th><th>Club</th><th class="num">Age</th><th title="the role he scores best in, among this job's roles">Role</th><th class="num">Score</th><th class="num" title="his score minus the stand-in's">Gain</th><th class="num">Wage</th><th class="num">Contract</th></tr></thead>
-    <tbody>${sfRows(v).map(c => row(c)).join("") || `<tr><td colspan="8" class="dim">${sfNone()}</td></tr>`}${!sfMode && v.likely ? row(v.likely, "best likely candidate") : ""}</tbody></table></div>`;
-  return `<details class="tile xi collapse" id="t-vacancies" open><summary><span class="ttitle">${esc(f.pos)}</span> <span class="sub">· ${f.rows.length} ${f.rows.length === 1 ? "vacancy" : "vacancies"}: ${f.rows.map(line).join("; ")}</span></summary>
-    <div class="sub">${esc(f.sub)}. Free agents cost no compensation; "likely" = at a club below yours in your nation (an estimate)</div><div class="tiles">${f.rows.map(tile).join("")}</div></details>`;
+    <tbody>${sfRows(v).map(c => row(c)).join("") || `<tr><td colspan="8" class="dim">${sfNone()}</td></tr>`}${!sfMode && v.bestLikely ? row(v.bestLikely, "best likely candidate") : ""}</tbody></table></div>`}`;
+  return `<details class="tile xi collapse" id="t-vacancies" open><summary><span class="ttitle">${esc(f.pos)}</span> <span class="sub">· ${nv} ${nv === 1 ? "vacancy" : "vacancies"}${nv ? ": " + f.rows.filter(v => v.kind !== "short").map(line).join("; ") : ""}${ns ? ` · ${ns} short of peers: ${f.rows.filter(v => v.kind === "short").map(line).join("; ")}` : ""}</span></summary>
+    <div class="sub">${esc(f.sub)}${f.peers ? ` (peers: ${esc(f.peers)})` : ""}. Free agents cost no compensation; "likely" = at a club below yours in your nation (an estimate)</div><div class="tiles">${f.rows.map(tile).join("")}</div></details>`;
 };
 // The filters page's first tile: each division's median of the charts page's attributes (division_medians() in score.py)
 function medianTile(f) {
