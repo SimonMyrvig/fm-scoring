@@ -435,6 +435,29 @@ def player_cols(w, with_club, with_rating=None, with_ability=False):
     ]
 
 
+STATUS_LABELS = {"star_player": "star", "important_player": "important", "first_choice_goalkeeper": "important",
+                 "regular_starter": "regular", **dict.fromkeys(["squad_player", "fringe_player", "impact_sub", "b_team_regular"], "squad"),
+                 **dict.fromkeys(["backup", "emergency_backup", "goalkeeper_emergency_backup", "cup_goalkeeper", "domestic_cup_goalkeeper"], "backup"),
+                 **dict.fromkeys(["breakthrough_prospect", "future_prospect", "youngster"], "prospect"), "surplus_to_requirements": "surplus"}
+STATUS_ORDER = ["star", "important", "regular", "squad", "backup", "prospect", "surplus"]  # the Status column sorts in this order, best first
+
+
+def squad_cols(w):
+    """The squad page's columns: the main ones in the order of a scout's read (who, age, role, best position and score, ability, minutes,
+    contract, wage, vs Age); the rest ("more": value, left foot, every position, %win, GKpts) show with all columns (v)."""
+    by = {c["key"]: c for c in player_cols(w, False, with_rating=True, with_ability=True)}
+    by["rating"]["dimUnder"] = ["minutes", TACTICS_RELIABLE]  # a rating from fewer minutes is dimmed
+    by["rating"]["title"] = f"average match rating this season; dim under {TACTICS_RELIABLE} minutes (too few to mean much)"
+    by["minutes"]["title"] = "minutes played this season, all competitive matches"
+    by["score"] = {"key": "score", "label": "Score", "num": True, "fmt": "score", "default": True,
+                   "title": "the best position's score (keepers: the goalkeeper score), on FM's 1-20 scale; the default sort"}
+    by["status"] = {"key": "status", "sortKey": "statusRank", "label": "Status", "title": "his squad status in the save: star, important, regular, squad, backup, prospect, surplus"}
+    by["value"] = {"key": "value", "label": "Value", "num": True, "fmt": "range"}
+    main = ["name", "age", "status", "best", "score", "ca", "pa", "minutes", "rating", "contract", "wage", "vsAge"]
+    more = [k for k in by if k not in main]
+    return [by[k] for k in main] + [{**by[k], "more": True} for k in more]
+
+
 def filters(squad, w):
     """Per position: the squad's best (top 3 outfield, top 1 GK) and suggested FM search minimums."""
     out = []
@@ -2462,25 +2485,29 @@ def contract_alerts(save_dir, managed, squad_rows, xi=None):
         age, ca, pa = r["age"], r.get("ca"), r.get("pa")
         hint = None
         sc = r.get("score")
+        if r.get("loan") == "out":
+            where, order = (f"on loan at {r['at']}" if r.get("at") else "on loan"), 1
+        elif r.get("team") or (r.get("tslot") or 0) > 0 or STATUS_GROUP.get(r.get("wstatus"), "") == "young":
+            where, order = "youth / reserves", 2
+        else:
+            where, order = "first team", 0
         if age >= 29 and median is not None and sc is not None:
             hint = "let go?" if sc < median else "renew short"
         elif bar is not None and ca is not None and pa is not None:
             hint = ("renew: could start" if ca >= bar - 3 else "renew: top prospect" if pa >= bar + 15
                     else "renew if cheap" if pa >= bar else "let go")
         out.append({"name": r["name"], "age": age, "ca": ca, "pa": pa, "best": r.get("best"), "score": r.get("score"), "end": r["cend"],
-                    "months": round(max(days, 0) / 30.4375, 1), "hint": hint,
-                    "where": f"on loan at {r['at']}" if r.get("loan") == "out" and r.get("at") else "on loan" if r.get("loan") == "out"
-                             else "youth / reserves" if r.get("team") or (r.get("tslot") or 0) > 0 or STATUS_GROUP.get(r.get("wstatus"), "") == "young" else "first team"})
+                    "months": round(max(days, 0) / 30.4375, 1), "hint": hint, "where": where, "order": order})
     if not out:
         return []
-    out.sort(key=lambda x: (x["months"], x["name"]))
+    out.sort(key=lambda x: (x["order"], x["months"], x["name"]))  # first team, then out on loan, then youth / reserves; the most urgent first within each
     return [{"kind": "contracts", "pos": "Contracts running out", "n": len(out), "rows": out, "soon": sum(1 for x in out if x["months"] <= 6),
-             "sub": f"contracts ending within 12 months of the latest save, soonest first; hints against the XI's CA bar" + (f" ({bar})" if bar is not None else "")}]
+             "sub": f"contracts ending within 12 months of the latest save: first team, then out on loan, then youth / reserves, soonest first in each; hints against the XI's CA bar" + (f" ({bar})" if bar is not None else "")}]
 
 
 def squad_world_info(save_dir, managed, rows):
-    """Sets cend (contract end date), contract (months left), cdays (days from the latest world file's date), ca, pa, at (the club a loaned-out player is at) and
-    wstatus on the squad's rows from the latest world file, matched like world_positions (name and club; a player out on loan: loan_from)."""
+    """Sets cend (contract end date), contract (months left), cdays (days from the latest world file's date), ca, pa, at (the club a loaned-out player is at),
+    wstatus / status (the label) / statusRank, and warn (warnings()) on the squad's rows from the latest world file, matched like world_positions (name and club; a player out on loan: loan_from)."""
     files = world_files(save_dir)
     if not files or not rows:
         return None
@@ -2503,6 +2530,9 @@ def squad_world_info(save_dir, managed, rows):
         r["contract"] = None if r["cdays"] is None else round(r["cdays"] / 30.4375, 1)  # months left: the Contract column's value
         r["ca"], r["pa"] = (int(x["ca"]) if x.get("ca") else None), (int(x["pa"]) if x.get("pa") else None)
         r["at"], r["wstatus"] = (x["club"] if x["club"] != managed else None), x.get("status")
+        r["status"] = STATUS_LABELS.get(x.get("status"))
+        r["statusRank"] = STATUS_ORDER.index(r["status"]) if r["status"] else None
+        r["warn"] = warnings(x)  # hidden-attribute flags (injury-prone / inconsistent), shown by the name
         r["uid"] = int(x["uid"])  # the history overlay's shard and season stats are keyed by it
         # team_slot: his registered team in the club's team list (0 first team); out on loan: the borrower's team, so -1 (not the club's own)
         r["tslot"] = -1 if x["club"] != managed else int(x["team_slot"]) if x.get("team_slot", "") != "" else None
@@ -3170,7 +3200,7 @@ def _build(save, stages):
     xi = job_xi.result() or []
     world, loans, tactics = job_players.result()
     pages = {
-        "squad": (player_cols(w, False, with_ability=True), signed_up),
+        "squad": (squad_cols(w), signed_up),
         # every player in the save (world/, from `import`), else every other player observed
         "players": world or (player_cols(w, True), [r for r in rows if r["club"] != managed]),
         # a screenshot of just names (e.g. a shortlist) picks players already observed; otherwise the batch's files

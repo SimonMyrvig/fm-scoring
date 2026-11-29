@@ -87,7 +87,8 @@ __THEME__
   #help td:first-child { color: var(--cyan); }
   #help b { color: var(--fg); font-weight: normal; }
   #help .sub { white-space: normal; padding-top: 10px; }
-  .helphint { color: var(--dim); text-decoration: none; white-space: nowrap; }
+  .helphint { color: var(--dim); text-decoration: none; white-space: nowrap; border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; font-size: 12px; }
+  .helphint:hover { border-color: var(--fg); }
   .helphint b { color: var(--fg); font-weight: normal; }
   .tiles td.wrap { white-space: normal; }
   /* Tiles that sit side by side (not the full-width .xi ones): tighter cells, and the name column and header labels may wrap, so two fit across a laptop screen. Numbers stay on one line. */
@@ -166,7 +167,7 @@ __THEME__
   <span id="count"></span>
   <span id="pin" title="the player pinned for comparison (d on a row moves the pin; enter on another player compares). click to unpin"></span>
   <span id="batch" title="b: older batch · B: newer"></span>
-  <a class="helphint" href="#" id="helphint"><b>?</b> keyboard shortcuts</a>
+  <a class="helphint" href="#" id="helphint" title="keyboard shortcuts (?)" aria-label="keyboard shortcuts"><b>?</b></a>
 </div>
 <div id="hint"><span>Click a column to sort · Enter or double-click a player for history · <b>?</b> for all keys</span><button id="hintx" aria-label="dismiss hint">got it</button></div>
 <div id="above"></div>
@@ -196,7 +197,8 @@ __THEME__
     <tr><td><b>m</b> <b>h</b> <b>a</b> <b>e</b> <b>l</b></td><td>players page from the save (your own players are on the squad page): maybe, i.e. likely persuadable (≥ 70%) · home: clubs in your club's nation (and its free agents) · free agents only (off at first) · <b>e</b>xpiring: contract ends within 12 months of the game date (off at first; or filter <b>contract&lt;=6</b>, in months left; also <b>ca</b> <b>pa</b> <b>potgap</b>) · divisions below yours. Targets page: <b>a</b> shows only free agents as XI signings, <b>e</b> only free agents and contracts ending within 6 months (pre-contract)</td></tr>
     <tr><td><b>w</b></td><td>targets page: value for money. Ranks every signings group by <b>gain per 1M</b> of two-year cost (fee, none for free agents and pre-contracts, plus two years of the wage he'd ask, the larger of his wage and the estimate; cost floor 50K) instead of by gain. Remembered between visits. The <b>2y cost</b> and <b>Gain/M</b> columns are always shown and sort by click</td></tr>
     <tr><td><b>t</b></td><td>squad page: show the whole squad, then one team at a time (First team, the youth sides, out on loan); or click a team above the table</td></tr>
-    <tr><td><b>v</b></td><td>players page: show all columns (Left, the score at each position, GKpts, Pot gap) or just the main ones; the filter box finds hidden columns too (e.g. <b>pot gap&gt;=20</b>, <b>cb&gt;=12</b>; the positions are <b>gk fb wb cb dm cm w am st</b>)</td></tr>
+    <tr><td><b>v</b></td><td>players and squad pages: show all columns (players: %win, vs Age, Left, the score at each position, GKpts, Pot gap, and Maybe where its model isn't fitted; squad: Value, Left, the score at each position, %win, GKpts) or just the main ones; the filter box finds hidden columns too (e.g. <b>pot gap&gt;=20</b>, <b>cb&gt;=12</b>; the positions are <b>gk fb wb cb dm cm w am st</b>)</td></tr>
+    <tr><td>Gain</td><td>players page, with a best XI: his Score at the position he can play where he beats your weakest XI starter by most (his score there, with position familiarity, minus that starter's score at it: position scores only, no slot roles). The page opens sorted on it. <b>Maybe</b>: the chance he'd consider joining you; a player on loan is judged by his parent club</td></tr>
     <tr><td><b>o</b></td><td>positions: a little pitch of all 15 of FM's positions; click one for natural (rating 18+), again for accomplished (13+), again for off. Players must cover every position set; a <b>Pos</b> column shows their naturals (green) and accomplished positions, 13–17 (light green). on the pitch, <b>← ↑ ↓ →</b> move and <b>enter</b> clicks. <b>x</b> (or the <b>clear</b> link) clears, <b>esc</b> closes. From the save (import)</td></tr>
     <tr><td>familiarity</td><td>FM's position ratings (1–20) in the FM positions a score needs, and their neighbours one band lower (FB / WB = DL, DR, WBL, WBR; CB = DC, SW; DM = DM, + MC; CM = MC, + DM, AMC; W = ML, MR, AML, AMR; AM = AMC, + MC; ST = ST, + AMC). Natural (18+) or accomplished (13+): no mark, full score. <span style="box-shadow: inset 0 -2px 0 var(--yellow)">Yellow underline</span>: competent (10–12), ×0.97 for Best. <span style="box-shadow: inset 0 -2px 0 var(--orange)">Orange underline</span>: unconvincing (5–9), can be trained there, ×0.93. <b>Faded</b>: awkward or worse, can't play it. Cells show the raw score; <b>Best</b>, the score and vs Age take the highest score × that factor among the positions he can play (all of them, unfactored, when he can play none). The XI, youth pathway and signings use the same rule on each slot's FM positions, tagging picks below accomplished <span class="trn fy">trainable</span>. From the save (import)</td></tr>
     <tr><td><b>b</b> / <b>B</b></td><td>latest pages: the previous / next of the last few batches (or click the batch name)</td></tr>
@@ -487,7 +489,8 @@ function refresh() {
   if (need.length && ci < 0) { COLS.splice(1, 0, POS_COL); setVis(); if (cur.c >= 1) cur.c++; }
   if (!need.length && ci >= 0) { COLS.splice(ci, 1); setVis(); if (cur.c >= ci) cur.c = Math.max(0, cur.c - 1); if (sortKey === POS_COL.key) sortKey = DEFAULT_SORT; }
   const rows = base.filter(r => need.every(([c, lo]) => posRating(r, c) >= lo) && tests.every(t => t(r)));
-  const keys = rows.map(r => r[sortKey]);  // read each row's key once (a world row scores on its first read)
+  const sk = (COLS.find(c => c.key === sortKey) || {}).sortKey || sortKey;
+  const keys = rows.map(r => r[sk]);  // read each row's key once (a world row scores on its first read)
   view = Array.from(rows.keys()).sort((i, j) => {
     const x = keys[i], y = keys[j];
     if (x == null || y == null) return (x == null) - (y == null);  // blanks always last
@@ -513,7 +516,7 @@ function render(again = true) {
   tg.innerHTML = (!TEAMS.length ? "" : pill(teamSel === null, 'data-team="all"', `All ${n(ROWS.length)}`, `every player at the club (key t cycles the teams)`)
     + TEAMS.map(t => pill(teamSel === t.slot, `data-team="${t.slot}"`, `${esc(t.label)} ${n(t.n)}`, `${t.title} (key t cycles the teams)`)).join(""))
     + TOGGLES.map(t => `<button data-t="${t.key}" class="${toggles[t.key] ? "on" : ""}" aria-pressed="${!!toggles[t.key]}" title="${t.title} (key ${t.hint})">${t.label}</button>`).join("")
-    + (HAS_MORE ? `<button data-t="allcols" class="${allCols ? "on" : ""}" aria-pressed="${allCols}" title="show every column: Left, the score at each position, GKpts, Pot gap (key v)">all columns (<u>v</u>)</button>` : "");
+    + (HAS_MORE ? `<button data-t="allcols" class="${allCols ? "on" : ""}" aria-pressed="${allCols}" title="show every column: ${PAGE === "squad" ? "Value, Left, the score at each position, %win, GKpts" : "%win, vs Age, Left, the score at each position, GKpts, Pot gap"} (key v)">all columns (<u>v</u>)</button>` : "");
   renderPos();
   if (BATCHES.length) {
     const el = document.getElementById("batch");
@@ -531,9 +534,9 @@ function render(again = true) {
     if (c.fmt === "cdate") return `<td class="num ${v <= 6 ? "t0" : v <= 12 ? "t2" : ""}${at}" title="${esc(r.cend || cdateFull(r.cdays))}: ${v} months left">${r.cend ? MONTHS[+r.cend.slice(5, 7) - 1] + " " + r.cend.slice(2, 4) : cdateShort(r.cdays)}</td>`;
     if (c.fmt === "yesno") return `<td class="${v === "yes" ? "t4" : "dim"}${at}">${v}</td>`;
     if (c.fmt === "f1" && r.pos) { const fc = famCell(c.key, r.pos); if (fc) return `<td class="num ${tier(v, RANGE.f1)}${fc[0]}${at}" title="${fc[1]}">${FMT.f1(v)}</td>`; }
-    if (c.fmt) return `<td class="num ${tier(v, RANGE[c.fmt])}${at}">${FMT[c.fmt](v)}</td>`;
+    if (c.fmt) return `<td class="num ${c.dimUnder && (r[c.dimUnder[0]] ?? 0) < c.dimUnder[1] ? "dim" : tier(v, RANGE[c.fmt])}${at}">${FMT[c.fmt](v)}</td>`;  // dimUnder: [minutes key, minutes]: too few to trust
     if (c.key === "posText") return `<td class="${at}">${r.posHtml}</td>`;
-    if (c.key === "name") return `<td class="${at}">${v}${r.team ? `<span class="team">${esc(r.team)}</span>` : ""}${r.loan ? `<span class="loan ${r.loan}"${r.loanFrom ? ` title="on loan from ${esc(r.loanFrom)}"` : ""}>${loanLabel(r)}</span>` : ""}</td>`;
+    if (c.key === "name") return `<td class="${at}">${v}${r.warn ? warnTags(r) : ""}${r.team ? `<span class="team">${esc(r.team)}</span>` : ""}${r.loan ? `<span class="loan ${r.loan}"${r.loanFrom ? ` title="on loan from ${esc(r.loanFrom)}"` : ""}>${loanLabel(r)}</span>` : ""}</td>`;
     return `<td class="${c.num ? "num" : "text"}${at}">${v}</td>`;
   }).join("") + "</tr>"; }).join("");
   const mainEl = document.getElementById("main");
@@ -1031,10 +1034,10 @@ TILE_RENDER.decline = f => `<div class="tile xi"><div class="ttitle">${esc(f.pos
   <tbody>${f.rows.map(o => `<tr><td>${trendWho(o)}</td><td class="num">${o.age}</td><td>${esc(o.best ?? "–")}</td>${trendD(o.dca, 0)}${trendD(o.dscore, 1)}
     <td class="num">${o.value ? FMT.money(o.value) : "–"}</td>${contractCell(o)}<td class="${o.hint === "sell while value holds" ? "t1" : "dim"}">${esc(o.hint || "")}</td></tr>`).join("")}</tbody></table></div>`;
 TILE_RENDER.contracts = f => `<details class="tile xi collapse"><summary><span class="ttitle">${esc(f.pos)}</span> <span class="sub">· ${f.n} within 12 months${f.soon ? `, <span class="t0">${f.soon} within 6</span>` : ""}: ${esc([...f.rows].sort((a, b) => (a.where === "first team" ? 0 : 1) - (b.where === "first team" ? 0 : 1)).slice(0, 3).map(r => r.name).join(", "))}${f.n > 3 ? ` and ${f.n - 3} more` : ""}</span></summary>
-  <div class="sub">${esc(f.sub || "")}</div><table><thead><tr><th>Player</th><th class="num">Age</th><th class="num">CA</th><th class="num">PA</th><th>Best</th><th class="num">Ends</th><th class="num">Left</th><th>Where</th><th>Hint</th></tr></thead>
+  <div class="sub">${esc(f.sub || "")}</div><table><thead><tr><th>Player</th><th class="num">Age</th><th class="num">CA</th><th class="num">PA</th><th>Best</th><th class="num">Left</th><th>Where</th><th>Hint</th></tr></thead>
   <tbody>${f.rows.map(r => `<tr><td>${esc(r.name)}</td><td class="num">${r.age}</td><td class="num">${r.ca ?? "–"}</td><td class="num">${r.pa ?? "–"}</td>
-    <td>${esc(r.best || "")}${r.score != null ? ` <span class="sub">${r.score.toFixed(1)}</span>` : ""}</td><td class="num">${esc(r.end || "")}</td>
-    <td class="num ${r.months <= 6 ? "t0" : r.months <= 12 ? "t2" : ""}">${r.months.toFixed(1)} mo</td><td>${esc(r.where)}</td><td class="${/^renew if/.test(r.hint || "") ? "t2" : /^renew/.test(r.hint || "") ? "t4" : /^let go/.test(r.hint || "") ? "t1" : ""}">${esc(r.hint || "")}</td></tr>`).join("")}</tbody></table></details>`;
+    <td>${esc(r.best || "")}${r.score != null ? ` <span class="sub">${r.score.toFixed(1)}</span>` : ""}</td>
+    <td class="num ${r.months <= 6 ? "t0" : r.months <= 12 ? "t2" : ""}" title="contract ends ${esc(r.end || "")}">${r.months.toFixed(1)} mo</td><td>${esc(r.where)}</td><td class="${/^renew if/.test(r.hint || "") ? "t2" : /^renew/.test(r.hint || "") ? "t4" : /^let go/.test(r.hint || "") ? "t1" : ""}">${esc(r.hint || "")}</td></tr>`).join("")}</tbody></table></details>`;
 // Development page: players out on loan (loan_tiles() in score.py), and young players who could go
 const LOAN_CLASS = { "working": "t4", "few minutes": "t1", "check": "dim" };
 TILE_RENDER.loans = f => {
