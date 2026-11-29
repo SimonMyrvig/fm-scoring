@@ -73,6 +73,7 @@ __THEME__
   #detail table.win tr.unseen td:first-child { color: var(--dim); }
   #detailbody.start table.win td.start { box-shadow: inset 0 0 0 2px var(--orange); }
   #detail .st { color: var(--orange); }
+  #detail details.winlvl { margin-top: 14px; } #detail details.winlvl > summary { cursor: pointer; margin: 0 0 8px; }
   #detailbody:not(.start) .st { display: none; }
   #detail table.win td.wt { color: var(--fg); }
   #detail table.win tr.total td { border-top: 1px solid var(--line); font-weight: 700; }
@@ -651,7 +652,7 @@ document.addEventListener("keydown", e => {
   }
   if (detail.classList.contains("show")) {
     if (e.key === "Escape" || e.key === "Enter") { detail.classList.remove("show"); e.preventDefault(); }
-    else if (e.key === "s") showStart = document.getElementById("detailbody").classList.toggle("start");
+    else if (e.key === "s") { showStart = document.getElementById("detailbody").classList.toggle("start"); if (showStart) document.querySelectorAll("#detail details.winlvl").forEach(d => { d.open = true; }); }
     else if (e.key === "f" && SIMILAR_ON) toggleSimilar();
     else if (e.key === "d" && !STAFF_PAGE && detailRow) {  // comparison <-> this player alone; with nothing pinned, pin him
       if (pin && !samePlayer(pin, detailRow)) detailRow.comparing ? showDetail(detailRow) : showCompare(detailRow);
@@ -796,9 +797,10 @@ function abilSection(r) {
   if (!s.length) return "";
   const first = s[0], last = s[s.length - 1], f = v => v ?? "–";
   const from = (i) => first !== last && first[i] != null && last[i] != null && first[i] !== last[i] ? ` <span class="${last[i] > first[i] ? "t4" : "t0"}">(from ${first[i]})</span>` : "";
-  return `<div class="ttitle">Ability <span class="sub">· CA ${f(last[1])}${from(1)} · PA ${f(last[2])}${from(2)}${s.length === 1 ? " · one import so far: the line appears once the save has been imported on another game date" : ""}</span></div>` +
-    abilChart([{ name: r.name, tag: "CA", color: "var(--cyan)", pts: s.filter(x => x[1] != null).map(x => [x[0], x[1]]) },
-               { name: r.name, tag: "PA", color: "var(--purple)", dash: true, pts: s.filter(x => x[2] != null).map(x => [x[0], x[2]]) }]);
+  const still = s.length > 1 && s.every(x => x[1] === first[1] && x[2] === first[2]);  // neither CA nor PA ever moved: the title says it all, no chart
+  return `<div class="ttitle">Ability <span class="sub">· CA ${f(last[1])}${from(1)} · PA ${f(last[2])}${from(2)}${still ? ` · unchanged since ${first[0]}` : ""}${s.length === 1 ? " · one import so far: the line appears once the save has been imported on another game date" : ""}</span></div>` +
+    (still ? "" : abilChart([{ name: r.name, tag: "CA", color: "var(--cyan)", pts: s.filter(x => x[1] != null).map(x => [x[0], x[1]]) },
+               { name: r.name, tag: "PA", color: "var(--purple)", dash: true, pts: s.filter(x => x[2] != null).map(x => [x[0], x[2]]) }]));
 }
 
 // Season stats (score.py player_stats): [year, club, apps, rating, *STATSDATA.cols] per season, newest first. null: this save has no match data;
@@ -961,9 +963,13 @@ function showDetail(r) {
   const pos = COLS.filter(c => c.fmt === "f1" && H.some(h => h[c.key] != null)).map(c => c.key);
   const chg = (v, p) => p == null || Math.abs(v - p) < 0.05 ? "" :
     `<span class="chg ${v > p ? "t4" : "t0"}">${FMT.delta(v - p)}</span>`;
-  const scoreRows = H.map((h, i) => {
-    const p = H[i - 1];
-    return `<tr><td>${h.date}</td><td class="text">${h.club}</td><td class="num">${h.age ?? "–"}</td>` +
+  // Runs of snapshots that show the same numbers (the history keeps one whenever anything changed, ability and hidden attributes included) collapse into one row
+  const sameRow = (a, b) => a.club === b.club && a.age === b.age && a.best === b.best && a.win === b.win && a.pts === b.pts && a.vsAge === b.vsAge && pos.every(k => a[k] === b[k]);
+  const runs = [];
+  for (const h of H) { const run = runs[runs.length - 1]; if (run && sameRow(run.h, h)) run.to = h.date; else runs.push({ h, from: h.date, to: h.date, n: 1 }); }
+  const scoreRows = runs.map((run, i) => {
+    const h = run.h, p = runs[i - 1]?.h;
+    return `<tr><td>${run.from === run.to ? run.from : `${run.from} → ${run.to} <span class="sub">no change</span>`}</td><td class="text">${h.club}</td><td class="num">${h.age ?? "–"}</td>` +
       pos.map(k => h[k] == null ? `<td class="num dim">–</td>` :  // e.g. seen before the views showed every attribute the position needs
         `<td class="num ${tier(h[k], RANGE.f1)}${(fc => fc ? fc[0] + "\" title=\"" + fc[1] : "")(famCell(k, r.pos))}">${FMT.f1(h[k])}${chg(h[k], p?.[k])}</td>`).join("") +
       (!win ? "" : h.win == null ? `<td class="num dim">–</td>` : `<td class="num ${tier(h.win, RANGE.win)}">${FMT.win(h.win)}${chg(h.win, p?.win)}</td>`) +
@@ -991,12 +997,13 @@ function showDetail(r) {
     ${H.length === 1 ? `<div class="sub">Only one observation so far (${last.date}); changes appear once there's a later game date (screenshots or an import).</div>` : ""}
     <table><thead><tr><th>Date</th><th>Club</th><th class="num">Age</th>${pos.map(k => `<th class="num">${k}</th>`).join("")}${win ? `<th class="num">%win</th>` : ""}${pts ? `<th class="num">GKpts</th>` : ""}<th>Best</th>${vs ? `<th class="num">vs Age</th>` : ""}</tr></thead>
       <tbody>${scoreRows}</tbody></table>
-    ${r.uid != null ? abilSection(r) + statsSection(r, r.keeper ?? pts) + similarSection(r) : ""}
     <div class="ttitle">Attributes</div>
     <table><thead>${wpos.length ? `<tr><th></th><th class="group wt${gr ? " nb" : ""}">weight</th>${gr ? `<th class="group wt">growth</th>` : ""}<th class="group" colspan="${AH.length}">value</th></tr>` : ""}
       <tr><th class="ago"></th>${wpos.map(() => `<th class="wt ago${gr ? " nb" : ""}"></th>`).join("")}${gr ? `<th class="wt ago"></th>` : ""}${AH.map(h => `<th class="num ago">${yearsAgo(h.date)}</th>`).join("")}</tr>
       <tr><th></th>${wpos.map(k => `<th class="num wt${gr ? " nb" : ""}">${k}</th>`).join("")}${gr ? `<th class="num wt">${yearsAgo(H[0].date)}</th>` : ""}${AH.map(h => `<th class="num">${h.date}</th>`).join("")}</tr></thead>
-      <tbody>${attrRows}</tbody></table>${winBreakdown(r, last, "win")}${winBreakdown(r, last, "pts")}`;
+      <tbody>${attrRows}</tbody></table>
+    ${r.uid != null ? abilSection(r) + statsSection(r, r.keeper ?? pts) + similarSection(r) : ""}
+    ${winBreakdown(r, last, "win")}${winBreakdown(r, last, "pts")}`;
   document.getElementById("detailbody").classList.toggle("wide", r.win != null || r.pts != null);
   document.getElementById("detailbody").classList.toggle("start", showStart);
   document.getElementById("detailbody").classList.toggle("nosim", !similarOpen);
@@ -1022,11 +1029,11 @@ function winBreakdown(r, last, key) {
       vals.map((v, i) => `<td class="num${i + 1 === at ? " lvl" + (seen ? "" : " as12") : ""}${i + 1 === st ? " start" : ""}"${shade(v)}>${pct(v)}</td>`).join("") + "</tr>";
   }).join("");
   const ago = from && yearsAgo(from.date);
-  return `<div class="ttitle">${key === "pts" ? "GKpts" : "%win"} ${FMT[key](r[key])}${from ? ` <span class="st">· start ${FMT[key](from[key])}${ago ? `, ${ago} ago` : ""}</span>
-    <span class="sub">· <b>s</b> start</span>` : ""}</div>
+  return `<details class="winlvl"><summary class="ttitle">${key === "pts" ? "GKpts" : "%win"} ${FMT[key](r[key])} <span class="sub">· by attribute and level</span>${from ? ` <span class="st">· start ${FMT[key](from[key])}${ago ? `, ${ago} ago` : ""}</span>
+    <span class="sub">· <b>s</b> start</span>` : ""}</summary>
     <table class="win"><thead><tr><th>Attribute</th>
       ${T[Object.keys(T)[0]].map((_, i) => `<th class="num">${i + 1}</th>`).join("")}</tr></thead>
-      <tbody>${rows}</tbody></table>`;
+      <tbody>${rows}</tbody></table></details>`;
 }
 
 // Tile pages: DATA is a list of tiles and section headings (xi_page(), development_page(), filters() and staff_filters() in score.py); staff values come with FM's words as labels.
