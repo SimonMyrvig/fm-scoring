@@ -953,6 +953,11 @@ def warnings(r):
 XI_CANDIDATES = 10  # signings kept per slot group (the pool the page shows from)
 XI_SHOW = 5  # ... shown at first: "show 10" on the page opens the rest
 XI_MIN_GAIN = 0.2  # a signing must beat the slot's weakest starter by this much (score points)
+BUDGET_STEPS = (0, 250_000, 1_000_000, 3_000_000)  # "what money would buy": the best gain per group at each transfer budget (0 = free agents and pre-contracts), config currency
+# Transfer windows by nation (`div_parts(division)[0]`), as (month, day) of opening and of closing, each end included. fmsave does read the game's
+# window rules (`Save.transfer_windows()`: 22 distinct windows, season-relative dates) but with no link to a nation or league, so these are
+# real-world dates, APPROXIMATE (check FM's transfer screen); save.toml's `transfer_windows = { summer = ["06-10", "09-01"], winter = ["01-01", "02-01"] }` overrides.
+TRANSFER_WINDOWS = {"DEN": [((6, 10), (9, 1)), ((1, 1), (2, 1))], "ENG": [((6, 14), (9, 1)), ((1, 1), (2, 1))], "SCO": [((6, 14), (9, 1)), ((1, 1), (2, 1))]}
 VFM_YEARS = 2  # value for money: a signing's cost is his fee plus this many years of the wage he'd ask
 VFM_MIN_COST = 50_000  # ... and gain per 1M divides by at least this (config currency), so a free agent on a tiny wage doesn't explode the ratio
 NO_FIT = 1e6  # assignment cost of a player who can't play a slot
@@ -1088,6 +1093,93 @@ def youth_tile(rows, mine, slots, sc, pick, xi, managed, score, trainable=lambda
             "sub": f"your players aged {YOUTH_MAX_AGE} or under (loaned-out ones too), against the starter of the XI slot each fits best"}
 
 
+def gz_rows(path):
+    """A gzipped CSV as a list of dicts (strings)."""
+    import gzip
+    with gzip.open(path, "rt", newline="", encoding="utf-8") as f:
+        rd = csv.reader(f)
+        head = next(rd, [])
+        return [dict(zip(head, r)) for r in rd if r]
+
+
+def fin_num(v):
+    return int(float(v)) if v not in ("", None) else None
+
+
+def finance_dirs(save_dir):
+    """finance/<date>/ folders that hold a finance.csv.gz, oldest first."""
+    d = save_dir / "finance"
+    return sorted(x for x in d.glob("*") if (x / "finance.csv.gz").exists()) if d.is_dir() else []
+
+
+_BUDGETS = {}
+
+
+def club_budgets(save_dir, cfg, managed):
+    """The managed club's money for the signings, from the latest finance import (the last row of its series, the month before the game date's
+    month): transfer budget remaining, the wage budget and the weekly payroll, wage room = budget - payroll (negative: over the budget).
+    save.toml's `transfer_budget` / `wage_budget` override when set (`wage_budget` there is the wage room left, as before; the override then
+    stands in for the room and the payroll is unknown). {transfer, wageBudget, payroll, room, month, source, transferSource, roomSource}; a field
+    is None when neither the import nor save.toml has it. `source`: "import <date>", "save.toml" or "save.toml (override)" for a mix."""
+    key = (str(save_dir), managed, cfg.get("transfer_budget"), cfg.get("wage_budget"))
+    if key in _BUDGETS:
+        return _BUDGETS[key]
+    out = {"transfer": None, "wageBudget": None, "payroll": None, "room": None, "month": None, "date": None, "transferSource": None, "roomSource": None}
+    dirs = finance_dirs(save_dir)
+    if dirs:
+        series = sorted((r for r in gz_rows(dirs[-1] / "finance.csv.gz") if r["club"] == managed), key=lambda r: r["month"])
+        if series:
+            last = series[-1]
+            out.update(transfer=fin_num(last["transfer_budget_remaining"]), wageBudget=fin_num(last["wage_budget_weekly"]),
+                       payroll=fin_num(last["wage_payroll_weekly"]), month=last["month"][:7], date=dirs[-1].name)
+            if out["wageBudget"] is not None and out["payroll"] is not None:
+                out["room"] = out["wageBudget"] - out["payroll"]
+            tag = f"import {dirs[-1].name}"
+            out["transferSource"] = tag if out["transfer"] is not None else None
+            out["roomSource"] = tag if out["room"] is not None else None
+    if cfg.get("transfer_budget") is not None:
+        out["transfer"], out["transferSource"] = cfg["transfer_budget"], "save.toml (override)"
+    if cfg.get("wage_budget") is not None:
+        out["room"], out["roomSource"] = cfg["wage_budget"], "save.toml (override)"
+    _BUDGETS[key] = out
+    return out
+
+
+def transfer_window(cfg, nation, game):
+    """Where the transfer window stands on the game date: {open, date (the close if open, else the next opening), approx, nation} or None for a
+    nation with no dates and no save.toml override. `date` is YYYY-MM-DD."""
+    from datetime import date as Date
+    ov = cfg.get("transfer_windows")
+    if ov:
+        wins = []
+        for v in ov.values():
+            try:
+                (m1, d1), (m2, d2) = ([int(x) for x in p.split("-")] for p in v)
+                wins.append(((m1, d1), (m2, d2)))
+            except (ValueError, TypeError):
+                raise SystemExit("save.toml's transfer_windows: each window is [\"MM-DD\", \"MM-DD\"] (opens, closes)")
+    else:
+        wins = TRANSFER_WINDOWS.get(nation)
+    if not wins:
+        return None
+    g = Date.fromisoformat(game)
+    nxt = None
+    for y in (g.year - 1, g.year, g.year + 1):
+        for (m1, d1), (m2, d2) in wins:
+            a, b = Date(y, m1, d1), Date(y if (m2, d2) >= (m1, d1) else y + 1, m2, d2)
+            if a <= g <= b:
+                return {"open": True, "date": b.isoformat(), "approx": not ov, "nation": nation}
+            if a > g and (nxt is None or a < nxt):
+                nxt = a
+    return {"open": False, "date": nxt.isoformat(), "approx": not ov, "nation": nation}
+
+
+def budget_caps(bud):
+    """The (transfer, wages) caps for a signing pool outside the signings page (similar players, young talents, staff): the transfer budget,
+    and no wage cap (wages are never filtered on; the signings page shows what has to go)."""
+    return bud["transfer"], None
+
+
 _POOLS = {}
 
 
@@ -1130,7 +1222,7 @@ def xi_page(save_dir, w, cfg, managed, core=False):
     """The filters page's XI tiles: save.toml's `xi` (the tactic's slots: a label, the weights position to score it on and
     FM positions the player must be accomplished in), the squad's best XI for it (the assignment of players to slots with
     the highest total score), and per group of like slots the players in the save who'd beat its weakest starter, within
-    `transfer_budget` and `wage_budget` when set. [] without both. `core`: only the first two tiles (the best XI and the youth pathway),
+    `club_budgets()` (the finance import's budgets, save.toml overrides). [] without save.toml's xi. `core`: only the first two tiles (the best XI and the youth pathway),
     which is all the players page's bar and the loan tiles take from it."""
     files = world_files(save_dir)
     if not files or not cfg.get("xi"):
@@ -1238,7 +1330,8 @@ def xi_page(save_dir, w, cfg, managed, core=False):
                    "player": xi_player(mine[j], sc[i][j], slot) if j is not None else None,
                    "backup": xi_player(mine[k], sc[i][k], slot) if k is not None else None})
 
-    budget, wages = cfg.get("transfer_budget"), cfg.get("wage_budget")
+    bud = club_budgets(save_dir, cfg, managed)
+    budget, wages = bud["transfer"], bud["room"]
     out = [{"xi": True, "pos": "Best XI", "name": cfg.get("xi_name"), "n": len(mine), "slots": xi, "budget": budget, "wages": wages, "reliable": TACTICS_RELIABLE,
             "fit": {"r2": round(fit["r2"], 3), "n": fit["n"], "rmse": round(fit["rmse"], 2)} if fit else None}]
     out.append(youth_tile(rows, mine, slots, sc, pick, xi, managed, score, trainable))
@@ -1271,7 +1364,29 @@ def xi_page(save_dir, w, cfg, managed, core=False):
                 "totValue": sum(c["value"] or 0 for c in sell), "totWage": sum(c["wage"] or 0 for c in sell),
                 "sub": "in neither the XI nor the cover (the second XI), by weekly wage, then value"
                        + (f" · {kept} young players whose PA reaches {bar} (the XI's median CA) are left out: see the youth pathway on the development page" if kept else "")})
-    pool = signing_pool(rows, managed, game, fit, my_rep, budget, wages)  # everyone who could be signed, outfield and keepers
+    pool = signing_pool(rows, managed, game, fit, my_rep)  # everyone who could be signed (no budget caps: the views below apply them), outfield and keepers
+    sell_v, sell_w = sum(c["value"] or 0 for c in sell), sum(c["wage"] or 0 for c in sell)
+    inf = float("inf")
+    # (fee cap, weekly wage cap) of each view; the funded view has the sell list sold (its values freed). Wages are never filtered on (wage cap inf):
+    # the page marks each row with the weekly wages that have to go first (ask - wage room, the funded view adding the sell list's wages)
+    caps = {"plain": (inf if budget is None else budget, inf), "fund": (inf if budget is None else budget + sell_v, inf)}
+    sell_order = sorted(sell, key=lambda c: (-(c["value"] or 0), -(c["wage"] or 0), c["name"]))
+
+    def needs_sales(c):  # the fewest sell-list players (highest value first, then highest wage) whose values cover fee - budget (wages are not a filter, so only the fee needs paying for)
+        need_v, need_w = max(0, c["fee"] - caps["plain"][0]), max(0, c["ask"] - caps["plain"][1])
+        picks, got_v, got_w = [], 0, 0
+        for x in sell_order:
+            if got_v >= need_v:
+                break
+            picks.append(x)
+            got_v, got_w = got_v + (x["value"] or 0), got_w + (x["wage"] or 0)
+        for x in sorted((x for x in sell_order if x not in picks), key=lambda x: (-(x["wage"] or 0), x["name"])):
+            if got_w >= need_w:
+                break
+            picks.append(x)
+            got_w += x["wage"] or 0
+        return [[x["name"], x["value"] or 0, x["wage"] or 0] for x in picks]
+
     seen = {}
     for i, slot in enumerate(slots):
         seen.setdefault((slot["score"], tuple(slot.get("fm", [])), tuple(slot.get("roles", []))), []).append(i)
@@ -1299,6 +1414,7 @@ def xi_page(save_dir, w, cfg, managed, core=False):
                     cost = signing_cost(value, wage, est, pre, not r["club"])
                     gain = s - (weakest or 0)
                     cands.append({**player(r, s, slot), **abil(r), "gain": gain, "cost": cost, "vfm": gain / (max(cost, VFM_MIN_COST) / 1e6),
+                                  "fee": 0 if pre or not r["club"] else value, "ask": max(wage or 0, est or 0),
                                   "club": r["club"] or "Free agent", "div": r["div"], "nat": r["nat"],
                                   "wage": wage or None, "est": est, "value": value, "pers": None if p is None else round(p * 100), "uid": int(r["uid"]),
                                   "pre": pre, "warn": warnings(r), "also": []})
@@ -1313,35 +1429,61 @@ def xi_page(save_dir, w, cfg, managed, core=False):
         for c in cands:
             if c["uid"] not in best_at or c["gain"] > best_at[c["uid"]][0]:
                 best_at[c["uid"]] = (c["gain"], g)
-    dupes = 0
     uids = [{c["uid"] for c in grp[5]} for grp in found]
+    orig = [grp[5] for grp in found]  # every candidate per group, before the repeats go (the money steps count them all)
     for g, grp in enumerate(found):
         for c in grp[5]:
             if best_at[c["uid"]][1] == g:
                 c["also"] = [short(o[3]) for h, o in enumerate(found) if h != g and c["uid"] in uids[h]]
-        dupes += sum(1 for c in grp[5][:XI_CANDIDATES] if best_at[c["uid"]][1] != g)  # rows that would have been shown, left out as repeats
         grp[5] = [c for c in grp[5] if best_at[c["uid"]][1] == g]
-    bests = []
-    for pos, fm, rls, idx, weakest, cands in found:
+
+    def view(g, which):  # one group's lists under a view's fee and wage caps: (lists, repeat rows left out, best by value for money)
+        fcap, wcap = caps[which]
+        within = lambda c: c["fee"] <= fcap and c["ask"] <= wcap
+        dupes_ = sum(1 for c in [c for c in orig[g] if within(c)][:XI_CANDIDATES] if best_at[c["uid"]][1] != g)
+        cands = [c for c in found[g][5] if within(c)]
+        if which == "fund":
+            for c in cands:  # fits only with the sell list sold: who to sell (a candidate in both views has none)
+                if "sales" not in c:
+                    c["sales"] = needs_sales(c) if c["fee"] > caps["plain"][0] or c["ask"] > caps["plain"][1] else []
         byv = sorted(cands, key=lambda c: -c["vfm"])  # the same lists by gain per 1M (the page's w key)
         free = [c for c in cands if c["club"] == "Free agent"]
         nofee = [c for c in cands if c["pre"] or c["club"] == "Free agent"]  # no fee: free agents and contracts with 6 months or less
         freev = [c for c in byv if c["club"] == "Free agent"]
         nofeev = [c for c in byv if c["pre"] or c["club"] == "Free agent"]
-        if byv:
-            bests.append({"pos": label(idx), "title": " / ".join(rls) or pos, "name": byv[0]["name"], "vfm": byv[0]["vfm"], "gain": byv[0]["gain"], "club": byv[0]["club"],
-                          "cost": byv[0]["cost"]})
-        out.append({"xiCands": True, "pos": label(idx), "title": " / ".join(rls) or pos, "weakest": weakest,
+        lists = {"n": len(cands), "nFree": len(free), "nPre": len(nofee), "rows": cands[:XI_CANDIDATES], "free": free[:XI_CANDIDATES], "pre": nofee[:XI_CANDIDATES],
+                 "rowsV": byv[:XI_CANDIDATES], "freeV": freev[:XI_CANDIDATES], "preV": nofeev[:XI_CANDIDATES]}
+        return lists, dupes_, byv[0] if byv else None
+
+    bests, bests_f, dupes, dupes_f, step_rows = [], [], 0, 0, []
+    for g, (pos, fm, rls, idx, weakest, cands) in enumerate(found):
+        plain, d1, b1 = view(g, "plain")
+        fund, d2, b2 = view(g, "fund")
+        dupes, dupes_f = dupes + d1, dupes_f + d2
+        title = " / ".join(rls) or pos
+        for lst, b in ((bests, b1), (bests_f, b2)):
+            if b:
+                lst.append({"pos": label(idx), "title": title, "name": b["name"], "vfm": b["vfm"], "gain": b["gain"], "club": b["club"], "cost": b["cost"]})
+        # what money would buy: the best gain among everyone who'd cost at most the step in fees (no wage cap: Cost/wk is on each row)
+        steps = []
+        for st in BUDGET_STEPS:
+            top = max((c for c in orig[g] if c["fee"] <= st), key=lambda c: c["gain"], default=None)
+            steps.append({"gain": top["gain"], "name": top["name"], "club": top["club"], "fee": top["fee"], "ask": top["ask"]} if top else None)
+        step_rows.append({"pos": label(idx), "title": title, "steps": steps})
+        out.append({"xiCands": True, "pos": label(idx), "title": title, "weakest": weakest,
                     "sub": f"{pos} weights + roles, " + (f"beating {weakest:.1f}" if weakest is not None else "no one of yours fits")
                            + (f" · FM {'/'.join(p.upper() for p in fm)} {ACCOMPLISHED}+, or unconvincing there (trainable, ×{FAMILIARITY[2]})" if fm else ""),
-                    "n": len(cands), "nFree": len(free), "nPre": len(nofee), "rows": cands[:XI_CANDIDATES], "free": free[:XI_CANDIDATES], "pre": nofee[:XI_CANDIDATES],
-                    "rowsV": byv[:XI_CANDIDATES], "freeV": freev[:XI_CANDIDATES], "preV": nofeev[:XI_CANDIDATES], "show": XI_SHOW})
-    out.append({"kind": "signsum", "budget": budget, "wages": wages, "best": bests, "dupes": dupes,
+                    **plain, "fund": fund, "steps": steps, "show": XI_SHOW})
+    my_nation = div_parts(my_div)[0]
+    out.append({"kind": "signsum", "budget": budget, "wages": wages, "bud": {k: bud[k] for k in ("transfer", "wageBudget", "payroll", "room", "month", "transferSource", "roomSource")},
+                "sell": {"n": len(sell), "value": sell_v, "wage": sell_w}, "stepAt": list(BUDGET_STEPS), "stepRows": step_rows,
+                "window": transfer_window(cfg, my_nation, game), "best": bests, "bestF": bests_f, "dupes": dupes, "dupesF": dupes_f,
                 "fit": {"r2": round(fit["r2"], 3), "n": fit["n"], "rmse": round(fit["rmse"], 2)} if fit else None})
     groups_ = [(label(idx), slots[idx[0]]) for idx in seen.values()]
     young = []
+    cpool = signing_pool(rows, managed, game, fit, my_rep, *budget_caps(bud))  # the young talents keep the budget caps (transfer budget; the wage room while there is one)
     for keeper in (False, True):
-        for r, value, wage, rating, pre, est in pool[keeper]:
+        for r, value, wage, rating, pre, est in cpool[keeper]:
             if not r["age"] or int(r["age"]) > YOUNG_AGE or not r.get("pa") or int(r["pa"]) < (bar or 0):
                 continue
             best = None
@@ -1614,7 +1756,7 @@ def similar_players(save_dir, w, cfg, managed, squad, part=None):
     my_div = Counter(r["div"] for r in mine).most_common(1)[0][0] if mine else ""
     home = home_nations(my_div)
     parents = parent_clubs(rows)
-    pool = signing_pool(rows, managed, game, fit, my_rep, cfg.get("transfer_budget"), cfg.get("wage_budget"))
+    pool = signing_pool(rows, managed, game, fit, my_rep, *budget_caps(club_budgets(save_dir, cfg, managed)))
     col = {a: i for i, a in enumerate(attrs)}
     vecs = {}  # uid -> his attributes as bytes (letter = level + 64; '-' = unknown), built the first time a candidate passes the cheap filters
 
@@ -1920,7 +2062,7 @@ def staff_pool(save_dir, cfg, w, managed):
         rows = [row for row in reader if row]
     ix = {k: i for i, k in enumerate(header)}
     i_status, i_club, i_job, i_wage = ix["status"], ix["club"], ix["job"], ix["wage"]
-    wages = cfg.get("wage_budget")
+    wages = budget_caps(club_budgets(save_dir, cfg, managed))[1]
     reps = club_reputations(world_files(save_dir)[-1]) if world_files(save_dir) else {}
     me = reps.get(managed)  # (reputation, division)
     my_rep = me[0] if me else None
@@ -3774,18 +3916,12 @@ def finance_page(save_dir, managed, currency="£", w=None, cfg=None):
     import gzip
     from datetime import date as Date
     from statistics import median
-    dirs = sorted(d for d in (save_dir / "finance").glob("*") if (d / "finance.csv.gz").exists()) if (save_dir / "finance").is_dir() else []
+    dirs = finance_dirs(save_dir)
     if not dirs:
         return None
     fdir, game = dirs[-1], dirs[-1].name
     gdate = Date.fromisoformat(game)
-    num = lambda v: int(float(v)) if v not in ("", None) else None
-
-    def gz_rows(path):
-        with gzip.open(path, "rt", newline="", encoding="utf-8") as f:
-            rd = csv.reader(f)
-            head = next(rd, [])
-            return [dict(zip(head, r)) for r in rd if r]
+    num = fin_num
 
     fin = gz_rows(fdir / "finance.csv.gz")
     byclub = {}
@@ -4239,6 +4375,7 @@ def clear_memory_caches():
     for fn in (read_world, world_strings, wage_fit):
         fn.cache_clear()
     _POOLS.clear()
+    _BUDGETS.clear()
     _TREND_CACHE.clear()
     # the speed memos: keyed on id() of dicts they hold, or on small values; cleared so `watch` doesn't grow over imports
     for memo in (_WEIGHTED_PLANS, _CURVE_MEMO, _LEVEL_TABLES, _POS_ZONE, _FP_MEMO, _UID_ROWS, _WAGE_EST, _STAFF_WORDS):
