@@ -955,6 +955,8 @@ def warnings(r):
 XI_CANDIDATES = 10  # signings kept per slot group (the pool the page shows from)
 XI_SHOW = 5  # ... shown at first: "show 10" on the page opens the rest
 XI_MIN_GAIN = 0.2  # a signing must beat the slot's weakest starter by this much (score points)
+XI_STARTER_BAND = 4  # a starter must be accomplished (FM rating 13+) or natural at his slot; competent / unconvincing players only start when no one accomplished is left (cost + XI_TRAIN_PENALTY), and cover freely
+XI_TRAIN_PENALTY = 10.0  # score points added to the assignment cost of a starter below XI_STARTER_BAND (larger than any score gap, so he starts only as a last resort)
 BUDGET_STEPS = (0, 250_000, 1_000_000, 3_000_000)  # "what money would buy": the best gain per group at each transfer budget (0 = free agents and pre-contracts), config currency
 # Transfer windows by nation (`div_parts(division)[0]`), as (month, day) of opening and of closing, each end included. fmsave does read the game's
 # window rules (`Save.transfer_windows()`: 22 distinct windows, season-relative dates) but with no link to a nation or league, so these are
@@ -1314,7 +1316,8 @@ def xi_page(save_dir, w, cfg, managed, core=False):
     pick = [None] * len(slots)
     if mine:
         cols = max(len(mine), len(slots))
-        cost = [[-s if s is not None else NO_FIT for s in row] + [NO_FIT] * (cols - len(mine)) for row in sc]
+        low = lambda i, j: (b := band(mine[j], slots[i])) is not None and b < XI_STARTER_BAND  # rated below accomplished there (no ratings: not penalised)
+        cost = [[(-s + (XI_TRAIN_PENALTY if low(i, j) else 0)) if s is not None else NO_FIT for j, s in enumerate(row)] + [NO_FIT] * (cols - len(mine)) for i, row in enumerate(sc)]
         pick = [j if j < len(mine) and sc[i][j] is not None else None for i, j in enumerate(assign(cost))]
     used = {j for j in pick if j is not None}
     # The cover (the "backup" key): the same assignment run again on the players not in the XI, so one player covers one slot
