@@ -118,6 +118,10 @@ __THEME__
   #xivfm u { text-decoration: none; color: var(--fg); }
   .warn { color: var(--orange); font-size: 11px; margin-left: 6px; cursor: help; }
   .pre { color: var(--green); font-size: 11px; cursor: help; }
+  .also { color: var(--purple); font-size: 11px; margin-left: 6px; cursor: help; }
+  .tiles td.club { max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .xibtn { font: inherit; font-size: 12px; color: var(--dim); background: transparent; border: 1px solid var(--line); border-radius: 999px; padding: 0 10px; margin-left: 8px; cursor: pointer; }
+  .xibtn:hover { color: var(--cyan); border-color: var(--cyan); }
   details.tile.collapse > summary { cursor: pointer; } details.tile.collapse:not([open]) { padding-top: 8px; padding-bottom: 8px; }
   details.tile.collapse[open] > summary { margin-bottom: 8px; }
   .tiles .tile.xi { grid-column: 1 / -1; } .xi td.slot { white-space: normal; max-width: 280px; } .xi .roles { display: block; font-size: 11px; }
@@ -1102,21 +1106,27 @@ document.addEventListener("click", e => {
   else if (b) { const k = b.id === "xifree" ? "a" : "e"; xiMode = xiMode === k ? "" : k; renderTiles(); }
 });
 const trnTag = c => c && c.fam ? ` <span class="trn ${c.fam === "competent" ? "fy" : "fo"}" title="${c.fam === "competent" ? "competent here (yellow): scored ×0.97" : "can be trained here (orange, unconvincing): scored ×0.93"}">trainable</span>` : "";
-const xiWho = p => p ? `${esc(p.name)}<span class="sub"> ${p.age ?? ""}</span>${trnTag(p)}${p.ca != null ? `<span class="sub roles" title="current / potential ability, FM's 1–200"><span style="white-space:nowrap">CA ${p.ca}</span> · <span style="white-space:nowrap">PA ${p.pa ?? "?"}</span></span>` : ""}` : `<span class="sub">–</span>`;
+const caTag = c => c.ca != null ? ` <span class="sub" title="current / potential ability, FM's 1–200">${c.ca}·${c.pa ?? "?"}</span>` : "";
+const xiWho = p => p ? `${esc(p.name)}<span class="sub"> ${p.age ?? ""}</span>${trnTag(p)}${caTag(p)}` : `<span class="sub">–</span>`;
 const XI_POS = { GK: "goalkeeper", CB: "centre-back", FB: "full-back", WB: "wing-back", DM: "defensive midfielder", CM: "central midfielder",
   W: "winger", AM: "attacking midfielder", ST: "striker" };  // the weights file's positions, in words
 function xiTile(f) {
-  const budget = [f.budget != null ? `${FMT.money(f.budget)} fee` : "", f.wages != null ? `${FMT.money(f.wages)} a week` : ""].filter(Boolean).join(", ");
-  const cell = p => p ? `<td>${xiWho(p)}</td><td class="num ${tier(p.score, RANGE.f1)}">${p.score.toFixed(1)}</td>` : `<td class="dim">–</td><td class="num dim">–</td>`;
-  return `<div class="tile xi"><div class="ttitle">${esc(f.pos)}${f.name ? " · " + esc(f.name) : ""} <span class="sub">· ${f.n} players in your squad, not counting those out on loan</span></div>
-    ${budget ? `<div class="sub">Budget: ${esc(budget)}${f.fit ? ` · wage <b>estimates</b> (~) are a fit of every wage in the game on ability, reputation and age (n=${f.fit.n.toLocaleString("en-GB")}, R² ${f.fit.r2}; typically off by a factor of ${Math.exp(f.fit.rmse).toFixed(1)}); a signing's wage counts as the larger of his current wage and the estimate` : ""}</div>` : ""}<table>
-    <thead><tr><th>Slot</th><th>Starter</th><th class="num" title="position score plus the slot's role attributes, 1–20">Score</th><th>Next best</th><th class="num" title="the best player not in the XI who can play the slot">Score</th>
-      <th class="num" title="starter minus next best; red above 1.5: thin cover">Gap</th></tr></thead>
+  const budget = [f.budget != null ? FMT.money(f.budget) : "", f.wages != null ? FMT.money(f.wages) + "/w" : ""].filter(Boolean).join(", ");
+  const rel = f.reliable || 450;
+  // starter or cover: name, minutes, rating (dim under the minutes the tactics page trusts), contract, score
+  const cell = p => p ? `<td>${xiWho(p)}</td><td class="num${p.mins == null ? " dim" : ""}" title="minutes this season">${p.mins ?? "–"}</td>
+      <td class="num${p.rating == null || (p.mins || 0) < rel ? " dim" : ""}" title="${(p.mins || 0) < rel ? `average rating this season, from under ${rel} minutes: not reliable` : "average rating this season"}">${p.rating != null ? p.rating.toFixed(2) : "–"}</td>${contractCell(p)}
+      <td class="num ${tier(p.score, RANGE.f1)}">${p.score.toFixed(1)}</td>` : `<td class="dim">–</td><td class="num dim">–</td><td class="num dim">–</td><td class="num dim">–</td><td class="num dim">–</td>`;
+  return `<div class="tile xi"><div class="ttitle">${esc(f.pos)}${f.name ? " · " + esc(f.name) : ""} <span class="sub">· ${f.n} players in your squad, not counting those out on loan${budget ? ` · Budget: ${esc(budget)}` : ""}</span></div>
+    <table>
+    <thead><tr><th>Slot</th><th>Starter</th><th class="num">Mins</th><th class="num">Rating</th><th class="num">Contract</th><th class="num" title="position score plus the slot's role attributes, 1–20">Score</th>
+      <th title="the second XI: the same assignment run again on the players not in the XI, so each cover covers one slot">Cover</th><th class="num">Mins</th><th class="num">Rating</th><th class="num">Contract</th><th class="num" title="position score plus the slot's role attributes, 1–20">Score</th>
+      <th class="num" title="starter minus cover; red above 1.5: thin cover">Gap</th></tr></thead>
     <tbody>${f.slots.map(s => {
       const gap = s.player && s.backup ? s.player.score - s.backup.score : null;
-      return `<tr><td class="slot" title="scored on ${esc(XI_POS[s.pos] || s.pos)} weights${s.roles.length ? "; roles: " + esc(s.roles.join(" / ")) : ""}">${esc(s.slot)}${s.roles.length ? `<span class="sub roles">${esc(s.roles.join(" / "))}</span>` : ""}</td>
-      ${s.player ? cell(s.player) : `<td class="dim" colspan="2">no eligible player</td>`}${cell(s.backup)}
-      <td class="num ${gap != null && gap > 1.5 ? "t0" : "dim"}">${gap == null ? "–" : gap.toFixed(1)}</td></tr>`;
+      return `<tr><td class="slot" title="scored on ${esc(XI_POS[s.pos] || s.pos)} weights${s.roles.length ? "; roles: " + esc(s.roles.join(" / ")) : ""}">${esc(s.slot)}${s.roles.length ? ` <span class="sub">${esc(s.roles.join(" / "))}</span>` : ""}</td>
+      ${s.player ? cell(s.player) : `<td class="dim" colspan="5">no eligible player</td>`}${cell(s.backup)}
+      <td class="num ${gap != null && gap > 1.5 ? "t0" : "dim"}" title="${gap == null ? "no cover who can play the slot" : "starter minus cover"}">${gap == null ? "–" : gap.toFixed(1)}</td></tr>`;
     }).join("")}</tbody>
   </table></div>`;
 }
@@ -1125,28 +1135,50 @@ function xiMaybe(c) {  // the Maybe column: a free agent has no club to persuade
   if (c.pers == null) return `<td class="num dim" title="unknown: the model of who'd consider joining you was fitted on English and Scottish clubs">–</td>`;
   return `<td class="num ${c.pers >= 70 ? "t4" : c.pers >= 30 ? "t2" : "t0"}" title="chance they'd consider a transfer to you">${c.pers}%</td>`;
 }
+const maybeHead = `<th class="num" title="chance he'd consider joining you; free = free agent, – = unknown">Maybe</th>`;
+const hasMaybe = rows => rows.some(c => c.pers != null);  // a Maybe column only when some row has a number (the model was fitted on English and Scottish clubs)
 // Candidate rows: contract end ("Jun 31"), CA/PA, a "pre" marker (contract ends within 6 months: a pre-contract, no fee), hidden-attribute warnings
 const cShort = e => e ? MONTHS[+e.slice(5, 7) - 1] + " " + e.slice(2, 4) : "–";
 const warnTags = c => (c.warn || []).map(([t, tip]) => `<span class="warn" title="${esc(tip)}">⚠ ${esc(t)}</span>`).join("");
 const abilTag = c => c.ca != null ? `<span class="sub" title="current / potential ability, FM's 1–200"> ${c.ca}/${c.pa ?? "?"}</span>` : "";
 const contractCell = c => `<td class="num ${c.cdays != null && c.cdays <= 183 ? "t2" : ""}"${c.cend ? ` data-sort="${c.cend}"` : ""}${c.cend ? ` title="contract ends ${c.cend}"` : ""}>${cShort(c.cend)}${c.pre ? ` <span class="pre" title="contract ends within 6 months: he can sign a pre-contract with you, no fee">pre</span>` : ""}</td>`;
 const askCell = c => `<td class="num${c.est != null && c.est > (c.wage || 0) ? "" : " dim"}" title="estimate: what a club of your reputation might pay him (not FM's number)">${c.est == null ? "–" : "~" + FMT.money(c.est)}</td>`;
-const candWho = c => `${xiWho(c)}${warnTags(c)}`;  // xiWho already shows CA / PA
+const feeCell = c => c.pre || c.club === "Free agent" ? `<td class="num" data-sort="0"><span class="dim" title="${c.pre ? "pre-contract" : "free agent"}: no fee">no fee</span></td>` : `<td class="num" data-sort="${c.value}">${FMT.money(c.value)}</td>`;
+const clubCell = c => `<td class="club" title="${esc(c.club)}${c.div ? " · " + esc(c.div) : ""}">${esc(c.club)}</td>`;
+const natTag = c => c.nat ? ` <span class="sub" title="nationality">${esc(c.nat)}</span>` : "";
+// Cost a week: the larger of his wage now and the estimate (the wage budget check and the 2y cost use the same); ~ when it's the estimate
+const wkCell = c => {
+  const wk = Math.max(c.wage || 0, c.est || 0), isEst = c.est != null && c.est > (c.wage || 0);
+  if (!wk) return `<td class="num dim" data-sort="0">–</td>`;
+  return `<td class="num${isEst ? "" : " dim"}" data-sort="${wk}" title="${c.wage != null ? "current wage " + FMT.money(c.wage) : "no wage on record"}${c.est != null ? "; estimate " + FMT.money(c.est) + " (what a club of your reputation might pay him, not FM's number)" : ""}; counts as the larger">${isEst ? "~" : ""}${FMT.money(wk)}</td>`;
+};
+const candWho = c => `${esc(c.name)}<span class="sub"> ${c.age ?? ""}</span>${natTag(c)}${trnTag(c)}${caTag(c)}${warnTags(c)}${c.also && c.also.length ? ` <span class="also" title="he also beats the weakest starter of ${esc(c.also.join(" and "))}; listed here where his gain is highest">also ${esc(c.also.join(", "))}</span>` : ""}`;
+const xiOpen = new Set();  // slot groups showing all their rows ("show 10")
+document.addEventListener("click", e => {
+  const m = PAGE === "targets" && e.target.closest("[data-more]");
+  if (m) { const k = m.dataset.more; xiOpen.has(k) ? xiOpen.delete(k) : xiOpen.add(k); renderTiles(); }
+});
 function xiCandsTile(f) {
-  const rows = xiVfm ? (xiMode === "a" ? f.freeV : xiMode === "e" ? f.preV : f.rowsV) : (xiMode === "a" ? f.free : xiMode === "e" ? f.pre : f.rows);
-  const body = rows.length ? rows.map(c => `<tr><td>${candWho(c)}</td><td class="wrap">${esc(c.club)} <span class="sub">${esc(c.div || "")}</span></td>${contractCell(c)}
-      <td class="num">${c.wage == null ? "–" : FMT.money(c.wage)}</td>${askCell(c)}<td class="num">${c.pre ? `<span class="dim" title="pre-contract: no fee">no fee</span>` : FMT.money(c.value)}</td>
-      <td class="num ${tier(c.score, RANGE.f1)}">${c.score.toFixed(1)}</td><td class="num">+${c.gain.toFixed(1)}</td>${costCell(c)}<td class="num ${xiVfm ? "t4" : ""}" data-sort="${c.vfm}">${c.vfm.toFixed(2)}</td>${xiMaybe(c)}</tr>`).join("")
-    : `<tr><td colspan="11" class="dim">${xiMode === "a" ? "no free agent" : xiMode === "e" ? "no free agent or expiring contract" : "no one in the save"} beats your starter${xiMode ? "" : " within the budget"}</td></tr>`;
-  return `<div class="tile"><div class="ttitle">${esc(f.pos)} <span class="sub">· ${esc(f.title)}</span></div>
-    <div class="sub">${xiVfm ? `<b class="t4">by gain per 1M of 2-year cost</b> · ` : ""}${esc(f.sub)} · ${xiMode === "a" ? `${f.nFree} free agents` : xiMode === "e" ? `${f.nPre} free agents or contracts ending within 6 months` : `${f.n} players`}, best ${rows.length}</div><table>
-    <thead><tr><th>Player <span class="sub">CA/PA</span></th><th>Club</th><th class="num" title="contract end; pre = within 6 months">Contract</th><th class="num">Wage</th>
-      <th class="num" title="what he'd ask a club of your reputation per week (estimate; the wage budget check uses the larger of this and his wage)">Ask</th><th class="num">Value</th>
-      <th class="num" title="position score plus the slot's role attributes, 1–20">Score</th><th class="num" title="score minus your weakest starter in this group">Gain</th>
-      <th class="num" title="fee (none for free agents and pre-contracts) plus two years of the wage he'd ask">2y cost</th><th class="num" title="gain per 1M of two-year cost (cost floor 50K); w ranks by it">Gain/M</th>
-      <th class="num" title="chance he'd consider joining you; free = free agent, – = unknown">Maybe</th></tr></thead>
+  const all = xiVfm ? (xiMode === "a" ? f.freeV : xiMode === "e" ? f.preV : f.rowsV) : (xiMode === "a" ? f.free : xiMode === "e" ? f.pre : f.rows);
+  const open = xiOpen.has(f.pos), show = f.show || 5, rows = open ? all : all.slice(0, show);
+  const maybe = hasMaybe(all), ncol = 8 + (maybe ? 1 : 0);
+  const body = rows.length ? rows.map(c => `<tr><td>${candWho(c)}</td>${clubCell(c)}${contractCell(c)}${feeCell(c)}${wkCell(c)}${costCell(c)}
+      <td class="num ${tier(c.score, RANGE.f1)}" data-sort="${c.gain}" title="score ${c.score.toFixed(1)} (position score plus the slot's role attributes) against your weakest starter ${f.weakest != null ? f.weakest.toFixed(1) : "–"}">+${c.gain.toFixed(1)}</td><td class="num ${xiVfm ? "t4" : ""}" data-sort="${c.vfm}">${c.vfm.toFixed(2)}</td>${maybe ? xiMaybe(c) : ""}</tr>`).join("")
+    : `<tr><td colspan="${ncol}" class="dim">${xiMode === "a" ? "no free agent" : xiMode === "e" ? "no free agent or expiring contract" : "no one in the save"} beats your starter${xiMode ? "" : " within the budget"}</td></tr>`;
+  return `<div class="tile xi"><div class="ttitle">${esc(f.pos)} <span class="sub">· ${esc(f.title)}</span></div>
+    <div class="sub">${xiVfm ? `<b class="t4">by gain per 1M of 2-year cost</b> · ` : ""}${esc(f.sub)} · ${xiMode === "a" ? `${f.nFree} free agents` : xiMode === "e" ? `${f.nPre} free agents or contracts ending within 6 months` : `${f.n} players`}, best ${rows.length}
+      ${all.length > show ? `<button class="xibtn" data-more="${esc(f.pos)}">${open ? `show ${show}` : `show ${all.length}`}</button>` : ""}</div><table>
+    <thead><tr><th>Player <span class="sub">age · nation · CA·PA</span></th><th>Club</th><th class="num" title="contract end; pre = within 6 months">Contract</th>
+      <th class="num" title="transfer fee: the value (none for free agents and pre-contracts)">Fee</th>
+      <th class="num" title="a week: the larger of his current wage and what he'd ask a club of your reputation (~ = the estimate; hover for both)">Cost/wk</th>
+      <th class="num" title="fee (none for free agents and pre-contracts) plus two years of the wage he'd ask">2y cost</th>
+      <th class="num" title="score minus your weakest starter in this group (hover a value for his score)">Gain</th><th class="num" title="gain per 1M of two-year cost (cost floor 50K); w ranks by it">Gain/M</th>${maybe ? maybeHead : ""}</tr></thead>
     <tbody>${body}</tbody></table></div>`;
 }
+// The signings page's summary: budget, wage room, the wage-estimate fit, and the best gain per 1M in each group (xi_page() in score.py)
+TILE_RENDER.signsum = f => `<div class="tile xi"><div class="ttitle">Summary <span class="sub">· Transfer budget ${f.budget != null ? FMT.money(f.budget) : "not set"} · wage room ${f.wages != null ? FMT.money(f.wages) + "/w" : "not set"}</span></div>
+  ${f.best.length ? `<div class="sub">Best gain per 1M of two-year cost, per group: ${f.best.map(b => `<b>${esc(b.pos)}</b> ${esc(b.name)} (+${b.gain.toFixed(1)}, ${b.vfm.toFixed(2)}/M, ${esc(b.club)})`).join(" · ")}</div>` : ""}
+  <div class="sub">Each player is listed once, in the group where his gain is highest${f.dupes ? ` (${f.dupes} repeat rows left out of the lists)` : ""}; <i>also</i> names the other groups he'd beat the starter in.${f.fit ? ` Wage <b>estimates</b> (~) are a fit of every wage in the game on ability, reputation and age (n=${f.fit.n.toLocaleString("en-GB")}, R² ${f.fit.r2}; typically off by a factor of ${Math.exp(f.fit.rmse).toFixed(1)}); a signing's wage counts as the larger of his current wage and the estimate.` : ""}</div></div>`;
 // The youth pathway: the club's players up to the age limit against the starter of the slot each fits best (youth_tile() in score.py)
 const YOUTH_CLASS = { ready: "t4", close: "t3", develop: "t2", loan: "t1", unlikely: "dim" };
 function youthTile(f) {
@@ -1155,7 +1187,7 @@ function youthTile(f) {
     <div class="sub">${legend}</div>${f.already && f.already.length ? `<div class="sub">Already starting: ${esc(f.already.join(", "))}</div>` : ""}<table>
     <thead><tr><th>Player <span class="sub">CA/PA</span></th><th class="num">Age</th><th>Where</th><th>Best slot</th><th class="num" title="his score at that slot">Score</th><th>Starter</th><th class="num">Score</th>
       <th class="num" title="starter minus him">Gap</th><th>Verdict</th><th class="num" title="this season">Mins</th><th class="num" title="this season's average rating">Rating</th></tr></thead>
-    <tbody>${f.rows.map(c => `<tr><td>${esc(c.name)}${abilTag(c)}${c.backup ? ` <span class="sub" title="the XI tile's next best for that slot">first backup at ${esc(c.backup)}</span>` : ""}</td><td class="num">${c.age}</td><td class="wrap${c.loan ? " t2" : ""}">${esc(c.where)}</td>
+    <tbody>${f.rows.map(c => `<tr><td>${esc(c.name)}${abilTag(c)}${c.backup ? ` <span class="sub" title="he's the cover for that slot on the best XI page (the second XI)">cover at ${esc(c.backup)}</span>` : ""}</td><td class="num">${c.age}</td><td class="wrap${c.loan ? " t2" : ""}">${esc(c.where)}</td>
       <td>${c.slot ? esc(c.slot) + (c.playable ? trnTag(c) : ` <span class="t1" title="FM rates him awkward or worse (under 5) in every position of this slot">not yet playable</span>`) : `<span class="dim">–</span>`}</td>
       <td class="num ${c.score != null ? tier(c.score, RANGE.f1) : "dim"}">${c.score != null ? c.score.toFixed(1) : "–"}</td>
       <td>${c.starter ? esc(c.starter.name) : `<span class="dim">–</span>`}</td><td class="num ${c.starter ? tier(c.starter.score, RANGE.f1) : "dim"}">${c.starter ? c.starter.score.toFixed(1) : "–"}</td>
@@ -1163,23 +1195,26 @@ function youthTile(f) {
       <td class="num">${c.mins ?? "–"}</td><td class="num">${c.rating != null ? c.rating.toFixed(2) : "–"}</td></tr>`).join("")
       || `<tr><td colspan="11" class="dim">no young players in the squad</td></tr>`}</tbody></table></div>`;
 }
-// The sell list: squad players in no slot's XI nor first reserve (xi_page() in score.py)
+// The sell list: squad players in neither the XI nor the cover, by wage (xi_page() in score.py). Closed until opened; the summary carries the totals
+const SELL_TAG = { young: ["young", "t1", "under 22, and his potential stays under the XI's level: sell"], older: ["older", "t2", "29 or older and surplus"], surplus: ["surplus", "dim", "in neither the XI nor the cover"] };
 function sellTile(f) {
-  return `<div class="tile xi"><div class="ttitle">${esc(f.pos)} <span class="sub">· ${f.n} players, top ${f.rows.length} by value · ${esc(f.sub)}</span></div><table>
-    <thead><tr><th>Player <span class="sub">CA/PA</span></th><th class="num">Age</th><th class="num">Value</th><th class="num">Wage</th><th class="num">Contract</th><th>Note</th></tr></thead>
-    <tbody>${f.rows.map(c => `<tr><td>${esc(c.name)}${abilTag(c)}</td><td class="num">${c.age ?? "–"}</td><td class="num">${c.value ? FMT.money(c.value) : "–"}</td>
-      <td class="num">${c.wage ? FMT.money(c.wage) : "–"}</td>${contractCell(c)}<td class="${c.kind === "keep" ? "t4" : c.kind === "sell" ? "t1" : "dim"}">${esc(c.note)}</td></tr>`).join("")
-      || `<tr><td colspan="6" class="dim">everyone is in the XI or first reserve</td></tr>`}</tbody></table></div>`;
+  return `<details class="tile xi collapse"><summary><span class="ttitle">${esc(f.pos)}</span> <span class="sub">· ${f.n} to sell, ${FMT.money(f.totValue)} value, ${FMT.money(f.totWage)}/wk wages${f.rows.length < f.n ? ` (top ${f.rows.length} listed)` : ""}</span></summary>
+    <div class="sub">${esc(f.sub)}</div><table>
+    <thead><tr><th>Player <span class="sub">CA·PA</span></th><th class="num">Age</th><th class="num" title="this season">Mins</th><th class="num">Value</th><th class="num">Wage</th><th class="num">Contract</th><th></th></tr></thead>
+    <tbody>${f.rows.map(c => { const t = SELL_TAG[c.kind] || SELL_TAG.surplus; return `<tr><td>${esc(c.name)}${caTag(c)}</td><td class="num">${c.age ?? "–"}</td><td class="num">${c.mins ?? "–"}</td><td class="num" data-sort="${c.value || 0}">${c.value ? FMT.money(c.value) : "–"}</td>
+      <td class="num" data-sort="${c.wage || 0}">${c.wage ? FMT.money(c.wage) : "–"}</td>${contractCell(c)}<td><span class="${t[1]}" title="${esc(t[2])}">${t[0]}</span></td></tr>`; }).join("")
+      || `<tr><td colspan="7" class="dim">everyone is in the XI or the cover</td></tr>`}</tbody></table></details>`;
 }
 // Young talents: the best potential in the pool up to the age limit (xi_page() in score.py)
 function youngTile(f) {
+  const maybe = hasMaybe(f.rows);
   return `<div class="tile xi"><div class="ttitle">${esc(f.pos)} <span class="sub">· ${f.n} players, top ${f.rows.length} · ${esc(f.sub)}</span></div><table>
-    <thead><tr><th>Player <span class="sub">CA/PA</span></th><th class="num">Age</th><th>Club</th><th>Fits</th><th class="num" title="his score at that slot group">Score</th><th class="num">Contract</th><th class="num">Wage</th>
-      <th class="num" title="what he'd ask a club of your reputation per week (estimate)">Ask</th><th class="num">Value</th><th class="num" title="fee (none for free agents and pre-contracts) plus two years of the wage he'd ask">2y cost</th><th class="num" title="chance he'd consider joining you">Maybe</th></tr></thead>
-    <tbody>${f.rows.map(c => `<tr><td>${esc(c.name)}${abilTag(c)}${warnTags(c)}</td><td class="num">${c.age ?? "–"}</td><td class="wrap">${esc(c.club)} <span class="sub">${esc(c.div || "")}</span></td>
+    <thead><tr><th>Player <span class="sub">age · nation · CA·PA</span></th><th>Club</th><th>Fits</th><th class="num" title="his score at that slot group">Score</th><th class="num">Contract</th><th class="num">Wage</th>
+      <th class="num" title="what he'd ask a club of your reputation per week (estimate)">Ask</th><th class="num">Value</th><th class="num" title="fee (none for free agents and pre-contracts) plus two years of the wage he'd ask">2y cost</th>${maybe ? maybeHead : ""}</tr></thead>
+    <tbody>${f.rows.map(c => `<tr><td>${esc(c.name)}<span class="sub"> ${c.age ?? ""}</span>${natTag(c)}${caTag(c)}${warnTags(c)}</td>${clubCell(c)}
       <td class="wrap">${esc(c.slot)}${trnTag(c)}</td><td class="num ${tier(c.score, RANGE.f1)}">${c.score.toFixed(1)}</td>${contractCell(c)}<td class="num">${c.wage == null ? "–" : FMT.money(c.wage)}</td>${askCell(c)}
-      <td class="num">${c.pre ? `<span class="dim" title="pre-contract: no fee">no fee</span>` : FMT.money(c.value)}</td>${costCell(c)}${xiMaybe(c)}</tr>`).join("")
-      || `<tr><td colspan="11" class="dim">no one that young is good enough within the budget</td></tr>`}</tbody></table></div>`;
+      <td class="num">${c.pre ? `<span class="dim" title="pre-contract: no fee">no fee</span>` : FMT.money(c.value)}</td>${costCell(c)}${maybe ? xiMaybe(c) : ""}</tr>`).join("")
+      || `<tr><td colspan="${maybe ? 10 : 9}" class="dim">no one that young is good enough within the budget</td></tr>`}</tbody></table></div>`;
 }
 // Staff signings: per role, the best staff in the game who'd beat yours, within the wage budget (staff_signings() in score.py)
 function staffCandsTile(f) {
