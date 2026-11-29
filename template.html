@@ -204,7 +204,7 @@ __THEME__
     <tr><td><b>n</b> / <b>p</b></td><td>next / previous page of 100 rows</td></tr>
     <tr><td><b>m</b> <b>h</b> <b>a</b> <b>e</b> <b>l</b></td><td>players page from the save (your own players are on the squad page): maybe, i.e. likely persuadable (≥ 70%) · home: clubs in your club's nation (and its free agents) · free agents only (off at first) · <b>e</b>xpiring: contract ends within 12 months of the game date (off at first; or filter <b>contract&lt;=6</b>, in months left; also <b>ca</b> <b>pa</b> <b>potgap</b>) · divisions below yours. Targets page: <b>a</b> shows only free agents as XI signings, <b>e</b> only free agents and contracts ending within 6 months (pre-contract)</td></tr>
     <tr><td><b>w</b></td><td>targets page: value for money. Ranks every signings group by <b>gain per 1M</b> of two-year cost (fee, none for free agents and pre-contracts, plus two years of the wage he'd ask, the larger of his wage and the estimate; cost floor 50K) instead of by gain. Remembered between visits. The <b>2y cost</b> and <b>Gain/M</b> columns are always shown and sort by click</td></tr>
-    <tr><td><b>t</b></td><td>squad page: show the whole squad, then one team at a time (First team, the youth sides, out on loan); or click a team above the table</td></tr>
+    <tr><td><b>t</b></td><td>squad and staff pages: show everyone, then one team at a time (First team, the youth sides, out on loan on the squad page); or click a team above the table</td></tr>
     <tr><td><b>v</b></td><td>players and squad pages: show all columns (players: %win, vs Age, Left, the score at each position, GKpts, Pot gap, and Maybe where its model isn't fitted; squad: Value, Left, the score at each position, %win, GKpts) or just the main ones; the filter box finds hidden columns too (e.g. <b>pot gap&gt;=20</b>, <b>cb&gt;=12</b>; the positions are <b>gk fb wb cb dm cm w am st</b>)</td></tr>
     <tr><td>Gain</td><td>players page, with a best XI: his Score at the position he can play where he beats your weakest XI starter by most (his score there, with position familiarity, minus that starter's score at it: position scores only, no slot roles). The page opens sorted on it. <b>Maybe</b>: the chance he'd consider joining you; a player on loan is judged by his parent club</td></tr>
     <tr><td><b>o</b></td><td>positions: a little pitch of all 15 of FM's positions; click one for natural (rating 18+), again for accomplished (13+), again for off. Players must cover every position set; a <b>Pos</b> column shows their naturals (green) and accomplished positions, 13–17 (light green). on the pitch, <b>← ↑ ↓ →</b> move and <b>enter</b> clicks. <b>x</b> (or the <b>clear</b> link) clears, <b>esc</b> closes. From the save (import)</td></tr>
@@ -1287,9 +1287,26 @@ function staffCandsTile(f) {
     <div class="sub">${esc(f.sub)}</div><table>
     <thead><tr><th>Name</th><th>Club</th><th class="num">Age</th><th class="num">Score</th><th class="num">Wage</th><th class="num">Contract</th></tr></thead>
     <tbody>${f.rows.map(c => `<tr><td>${esc(c.name)}${c.job ? ` <span class="sub">${esc(c.job)}</span>` : ""}${c.ca != null ? ` <span class="sub" title="current / potential ability">${c.ca}/${c.pa ?? "?"}</span>` : ""}</td>
-      <td>${c.free ? `<span class="t4">free agent</span>` : clubTip(c.club)}</td><td class="num">${c.age ?? "–"}</td><td class="num ${tier(c.score, RANGE.f1)}">${c.score.toFixed(1)}</td>
+      <td>${staffClub(c)}</td><td class="num">${c.age ?? "–"}</td><td class="num ${tier(c.score, RANGE.f1)}">${c.score.toFixed(1)}</td>
       <td class="num">${c.wage == null ? "–" : FMT.money(c.wage)}</td>${contractCell(c)}</tr>`).join("")}</tbody></table></div>`;
 }
+// The club cell of a staff candidate: free agent (no compensation), or the club plus "likely" when it has no more reputation than yours (an estimate: the save has no staff interest data)
+const staffClub = c => c.free ? `<span class="t4" title="no club: no compensation">free agent</span>`
+  : clubTip(c.club) + (c.interest === "likely" ? ` <span class="t4" title="estimate: his club has no more reputation than yours, so he'd likely consider a move (the save holds no staff interest or applicant data)">likely</span>` : "");
+// The staff page's Vacancies tile (staff_vacancies() in score.py)
+TILE_RENDER.vacancies = f => {
+  if (!f.rows.length) return `<div class="tile xi note" id="t-vacancies">${esc(f.pos)}: ${esc(f.sub)}</div>`;
+  const line = v => { const c = v.rows[0]; const j = esc(v.job) + (v.team ? ` (${esc(v.team)})` : ""); return c ? `${j}: ${esc(c.name)} ${c.score.toFixed(1)}${c.gain != null ? ` <span class="t4">+${c.gain.toFixed(1)}</span>` : ""}${c.free ? " (free agent)" : c.interest === "likely" ? " (likely)" : ""}` : `${j}: no candidate`; };
+  const row = (c, tag) => `<tr><td>${esc(c.name)}${c.job ? ` <span class="sub">${esc(c.job)}</span>` : ""}${c.ca != null ? ` <span class="sub" title="current / potential ability">${c.ca}/${c.pa ?? "?"}</span>` : ""}${tag ? ` <span class="sub">${tag}</span>` : ""}</td>
+    <td>${staffClub(c)}</td><td class="num">${c.age ?? "–"}</td><td>${esc(c.role)}</td><td class="num ${tier(c.score, RANGE.f1)}">${c.score.toFixed(1)}</td>
+    <td class="num ${c.gain != null && c.gain > 0 ? "t4" : "dim"}">${c.gain == null ? "–" : (c.gain > 0 ? "+" : "") + c.gain.toFixed(1)}</td><td class="num">${c.wage == null ? "–" : FMT.money(c.wage)}</td>${contractCell(c)}</tr>`;
+  const tile = v => `<div class="tile"><div class="ttitle">${esc(v.job)}${v.team ? ` <span class="t2">· ${esc(v.team)}</span>` : ""} <span class="sub">· ${v.roles.map(r => esc(r.role)).join(", ")} · ${v.n} in the game</span></div>
+    <div class="sub">${v.standin ? `stand-in now${v.team ? ` in ${esc(v.team)}` : ""}: ${esc(v.standin.name)} (${esc(v.standin.job || "")}, ${v.standin.score.toFixed(1)}); gain = candidate minus him` : "no stand-in: no one at the club has the attributes"}</div><table>
+    <thead><tr><th>Name</th><th>Club</th><th class="num">Age</th><th title="the role he scores best in, among this job's roles">Role</th><th class="num">Score</th><th class="num" title="his score minus the stand-in's">Gain</th><th class="num">Wage</th><th class="num">Contract</th></tr></thead>
+    <tbody>${v.rows.map(c => row(c)).join("")}${v.likely ? row(v.likely, "best likely candidate") : ""}</tbody></table></div>`;
+  return `<details class="tile xi collapse" id="t-vacancies" open><summary><span class="ttitle">${esc(f.pos)}</span> <span class="sub">· ${f.rows.length} ${f.rows.length === 1 ? "vacancy" : "vacancies"}: ${f.rows.map(line).join("; ")}</span></summary>
+    <div class="sub">${esc(f.sub)}. Free agents cost no compensation; "likely" = at a club with no more reputation than yours (an estimate)</div><div class="tiles">${f.rows.map(tile).join("")}</div></details>`;
+};
 // The filters page's first tile: each division's median of the charts page's attributes (division_medians() in score.py)
 function medianTile(f) {
   return `<div class="tile xi"><div class="ttitle">${f.pos} <span class="sub">· ${f.title}</span></div><table>

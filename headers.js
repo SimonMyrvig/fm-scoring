@@ -44,7 +44,7 @@
     "staff:Δ": "Best score minus the score in his current job: how much better another role would suit him",
     "staff:Role": "Staff role", "Holds it now": "The best of your staff whose FM job is this one",
     "Your best at it": "Your best scorer at the role, whatever his job", "Best signing": "The best staff member in the game who beats the holder, within your wage budget and reputation reach",
-    "staff:Gain": "His score minus the holder's", "Gap": "Starter's score minus his",
+    "staff:Gain": "His score minus the holder's (a vacancy: minus the stand-in's)", "Gap": "Starter's score minus his",
     "Starter": "Current starter at that slot", "Slot": "Position slot in your tactic",
     "Cover": "Second XI: the best player outside the XI for the slot, found by running the XI assignment again so one player covers one slot",
     "Fee": "Transfer fee: his value (none for free agents and pre-contracts)",

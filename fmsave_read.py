@@ -101,7 +101,11 @@ def task_leagues(save, out, match, cur):
             fixtures = s.fixtures()
             # cur = the game's season (from the game date), not the latest season of any played fixture: a few played fixtures
             # labelled with next season (2032 in the Danish save) pushed the cut past the league's own season and emptied the output.
-            fixtures.filter(lambda f: f.season_start_year is not None and f.season_start_year >= cur - 1 and f.competition_id in comps) \
+            # A knockout cup (the Danish cup) and the European competitions have no league table: also keep every fixture the managed club
+            # plays (its first team plays them under its own team id; a reserve / youth competition is only here if the club is in it).
+            mine = {m.club_uid for m in s.managed_clubs()}
+            fixtures.filter(lambda f: f.season_start_year is not None and f.season_start_year >= cur - 1
+                            and (f.competition_id in comps or f.home_club_uid in mine or f.away_club_uid in mine)) \
                 .write_csv(out / "match" / "fixtures.csv")
 
 

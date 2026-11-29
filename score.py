@@ -46,7 +46,7 @@ PAGE_LABELS = {"xi": "best XI", "targets": "signings", "last": "latest", "last_s
 TILE_PAGES = ("xi", "targets", "development")  # pages of tiles (template.html renderTileList), no table
 CHANGES_DAYS = 28  # page 3 without screenshots: the squad's changes against their observation at least this many days before the latest
 META = {"Name", "Club", "Age", "Left Foot", "Wage", "Transfer Value", "Loan", "Minutes", "Rating", "Division"}  # every other column is an attribute
-STAFF_META = {"Name", "Club", "Age", "Job", "Personality"}
+STAFF_META = {"Name", "Club", "Age", "Job", "Personality", "Team Slot"}
 LEFT_FOOTED = {"Fairly Strong", "Strong", "Very Strong"}
 PARTIAL_SQUAD = re.compile(r"-(u\d+s?|reserves|first-team)$")  # source of a youth/reserve/first-team squad screen: not the whole club
 YOUTH_TEAM = re.compile(r"-(u\d+)s?$")  # a youth squad screen's team: "u18" from "my-club-u18s"
@@ -1746,7 +1746,8 @@ def load_staff(staff_dir, words):
         p["files"].add(path.name)
         snap = p["dates"].setdefault(path.stem[:10], {"attrs": {}})
         snap.update(club=row["Club"], age=int(row["Age"]) if row.get("Age") else None,
-                    job=row.get("Job") or None, personality=row.get("Personality") or None)
+                    job=row.get("Job") or None, personality=row.get("Personality") or None,
+                    tslot=int(row["Team Slot"]) if (row.get("Team Slot") or "").lstrip("-").isdigit() else None)  # the registered team's slot (0 = first team); older files have no column
         for k, v in row.items():
             if k not in STAFF_META and v:  # blank = unreadable
                 if v not in words:
@@ -1765,7 +1766,8 @@ def staff_row(name, p, roles):
         history.append({"date": date, "club": snap["club"], "age": snap["age"], **scores,
                         "best": best, "score": scores.get(best), "attrs": attrs})
     latest = history[-1]
-    return {"name": name, **{k: v for k, v in latest.items() if k not in ("date", "attrs")}, **known, "history": history}
+    return {"name": name, **{k: v for k, v in latest.items() if k not in ("date", "attrs")}, **known, "history": history,
+            "tslot": p["dates"][max(p["dates"])]["tslot"]}
 
 
 STAFF_JOBS = {  # staff role -> the FM jobs (lower case) that hold it: a "Coach" scores on all six coach roles, a "Head Physio" on Physio
@@ -1892,14 +1894,13 @@ def staff_bar(role, club_staff):
     return ((best[role], best["name"], best.get("job")) if best else None), bool(held)
 
 
-def staff_signings(save_dir, cfg, w, club_staff, managed):
-    """Per staff role (not the manager's): the best staff in the game's latest staff world file (employed or free agents; not the club's own, nor
-    the board) who'd beat the person who holds that job at the club now (`staff_bar`), within `wage_budget` and with a club whose reputation is
-    at most PERSUADE_CAP x the managed club's: top STAFF_SIGNINGS. [] without the file."""
+def staff_pool(save_dir, cfg, w, managed):
+    """What staff_signings and staff_vacancies both search: the latest staff world file's rows that a signing could be (employed or free agents, not
+    the club's own, not the board, within `wage_budget`, at a club whose reputation is at most PERSUADE_CAP x the managed club's) as
+    (header, [(row, wage)], game date, club reputations, the managed club's reputation); None without the file."""
     files = sorted(save_dir.glob("world/*_staff.csv.gz"))
-    roles, words = {k: v for k, v in w.get("staff", {}).items() if k != STAFF_USER}, w.get("staff_words", {})
-    if not files or not roles:
-        return []
+    if not files:
+        return None
     import gzip
     with gzip.open(files[-1], "rt", newline="", encoding="utf-8") as f:
         reader = csv.reader(f)  # plain rows: a dict is built only for the few that make a list
@@ -1907,13 +1908,11 @@ def staff_signings(save_dir, cfg, w, club_staff, managed):
         rows = [row for row in reader if row]
     ix = {k: i for i, k in enumerate(header)}
     i_status, i_club, i_job, i_wage = ix["status"], ix["club"], ix["job"], ix["wage"]
-    cols = [(k, i) for i, k in enumerate(header) if k not in ("job", "club", "name", "nat", "status")]
-    wages, game = cfg.get("wage_budget"), files[-1].name[:10]
+    wages = cfg.get("wage_budget")
     reps = club_reputations(world_files(save_dir)[-1]) if world_files(save_dir) else {}
     my_rep = reps.get(managed)
     cap = PERSUADE_CAP * my_rep if my_rep else None  # no one at a club above this would come (as for players); free agents have no club reputation here
-    bar = {role: staff_bar(role, club_staff) for role in roles}
-    top = {role: [] for role in roles}
+    keep = []
     for row in rows:
         if row[i_status] not in ("employed", "free_agent") or row[i_club] == managed or row[i_job].lower() in STAFF_BOARD:
             continue
@@ -1922,13 +1921,47 @@ def staff_signings(save_dir, cfg, w, club_staff, managed):
         wage = int(row[i_wage]) if row[i_wage] else 0
         if wages is not None and wage > wages:
             continue
+        keep.append((row, wage))
+    return header, keep, files[-1].name[:10], reps, my_rep
+
+
+def staff_interest(row, i_club, reps, my_rep):
+    """Whether a staff member would likely take a job at the managed club: "free" (no club), "likely" (at a club with no more reputation than the
+    managed club's: an estimate, since fmsave has no staff willingness, applicant or interest data), else None."""
+    club = row[i_club]
+    if not club:
+        return "free"
+    return "likely" if my_rep and reps.get(club, my_rep + 1) <= my_rep else None
+
+
+def staff_cand_row(header, row, wage, score, game, interest, role=None, gain=None):
+    """One candidate row for a staff tile."""
+    r = dict(zip(header, row))
+    out = {"name": r["name"], "age": int(r["age"]) if r["age"] else None, "job": r["job"] or None, "club": r["club"] or "Free agent", "free": not r["club"],
+           "wage": wage or None, "cdays": days_left(r, game), "cend": r["contract_end"] or None, "score": score, "ca": int(r["ca"]) if r["ca"] else None,
+           "pa": int(r["pa"]) if r["pa"] else None, "interest": interest}
+    if role:
+        out["role"], out["gain"] = role, gain
+    return out
+
+
+def staff_signings(save_dir, cfg, w, club_staff, managed):
+    """Per staff role (not the manager's): the best staff in the game's latest staff world file (`staff_pool`) who'd beat the person who holds
+    that job at the club now (`staff_bar`): top STAFF_SIGNINGS, each tagged `interest` (free agent / likely: `staff_interest`). [] without the file."""
+    roles, words = {k: v for k, v in w.get("staff", {}).items() if k != STAFF_USER}, w.get("staff_words", {})
+    pool = staff_pool(save_dir, cfg, w, managed) if roles else None
+    if not pool:
+        return []
+    header, keep, game, reps, my_rep = pool
+    i_club = header.index("club")
+    cols = [(k, i) for i, k in enumerate(header) if k not in ("job", "club", "name", "nat", "status")]
+    bar = {role: staff_bar(role, club_staff) for role in roles}
+    top = {role: [] for role in roles}
+    for row, wage in keep:
         attrs = {k: words[row[i]] for k, i in cols if row[i] in words}
-        r = None
         for role, score in weighted(attrs, roles).items():
             if bar[role][0] is None or score > bar[role][0][0]:
-                if r is None:
-                    r = dict(zip(header, row))
-                top[role].append((score, r, wage))
+                top[role].append((score, row, wage))
     out = []
     for role, found in top.items():
         found.sort(key=lambda t: -t[0])
@@ -1939,17 +1972,80 @@ def staff_signings(save_dir, cfg, w, club_staff, managed):
         out.append({"staffCands": True, "pos": role, "title": job_names.get(role), "held": held,
                     "holder": {"name": best[1], "job": best[2], "score": best[0]} if best else None,
                     "sub": sub + f" · {len(found)} in the game",
-                    "n": len(found), "best": best[0] if best else None, "rows": [{"name": r["name"], "age": int(r["age"]) if r["age"] else None, "job": r["job"] or None,
-                                                "club": r["club"] or "Free agent", "free": not r["club"], "wage": wage or None,
-                                                "cdays": days_left(r, game), "cend": r["contract_end"] or None, "score": score, "ca": int(r["ca"]) if r["ca"] else None,
-                                                "pa": int(r["pa"]) if r["pa"] else None} for score, r, wage in found[:STAFF_SIGNINGS]]})
+                    "n": len(found), "best": best[0] if best else None,
+                    "rows": [staff_cand_row(header, row, wage, score, game, staff_interest(row, i_club, reps, my_rep)) for score, row, wage in found[:STAFF_SIGNINGS]]})
     return [o for o in out if o["rows"]]
+
+
+STAFF_TEAM_JOBS = {"assistant manager", "coach", "fitness coach", "goalkeeping coach", "physio"}  # what every non-first team staffs (Kolding IF II and the U19 both have these; the manager is the user's to appoint): a team without one has a vacancy
+
+
+def staff_vacancy_jobs(club_staff, roles, cfg=None):
+    """The club's empty staff jobs, [(team label or None, job label, [roles], that team's staff)]: first team (club-wide): a role (not the manager's)
+    whose FM jobs (STAFF_JOBS) nobody at the club holds. Each other team (slot > 0 with staff, or named in save.toml's `team_names`): a core job
+    (STAFF_TEAM_JOBS) that nobody registered to that team (`tslot`) holds. fmsave reads no limit on staff per job, so a vacancy is a job nobody
+    holds; roles that share their jobs (the six coach roles: "Coach") are one vacancy."""
+    def groups(held, only=None):
+        out = {}
+        for role in roles:
+            jobs = STAFF_JOBS.get(role, set())
+            if role != STAFF_USER and not (jobs & held) and (only is None or jobs & only):
+                out.setdefault(frozenset(jobs), []).append(role)
+        return [(" / ".join(sorted(j.title() for j in jobs)), rs) for jobs, rs in out.items()]
+    jobs_of = lambda rows: {(r.get("job") or "").lower() for r in rows}
+    out = [(None, job, rs, club_staff) for job, rs in groups(jobs_of(club_staff))]
+    names = {}
+    for k, v in ((cfg or {}).get("team_names") or {}).items():
+        if str(k).isdigit():
+            names[int(k)] = v
+    for slot in sorted({r["tslot"] for r in club_staff if (r.get("tslot") or 0) > 0} | {k for k in names if k > 0}):
+        team = [r for r in club_staff if r.get("tslot") == slot]
+        out += [(names.get(slot, f"Team {slot + 1}"), job, rs, team) for job, rs in groups(jobs_of(team), STAFF_TEAM_JOBS)]
+    return out
+
+
+def staff_vacancies(save_dir, cfg, w, club_staff, managed):
+    """The staff page's Vacancies tile (a list of one tile): per empty job (`staff_vacancy_jobs`), the top STAFF_SIGNINGS in the game by the job's role
+    score (for a shared job each person's best of its roles; same pool as `staff_signings`, tagged free agent / likely), the stand-in (the club's best
+    scorer at that role now) and each candidate's gain over him. With no vacancy: a tile with no rows (a one-line note). [] without the staff world file."""
+    roles, words = {k: v for k, v in w.get("staff", {}).items() if k != STAFF_USER}, w.get("staff_words", {})
+    vac = staff_vacancy_jobs(club_staff, roles, cfg)
+    note = "jobs nobody at the club holds (first team) or nobody in a non-first team holds (assistant manager, coach, fitness coach, goalkeeping coach, physio), with the best candidates for each (the save has no staff limits)"
+    if not vac:
+        return [{"kind": "vacancies", "pos": "Vacancies", "rows": [], "sub": "no vacancies: every staff job has someone at the club"}]
+    pool = staff_pool(save_dir, cfg, w, managed)
+    if not pool:
+        return []
+    header, keep, game, reps, my_rep = pool
+    i_club = header.index("club")
+    cols = [(k, i) for i, k in enumerate(header) if k not in ("job", "club", "name", "nat", "status")]
+    names = w.get("staff_names", {})
+    out = []
+    for team, job, rs, team_staff in vac:
+        bars = {role: staff_bar(role, team_staff)[0] for role in rs}
+        found = []
+        for row, wage in keep:
+            scores = weighted({k: words[row[i]] for k, i in cols if row[i] in words}, {r: roles[r] for r in rs})
+            role = max(scores, key=scores.get)
+            found.append((scores[role], role, row, wage))
+        found.sort(key=lambda t: -t[0])
+
+        def cand(t):
+            score, role, row, wage = t
+            return staff_cand_row(header, row, wage, score, game, staff_interest(row, i_club, reps, my_rep), role, score - bars[role][0] if bars[role] else None)
+        rows = [cand(t) for t in found[:STAFF_SIGNINGS]]
+        likely = next((cand(t) for t in found if staff_interest(t[2], i_club, reps, my_rep)), None)
+        standin = max((b for b in bars.values() if b), default=None, key=lambda b: b[0])
+        out.append({"job": job, "team": team, "roles": [{"role": r, "title": names.get(r)} for r in rs], "n": len(found),
+                    "standin": {"name": standin[1], "job": standin[2], "score": standin[0]} if standin else None,
+                    "rows": rows, "likely": likely if likely and likely["name"] not in {r["name"] for r in rows} else None})
+    return [{"kind": "vacancies", "pos": "Vacancies", "rows": out, "sub": note}]
 
 
 def staff_coverage(club_staff, signings, roles, names):
     """The staff page's "Staffing" tile: one row per role (not the manager's): who holds that job now and his score, the club's best scorer at the
     role (flagged when it's someone else, e.g. an analyst who'd make the best fitness coach), and the best realistic signing with his gain."""
-    sign = {t["pos"]: t["rows"][0] for t in signings}
+    sign = {t["pos"]: t["rows"][0] for t in signings if t["rows"]}
     out = []
     for role in roles:
         if role == STAFF_USER:
@@ -2198,14 +2294,15 @@ def team_form(my_matches, standings, acc, me):
     return {"form": my_matches, "lg": lg, "splits": [x for x in splits if x]}
 
 
-def opponent_report(top, me, mine, comp, played, pool, groups, poss_map, minutes, game_date=None, kind_of=None, off_season=False):
+def opponent_report(top, me, mine, comp, played, pool, groups, poss_map, minutes, game_date=None, kind_of=None, off_season=False, numbers_from=None):
     """The next-opponent tile's data for the latest season shown (`top`): per club of that season its last 5 league results, its home and away
     lines (`team_form`, the same code as the managed club's), the earlier meetings with the managed club, its 3 main threats (xG + xA per 90) and 2 best
     defenders (possession-adjusted tackles + interceptions per 90) among players with `minutes`+ (TACTICS_POOL) whose most-played club it is.
     `mine` = the first team's fixtures (league, playoff, cup). The default opponent is the managed club's next unplayed fixture in any competition
     (from `game_date`) against a club of this league's table (`mode` 'fixture'). Otherwise the club above in the table, said to be a comparison and not a
     fixture: `mode` 'other' when the next match is against a club with no data here, 'none' when nothing is scheduled (season over; `off_season`: it is
-    past 1 July, so the next season's fixtures are not out yet). `head` = the tile's title."""
+    past 1 July, so the next season's fixtures are not out yet). `numbers_from` = the label of `top` when the fixtures are of a later season (the
+    numbers shown are still `top`'s). `head` = the tile's title."""
     by_club, played_by, acc, standings = top["_by_club"], top["_played"], top["_acc"], top["table"]
     in_league = {c["uid"] for c in top["clubs"] if c["now"]}
     kind_of = kind_of or (lambda f: "cup" if f["competition_id"] != comp else "league")
@@ -2247,6 +2344,8 @@ def opponent_report(top, me, mine, comp, played, pool, groups, poss_map, minutes
         else:
             mode, head = "none", "No fixtures scheduled — season over"
             rule = ("No fixtures scheduled — season over" + (" (next season's fixtures not released yet)" if off_season else "")) + f"; {cmp_}"
+    if numbers_from and mode in ("fixture", "other"):
+        rule += f"; the numbers below are {numbers_from}'s, the latest season with a table"
     clubs = {}
     for c in top["clubs"]:
         uid = c["uid"]
@@ -2362,9 +2461,10 @@ def _group_pairs(members, legs, home_n, seen=None):
     return out
 
 
-def season_projection(uids, names, base, strength, mean_h, mean_a, fixtures, date, me, sims=PROJ_SIMS, k=PROJ_SHRINK_K, split=None, playoff=None):
+def season_projection(uids, names, base, strength, mean_h, mean_a, fixtures, date, me, sims=PROJ_SIMS, k=PROJ_SHRINK_K, split=None, playoff=None, prior=None):
     """The league season's rest, simulated `sims` times. `uids` = the league's clubs; `base` = {uid: (played, points, gd, gf)} from the table;
-    `strength` = {uid: (matches with xG, xG for, xG against)}; `mean_h` / `mean_a` = the league's mean home / away xG per match; `fixtures` =
+    `strength` = {uid: (matches with xG, xG for, xG against)}; `prior` = {uid: (attack, defence)} the strength a club is pulled toward instead of 1
+    (a club with no matches with xG gets it as it is; no entry = 1, an average club: the pre-season projection passes last season's); `mean_h` / `mean_a` = the league's mean home / away xG per match; `fixtures` =
     [(home uid, away uid)] still to play. A club's attack and defence = its xG for / against per match over the league's mean per team-match,
     pulled toward 1 by `k`; lambda_home = mean_h x attack_home x defence_away, lambda_away = mean_a x attack_away x defence_home. Each match's
     score is drawn from the joint independent-Poisson table (one inverse-CDF lookup per match); table order: points, goal difference, goals for.
@@ -2381,10 +2481,14 @@ def season_projection(uids, names, base, strength, mean_h, mean_a, fixtures, dat
     idx = {u: i for i, u in enumerate(uids)}
     mu = (mean_h + mean_a) / 2
     att, dfn = [1.0] * n, [1.0] * n
-    for u, (m, xf, xa) in strength.items():
-        if u in idx and m and mu > 0:
-            att[idx[u]] = (m * (xf / m / mu) + k) / (m + k)
-            dfn[idx[u]] = (m * (xa / m / mu) + k) / (m + k)
+    for u, i in idx.items():
+        pa, pd = (prior or {}).get(u, (1.0, 1.0))
+        m, xf, xa = strength.get(u, (0, 0, 0))
+        if m and mu > 0:
+            att[i] = (m * (xf / m / mu) + k * pa) / (m + k)
+            dfn[i] = (m * (xa / m / mu) + k * pd) / (m + k)
+        else:  # no xG yet (a new season's first rounds): the prior alone
+            att[i], dfn[i] = pa, pd
     side = PROJ_CAP + 1
     hk, ak = [], []  # the table order's key (points x 1e6 + goal difference x 1e3 + goals for) a scoreline gives each side, by scoreline i * side + j
     for i in range(side):
@@ -2502,7 +2606,7 @@ def season_projection(uids, names, base, strength, mean_h, mean_a, fixtures, dat
                       "lo": quant(hist[i], 0.1), "hi": quant(hist[i], 0.9), "plo": quant(pcount, 0.1), "pmed": quant(pcount, 0.5), "phi": quant(pcount, 0.9),
                       "pos": pos[i], **({"champ": sum(pos[i][:sizes[0]])} if split else {}), **({"europe": europe[i]} if po_d else {})})
     clubs.sort(key=lambda c: (sum(r * x for r, x in enumerate(c["pos"], 1)) / sims, -c["mean"], c["name"]))  # by expected final place, so a lower group never shows above the title group
-    out = {"sims": sims, "k": k, "left": len(fixtures) + extra + synth + (1 if po_d and not pplayed else 0), "clubs": clubs}
+    out = {"sims": sims, "k": k, "left": len(fixtures) + extra + synth + (1 if po_d and not pplayed else 0), "leagueLeft": len(fixtures) + extra + synth, "clubs": clubs}
     if po_d:
         out["playoff"] = {"direct": po_d, "fixed": bool(pfix)}
     if split:
@@ -2600,7 +2704,108 @@ def season_outcome(rule, standings, po, names):
     return " ".join(parts)
 
 
-CUP_MAX = 12  # a competition other than the league where a club plays at most this many matches a season is taken as a (first-team) cup
+PROJ_MEANS_DEFAULT = (1.5, 1.2)  # a pre-season projection with no xG anywhere (nor last season's): the league's home / away goals per match
+PROJ_OWN_MEANS_MIN = 30          # a new season's own home / away xG means replace last season's once this many of its matches have stats
+
+
+def projection_inputs(league, played, match_stats, year, clubs, prev, label):
+    """What `season_projection` needs besides the fixtures, for season `year` (shared by the in-season projection and `next_season`): `strength`
+    {uid: (matches with xG, xG for, xG against)} from the season's played matches with stats; `prior` {uid: (attack, defence)} = each club's strength
+    in `prev` (the season before: dict with year, label, `_acc`; None when there is none) shrunk toward average like any strength (`PROJ_SHRINK_K`),
+    a club not in it (promoted) having none = average; the league's `mean_h` / `mean_a` = `prev`'s until this season has PROJ_OWN_MEANS_MIN matches
+    with stats (its own when `prev` has none), PROJ_MEANS_DEFAULT with neither; `means` says which; `own_n` = this season's matches with stats.
+    Returns (strength, prior, mean_h, mean_a, means, own_n, basis): `basis` = one line saying what the strengths and means are."""
+    strength, own, last = {}, [0.0, 0.0, 0], [0.0, 0.0, 0]
+    for f in league:
+        y = int(f["season_start_year"])
+        if y not in (year, prev["year"] if prev else None) or not played(f):
+            continue
+        ms = match_stats(f)
+        if not ms:
+            continue
+        xh, xa = fnum(ms[0]["expected_goals"]), fnum(ms[1]["expected_goals"])
+        acc = own if y == year else last
+        acc[0] += xh
+        acc[1] += xa
+        acc[2] += 1
+        if y == year:
+            for uid, a, b in ((f["home_club_uid"], xh, xa), (f["away_club_uid"], xa, xh)):
+                m, xf, xg = strength.get(uid, (0, 0.0, 0.0))
+                strength[uid] = (m + 1, xf + a, xg + b)
+    prior = {}
+    if prev and last[2] and last[0] + last[1] > 0:
+        mu = (last[0] + last[1]) / 2 / last[2]
+        for uid, c in prev["_acc"].items():
+            n = c["n"]
+            if uid in clubs and n:
+                prior[uid] = tuple((n * (c[k] / n / mu) + PROJ_SHRINK_K) / (n + PROJ_SHRINK_K) for k in ("xgf", "xga"))
+    if own[2] >= PROJ_OWN_MEANS_MIN or (own[2] and not last[2]):
+        mean_h, mean_a, means = own[0] / own[2], own[1] / own[2], f"{label}'s own"
+    elif last[2]:
+        mean_h, mean_a, means = last[0] / last[2], last[1] / last[2], f"{prev['label']}'s"
+    else:
+        (mean_h, mean_a), means = PROJ_MEANS_DEFAULT, None
+    mw = lambda n: f"{n} match{'' if n == 1 else 'es'}"
+    have = f"{mw(own[2])} with xG in {label}" if own[2] else f"No {label} match has xG yet"
+    if prior:
+        promoted = [u for u in clubs if u not in prior]
+        basis = (f"{have}: each club's attack and defence start from its {prev['label']} xG numbers (themselves pulled toward average) and move toward its "
+                 f"{label} numbers as matches are played" + (f"; {len(promoted)} club{'' if len(promoted) == 1 else 's'} not in the {prev['label']} league start as average" if promoted else "") +
+                 f". League scoring and home advantage from {means} numbers.")
+    else:
+        basis = (f"{have} and no earlier xG to lean on: " + ("clubs are pulled toward average" if own[2] else "every club is treated as average")) + \
+                (f"; league scoring {PROJ_MEANS_DEFAULT[0]} home / {PROJ_MEANS_DEFAULT[1]} away goals a match (a default)." if means is None else f"; league scoring and home advantage from {means} numbers.")
+    return strength, prior, mean_h, mean_a, means, own[2], basis
+
+
+def next_season(league, played, match_stats, names, me, game_date, top, split_rule, po_fx):
+    """The tile for the season after the latest one shown (`top`), or None. `top` must be over. Fixtures of a later season in the data (FM
+    releases them around the 1 July rollover), none or fewer than TACTICS_MIN_MATCHES of the managed club's played so it has no table yet:
+    its projection from where it stands. No such fixtures, past 1 July: only a message that they are not out. No xG yet (or little): each club
+    is pulled toward its `top` strengths (`PROJ_SHRINK_K`, as in-season; `prior` of `season_projection`) when `top` is the season before, toward
+    an average club (1) when it was not in it (promoted). League scoring and home advantage: `top`'s until the new season has PROJ_OWN_MEANS_MIN
+    matches with stats, PROJ_MEANS_DEFAULT with neither. `basis` says which in a line."""
+    if not top["finished"]:
+        return None
+    year = max(int(f["season_start_year"]) for f in league)
+    if year <= top["year"]:
+        if game_date >= f"{top['year'] + 1}-07-01":
+            label = season_label(top["year"] + 1)
+            return {"label": label, "released": False, "msg": f"{label}: the fixtures are not released yet ({top['label']} is over). The projection appears here once they are."}
+        return None
+    fx = [f for f in league if int(f["season_start_year"]) == year]
+    label = season_label(year)
+    clubs = sorted({u for f in fx for u in (f["home_club_uid"], f["away_club_uid"])})
+    base, plays = {}, Counter()
+    for f in fx:
+        if not played(f):
+            continue
+        hg, ag = int(f["home_goals"]), int(f["away_goals"])
+        for uid, gf, gaa in ((f["home_club_uid"], hg, ag), (f["away_club_uid"], ag, hg)):
+            p, pts, gd, gfor = base.get(uid, (0, 0, 0, 0))
+            base[uid] = (p + 1, pts + (3 if gf > gaa else 1 if gf == gaa else 0), gd + gf - gaa, gfor + gf)
+            plays[uid] += 1
+    strength, prior, mean_h, mean_a, means, _, basis = projection_inputs(league, played, match_stats, year, clubs, top if top["year"] == year - 1 else None, label)
+    todo = [(f["home_club_uid"], f["away_club_uid"]) for f in sorted(fx, key=lambda f: (f["date"], f["home_club_uid"])) if not played(f) and f["date"][:10] >= game_date]
+    sstate = split_state(split_rule, fx, played) if split_rule and len(clubs) == sum(split_rule["groups"]) else None
+    pl = {"direct": split_rule["europe_direct"], "fixture": None} if sstate and split_rule.get("playoff") else None
+    out = {"label": label, "year": year, "released": True, "date": game_date, "nPlayed": sum(plays.values()) // 2, "nFixtures": len(fx),
+           "rounds": [min((plays[u] for u in clubs), default=0), max((plays[u] for u in clubs), default=0)], "inLeague": me in clubs, "basis": basis,
+           "last": {t["uid"]: i for i, t in enumerate(top["table"], 1)}, "proj": None}
+    nm = next((f for f in sorted(fx, key=lambda f: (f["date"], f["home_club_uid"])) if not played(f) and f["date"][:10] >= game_date
+               and me in (f["home_club_uid"], f["away_club_uid"])), None)
+    if nm:
+        home = nm["home_club_uid"] == me
+        out["nextMatch"] = {"date": nm["date"][:10], "home": home, "opp": names.get(nm["away_club_uid" if home else "home_club_uid"])}
+    if not todo and not sstate:
+        out["msg"] = f"{label}: no league fixtures left to project."
+        return out
+    proj = season_projection(clubs, names, base, strength, mean_h, mean_a, todo, game_date, me, split=sstate, playoff=pl, prior=prior)
+    per = Counter(u for f in fx for u in (f["home_club_uid"], f["away_club_uid"]))
+    proj |= {"label": label, "date": game_date, "perClub": [min(per.values()), max(per.values())], "n": len(clubs), "split": proj.get("split"),
+             "note": projection_note(proj, names.get(me, me)) if me in clubs else None, "prior": bool(prior), "meansFrom": means}
+    out["proj"] = proj
+    return out
 
 
 def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
@@ -2625,12 +2830,9 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
     me_team = min(team_n, key=lambda t: (-team_n[t], int(t) if t.isdigit() else 0))
     mine = [f for f in club_matches if me_team in (f["home_team_id"], f["away_team_id"])]
     comp = Counter(f["competition_id"] for f in mine).most_common(1)[0][0]  # the league: where the club plays most
-    # A domestic cup is played under its own team ids (the Danish cup: every club has one team there, team slot 1, none of them the league's first
-    # team), so the first-team filter above drops it. Take a competition other than the league in which the club plays at most CUP_MAX matches a
-    # season (a cup; a youth / reserve league has 20+) as the first team's.
-    per_comp = Counter((f["competition_id"], f["season_start_year"]) for f in club_matches if f["competition_id"] != comp)
-    cups = {c for (c, _), n in per_comp.items() if n <= CUP_MAX} - {c for (c, _), n in per_comp.items() if n > CUP_MAX}
-    mine = [f for f in club_matches if me_team in (f["home_team_id"], f["away_team_id"]) or f["competition_id"] in cups]
+    # Only the first team's matches count: league, playoff, the Danish cup and European competitions are all played under its team id.
+    # What a reserve team plays under another id, e.g. the Danish second-team cup (competition 6946: slot 1 of each club, squads of CA ~45),
+    # is not the club's, though it sits in fixtures.csv.gz beside the first team's.
     names = {}
     for f in fx:
         names[f["home_club_uid"]], names[f["away_club_uid"]] = f["home_club_short_name"], f["away_club_short_name"]
@@ -2761,14 +2963,17 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
                        "pts": 3 if gf > ga else 1 if gf == ga else 0, "xpts": None if xp is None else round(xp, 3)})
 
     # Players: the world file gives each uid's positions and attributes; season rows come from last seasons' history and this season's stats
-    years = {cur_year - 1, *(s["year"] for s in seasons)} - {cur_year}
+    # Past the season's 1 July FM has rolled over: player_season_stats then holds the NEW season (nobody has minutes), and the season just played is in the history
+    rolled = game_date >= f"{cur_year + 1}-07-01"
+    years = {cur_year - 1, *(s["year"] for s in seasons)} - (set() if rolled else {cur_year})
     hist = [r for r in read_gz_rows(mdir / "player_season_history.csv.gz",
                                     ["player_uid", "player_name", "kind", "club_uid", "competition_reference", "season_year", "average_rating",
                                      "rated_appearances", *SUM_COLS])
             if r["season_year"] in {str(y) for y in years}]
     pools = {y: season_pool((r for r in hist if r["season_year"] == str(y)), comp=comp) for y in years}
-    pools[cur_year] = season_pool(read_gz_rows(mdir / "player_season_stats.csv.gz", ["player_uid", "player_name", "kind", "club_uid", "average_rating",
-                                                                                     "rated_appearances", *SUM_COLS]), league_clubs=cur_clubs)
+    if not rolled:
+        pools[cur_year] = season_pool(read_gz_rows(mdir / "player_season_stats.csv.gz", ["player_uid", "player_name", "kind", "club_uid", "average_rating",
+                                                                                         "rated_appearances", *SUM_COLS]), league_clubs=cur_clubs)
     prio = list(FM_GROUP)
 
     def group_of(r):
@@ -2873,7 +3078,8 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
     top = seasons[0]
     opponents = opponent_report(top, me, mine, comp, played, pools.get(top["year"], {}), groups, poss_by_year.get(top["year"], {}),
                                 TACTICS_POOL["now" if top["year"] == cur_year else "last"], game_date, kind_of,
-                                off_season=game_date >= f"{top['year'] + 1}-07-01")
+                                off_season=game_date >= f"{top['year'] + 1}-07-01",
+                                numbers_from=top["label"] if max(int(f["season_start_year"]) for f in league) > top["year"] else None)
     # Season projection: the rest of this season's league fixtures, simulated (see season_projection). None once the season is over
     # (no league fixture left and the playoff, if the league has one, played): the table then carries the outcome line instead.
     proj = None
@@ -2881,13 +3087,8 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
         cur = [f for f in league if int(f["season_start_year"]) == cur_year]
         todo = [(f["home_club_uid"], f["away_club_uid"]) for f in sorted(cur, key=lambda f: (f["date"], f["home_club_uid"]))
                 if not played(f) and f["date"][:10] >= game_date and f["home_club_uid"] in cur_clubs and f["away_club_uid"] in cur_clubs]
-        sums = [0.0, 0.0, 0]  # home xG, away xG, matches with stats
-        for f in cur:
-            ms = played(f) and match_stats(f)
-            if ms:
-                sums[0] += fnum(ms[0]["expected_goals"])
-                sums[1] += fnum(ms[1]["expected_goals"])
-                sums[2] += 1
+        strength, prior, mean_h, mean_a, means, own_n, _ = projection_inputs(league, played, match_stats, cur_year, cur_clubs,
+                                                                           next((x for x in seasons if x["year"] == cur_year - 1), None), top["label"])
         sstate = split_by_year.get(cur_year)
         pl = None  # the European playoff, where the league has one: places 1..direct qualify, plus the playoff winner
         if sstate and split_rule and split_rule.get("playoff"):
@@ -2896,18 +3097,20 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
             if pf:
                 pl["fixture"] = {"home": pf["home_club_uid"], "away": pf["away_club_uid"], "played": played(pf),
                                  "winner": (pf["home_club_uid"] if int(pf["home_goals"]) > int(pf["away_goals"]) else pf["away_club_uid"] if int(pf["home_goals"]) < int(pf["away_goals"]) else None) if played(pf) else None}
-        if (todo or sstate) and sums[2]:
+        if (todo or sstate) and own_n:
             per_club = Counter(u for f in cur for u in (f["home_club_uid"], f["away_club_uid"]))
             proj = season_projection(sorted(cur_clubs), names, {t["uid"]: (t["p"], t["pts"], t["gf"] - t["ga"], t["gf"]) for t in top["table"]},
-                                     {u: (c["n"], c["xgf"], c["xga"]) for u, c in top["_acc"].items()}, sums[0] / sums[2], sums[1] / sums[2], todo, game_date, me,
-                                     split=sstate, playoff=pl)
+                                     strength, mean_h, mean_a, todo, game_date, me, split=sstate, playoff=pl, prior=prior)
             if proj["left"]:
                 proj |= {"label": top["label"], "date": game_date, "perClub": [min(per_club.values()), max(per_club.values())], "n": len(cur_clubs),
-                         "split": proj.get("split"), "note": projection_note(proj, managed)}
+                         "split": proj.get("split"), "note": projection_note(proj, managed),
+                         "prior": bool(prior), "meansFrom": means}
                 if sstate and not proj["split"]:
                     proj["caveat"] = "The league has split into groups but the groups could not be told from the data, so this is a straight table."
             else:
                 proj = None
+    # The season after the one shown (fixtures released, or not yet), once that one is over; see next_season
+    nxt = next_season(league, played, match_stats, names, me, game_date, top, split_rule, po_fx)
     for s in seasons:  # the per-club working tables are not for the page
         for k in ("_by_club", "_played", "_acc"):
             s.pop(k, None)
@@ -2945,7 +3148,7 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
             "groups": {g: {"name": GROUP_NAMES[g], "stats": ks} for g, ks in PLAYER_GROUPS.items()},
             "min": TACTICS_MIN, "pool": TACTICS_POOL, "perfMin": TACTICS_PERF_MIN, "reliable": TACTICS_RELIABLE, "possAdj": list(TACTICS_POSS_ADJ),
             "perfSrc": {str(y): d for y, d in perf_src.items()},
-            "opp": opponents, "proj": proj, "seasons": seasons, "recent": recent, "starters": starters, "perf": {str(y): v for y, v in perf.items()}, "notes": notes}
+            "opp": opponents, "proj": proj, "next": nxt, "seasons": seasons, "recent": recent, "starters": starters, "perf": {str(y): v for y, v in perf.items()}, "notes": notes}
 
 
 def squad_changes(squad, w):
@@ -3044,11 +3247,12 @@ def squad_world_info(save_dir, managed, rows):
     return None
 
 
-def squad_teams(cfg, rows):
+def squad_teams(cfg, rows, noun="players", first_note=""):
     """The squad page's team selector: [{slot, label, title, n}] for the first team, each other team the squad holds players in
     (named by save.toml's `team_names`, a table of slot -> name, else "Team <slot+1>"), then out on loan (slot -1); [] when the
     latest world file has no team_slot (before the first import with it) or the squad is all in one team. Also puts a non-first
-    team's label on each row as `team` (the green tag by the name) unless a youth screen already tagged him."""
+    team's label on each row as `team` (the green tag by the name) unless a youth screen already tagged him. The staff page uses it too
+    (`noun="staff"`: its rows are the club's staff with a `tslot`; `first_note` explains what slot 0 holds)."""
     names = {}
     for k, v in (cfg.get("team_names") or {}).items():
         try:
@@ -3066,7 +3270,7 @@ def squad_teams(cfg, rows):
         label = "Out on loan" if slot == -1 else names.get(slot, "First team" if slot == 0 else f"Team {slot + 1}")
         ages = [int(r["age"]) for r in held[slot] if r.get("age") not in (None, "")]
         title = ("players out on loan (their team at the lending club isn't in the save)" if slot == -1
-                 else f"{label}: {len(held[slot])} players" + (f", aged {min(ages)}-{max(ages)}" if ages else "")
+                 else f"{label}: {len(held[slot])} {noun}" + (f" ({first_note})" if slot == 0 and first_note else "") + (f", aged {min(ages)}-{max(ages)}" if ages else "")
                  + ("" if slot == 0 or slot in names else f". Name it with team_names = {{ {slot} = \"U19\" }} in save.toml"))
         out.append({"slot": slot, "label": label, "title": title, "n": len(held[slot])})
         if slot > 0:
@@ -3741,7 +3945,12 @@ def _build(save, stages):
                   if not f[11:].startswith("search-") and p["dates"][f[:10]]["club"] == managed]
     club_staff = [r for r in staff_rows if r["club"] == managed and r["history"][-1]["date"] >= max(club_dates, default="")]
     staff_extras(save_dir, staff_rows, roles, managed)  # merged coach columns, job score, wage / contract / CA / PA
+    for r in staff_rows:
+        if r["club"] != managed:
+            r["tslot"] = None  # only the club's own staff have a team
+    staff_teams = squad_teams(cfg, club_staff, noun="staff", first_note="first team and club-wide staff (scouts, medical, analysts: FM gives them no team of their own)")
     job_ss = stages.submit(staff_signings, save_dir, cfg, w, club_staff, managed)
+    job_vac = stages.submit(staff_vacancies, save_dir, cfg, w, club_staff, managed)
 
     chart = job_chart.result() or charts(rows, signed_up, w, cfg)  # from the save, else searches
     last_batches = recent_batches(save, cfg, "last_batch", "last_names")
@@ -3783,7 +3992,7 @@ def _build(save, stages):
         "players": {"bottom": [{"section": "FM search helpers", "collapsed": True}, *filter(None, [division_medians(chart)]),
                                *filters(signed_up, w)]},
         # staff who'd beat the club's, then staff search minimums per role
-        "staff": {"top": [*staff_coverage(club_staff, ss, roles, w.get("staff_names", {})), *([{"kind": "staffBeat", "pos": "Staff who'd beat yours", "roles": ss}] if ss else [])],
+        "staff": {"teams": staff_teams, "top": [*job_vac.result(), *staff_coverage(club_staff, ss, roles, w.get("staff_names", {})), *([{"kind": "staffBeat", "pos": "Staff who'd beat yours", "roles": ss}] if ss else [])],
                   "bottom": [{"section": "FM staff search minimums", "collapsed": True},
                              *staff_filters(club_staff, roles, w.get("staff_words", {}), w.get("staff_names", {}))]},
     }
@@ -4452,7 +4661,7 @@ def import_save(save, config, save_file=None, match=True, finance=True):
 
     # The club's staff, as a staff screen
     staff_keys = sorted(k[11:] for k in (staff[0] if staff else {}) if k.startswith("attributes_"))
-    rows = [[s["name"], managed, s["age"], "" if s["job"] in ("", "unknown") else fm_name(s["job"]), "",
+    rows = [[s["name"], managed, s["age"], "" if s["job"] in ("", "unknown") else fm_name(s["job"]), "", s.get("team_slot", ""),  # an older fmsave has no team_slot
              *(staff_word(k, int(s[f"attributes_{k}"]), words) if s[f"attributes_{k}"] else "" for k in staff_keys)]
             for s in sorted(staff, key=lambda s: s["name"]) if s["club_uid"] == uid
             if s["is_human_manager"] != "true" and s["job"] not in BOARD_JOBS and any(s[f"attributes_{k}"] for k in staff_keys)]
@@ -4460,7 +4669,7 @@ def import_save(save, config, save_file=None, match=True, finance=True):
         out = save_dir / "staff" / f"{date}_{slug}.csv"
         with open(out, "w", newline="", encoding="utf-8") as f:
             wr = csv.writer(f, lineterminator="\n")
-            wr.writerow(["Name", "Club", "Age", "Job", "Personality", *map(fm_name, staff_keys)])
+            wr.writerow(["Name", "Club", "Age", "Job", "Personality", "Team Slot", *map(fm_name, staff_keys)])
             wr.writerows(rows)
         written.append(f"staff/{out.name} ({len(rows)})")
 
