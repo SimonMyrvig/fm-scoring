@@ -2918,6 +2918,7 @@ def season_outcome(rule, standings, po, names):
 
 
 PROJ_MEANS_DEFAULT = (1.5, 1.2)  # a pre-season projection with no xG anywhere (nor last season's): the league's home / away goals per match
+PROJ_PROMOTED_FALLBACK = 2       # a promoted club's prior = the mean of the clubs relegated last season; none relegated in the data: last season's bottom this many
 PROJ_OWN_MEANS_MIN = 30          # a new season's own home / away xG means replace last season's once this many of its matches have stats
 
 
@@ -2925,7 +2926,7 @@ def projection_inputs(league, played, match_stats, year, clubs, prev, label):
     """What `season_projection` needs besides the fixtures, for season `year` (shared by the in-season projection and `next_season`): `strength`
     {uid: (matches with xG, xG for, xG against)} from the season's played matches with stats; `prior` {uid: (attack, defence)} = each club's strength
     in `prev` (the season before: dict with year, label, `_acc`; None when there is none) shrunk toward average like any strength (`PROJ_SHRINK_K`),
-    a club not in it (promoted) having none = average; the league's `mean_h` / `mean_a` = `prev`'s until this season has PROJ_OWN_MEANS_MIN matches
+    a club not in it (promoted) gets the mean prior of the clubs relegated from it (`PROJ_PROMOTED_FALLBACK`: its bottom clubs when none left); the league's `mean_h` / `mean_a` = `prev`'s until this season has PROJ_OWN_MEANS_MIN matches
     with stats (its own when `prev` has none), PROJ_MEANS_DEFAULT with neither; `means` says which; `own_n` = this season's matches with stats.
     Returns (strength, prior, mean_h, mean_a, means, own_n, basis): `basis` = one line saying what the strengths and means are."""
     strength, own, last = {}, [0.0, 0.0, 0], [0.0, 0.0, 0]
@@ -2945,13 +2946,22 @@ def projection_inputs(league, played, match_stats, year, clubs, prev, label):
             for uid, a, b in ((f["home_club_uid"], xh, xa), (f["away_club_uid"], xa, xh)):
                 m, xf, xg = strength.get(uid, (0, 0.0, 0.0))
                 strength[uid] = (m + 1, xf + a, xg + b)
-    prior = {}
+    prior, promoted = {}, []
     if prev and last[2] and last[0] + last[1] > 0:
         mu = (last[0] + last[1]) / 2 / last[2]
-        for uid, c in prev["_acc"].items():
-            n = c["n"]
-            if uid in clubs and n:
-                prior[uid] = tuple((n * (c[k] / n / mu) + PROJ_SHRINK_K) / (n + PROJ_SHRINK_K) for k in ("xgf", "xga"))
+        shrunk = {uid: tuple((c["n"] * (c[k] / c["n"] / mu) + PROJ_SHRINK_K) / (c["n"] + PROJ_SHRINK_K) for k in ("xgf", "xga"))
+                  for uid, c in prev["_acc"].items() if c["n"]}
+        for uid in clubs:
+            if uid in shrunk:
+                prior[uid] = shrunk[uid]
+        # Promoted-club rule: a club not in the season before starts at the mean (attack, defence) of the clubs relegated from the league
+        # (in `prev`, not in `clubs`), each shrunk as above; with none relegated, last season's bottom `PROJ_PROMOTED_FALLBACK` by the final table.
+        down = [u for u in shrunk if u not in clubs] or [t["uid"] for t in prev["table"][-PROJ_PROMOTED_FALLBACK:] if t["uid"] in shrunk]
+        promoted = [u for u in clubs if u not in prior] if down else []
+        if promoted:
+            promoted_prior = tuple(sum(shrunk[u][i] for u in down) / len(down) for i in (0, 1))
+            for u in clubs:
+                prior.setdefault(u, promoted_prior)
     if own[2] >= PROJ_OWN_MEANS_MIN or (own[2] and not last[2]):
         mean_h, mean_a, means = own[0] / own[2], own[1] / own[2], f"{label}'s own"
     elif last[2]:
@@ -2961,9 +2971,8 @@ def projection_inputs(league, played, match_stats, year, clubs, prev, label):
     mw = lambda n: f"{n} match{'' if n == 1 else 'es'}"
     have = f"{mw(own[2])} with xG in {label}" if own[2] else f"No {label} match has xG yet"
     if prior:
-        promoted = [u for u in clubs if u not in prior]
         basis = (f"{have}: each club's attack and defence start from its {prev['label']} xG numbers (themselves pulled toward average) and move toward its "
-                 f"{label} numbers as matches are played" + (f"; {len(promoted)} club{'' if len(promoted) == 1 else 's'} not in the {prev['label']} league start as average" if promoted else "") +
+                 f"{label} numbers as matches are played" + (f"; {len(promoted)} promoted club{'' if len(promoted) == 1 else 's'} start{'s' if len(promoted) == 1 else ''} at the level of {prev['label']}'s relegated clubs" if promoted else "") +
                  f". League scoring and home advantage from {means} numbers.")
     else:
         basis = (f"{have} and no earlier xG to lean on: " + ("clubs are pulled toward average" if own[2] else "every club is treated as average")) + \
