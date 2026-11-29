@@ -1308,12 +1308,15 @@ document.getElementById("head").addEventListener("click", e => {
 document.getElementById("body").addEventListener("click", e => {
   const td = e.target.closest("td");
   if (!td || !getSelection().isCollapsed) return;  // re-rendering would drop a text selection
-  cur = { r: pageStart + td.parentElement.rowIndex - 1, c: td.cellIndex };
+  const r = pageStart + td.parentElement.rowIndex - 1;
+  if (!view[r]) return;  // the placeholder row ("No rows match this filter.", "Loading players…") is no player
+  cur = { r, c: td.cellIndex };
   moveCursor();
 });
 document.getElementById("body").addEventListener("dblclick", e => {
   const tr = e.target.closest("tr");
-  if (tr) openDetail(view[pageStart + tr.rowIndex - 1]);
+  const r = tr && view[pageStart + tr.rowIndex - 1];
+  if (r) openDetail(r);
 });
 // Copy with nothing selected: the cursor row's name, minus FM's truncation "…"
 document.addEventListener("copy", e => {
@@ -1327,7 +1330,8 @@ document.addEventListener("copy", e => {
   count.timer = setTimeout(() => { count.classList.remove("copied"); render(false); }, 1200);
 });
 let typing = 0;  // the filter re-runs 60 ms after the last keystroke: 128k rows on the players page
-input.addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(() => { cur.r = 0; render(); }, 60); });
+if (!TABLE) input.style.display = "none";  // tile pages have no table to filter
+input.addEventListener("input", () => { if (!TABLE) return; clearTimeout(typing); typing = setTimeout(() => { cur.r = 0; render(); }, 60); });
 function cycleBatch(step) {
   batch = (batch + step + BATCHES.length) % BATCHES.length;
   cur.r = 0;

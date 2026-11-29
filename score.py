@@ -708,10 +708,24 @@ def home_nations(my_div):
     return {"ENG", "SCO"} if nat in ("ENG", "SCO", "") else {nat}
 
 
-def persuadable(r, my_rep, home=("ENG", "SCO")):
+def parent_clubs(rows):
+    """{club: (its reputation, its division)} from a world file's rows, for persuadable(): a player out on loan is judged by his parent club."""
+    parents = {}
+    for r in rows:
+        if r["club"] and r.get("club_rep") and r["club"] not in parents:
+            parents[r["club"]] = (r["club_rep"], r["div"])
+    return parents
+
+
+def persuadable(r, my_rep, home=("ENG", "SCO"), parents=None):
     """The chance (0–1) a player at another club would consider a transfer to a club of reputation my_rep; 0 above the
     cap. None (unknown) for free agents, at a club outside the home nations (home_nations: where the model was fitted),
-    or where their club's reputation isn't known."""
+    or where their club's reputation isn't known. With `parents` (parent_clubs()), a player on loan from a club in it is judged
+    by that club (its reputation and division, and without the PERSUADE_LOAN term: the model was fitted on the club he's at and the loan flag, so
+    parent reputation plus the flag would be off-model); every page passes it, so they agree."""
+    if parents and r.get("loan") and r.get("loan_from") in parents:
+        rep_, div_ = parents[r["loan_from"]]
+        r = {**r, "club": r["loan_from"], "club_rep": rep_, "div": div_, "loan": None}
     if not r["club"] or not my_rep:
         return None
     if r["div"][:3] not in home:
@@ -781,18 +795,14 @@ def world_page(save_dir, w, managed, xi=None):
     my_rep = next((int(r["club_rep"]) for r in mine if r.get("club_rep")), None)
     my_div = max({r["div"] for r in mine}, key=[r["div"] for r in mine].count) if mine else ""
     home = home_nations(my_div)
-    parents = {}  # club -> (its reputation, its division): a player out on loan is judged by his parent club, not the club he's at
-    for r in rows:
-        if r["club"] and r.get("club_rep") and r["club"] not in parents:
-            parents[r["club"]] = (r["club_rep"], r["div"])
+    parents = parent_clubs(rows)  # a player out on loan is judged by his parent club, not the club he's at
 
-    def parent_view(r):  # the row as the parent club sees it (loan_from's reputation and division), when he's on loan from a club we know
+    def parent_view(r):  # the row as the parent club sees it (for the club reputation column)
         if r.get("loan") and r.get("loan_from") in parents:
-            rep_, div_ = parents[r["loan_from"]]
-            return {**r, "club": r["loan_from"], "club_rep": rep_, "div": div_}
+            return {**r, "club_rep": parents[r["loan_from"]][0]}
         return r
 
-    pers = lambda r: None if (p := persuadable(parent_view(r), my_rep, home)) is None else round(p * 100)
+    pers = lambda r: None if (p := persuadable(r, my_rep, home, parents)) is None else round(p * 100)
     bar = squad_bar(mine, xi)
     bars = xi_bars(mine, xi, w, attrs)
     covered = my_div[:3] in ("ENG", "SCO", "")  # the persuadable model was fitted on English and Scottish clubs
@@ -814,7 +824,7 @@ def world_page(save_dir, w, managed, xi=None):
             r.get("positions") or None, (r.get("loan_from") or 1) if r.get("loan") else None,  # on loan: from this club (1: not known)
            days_left(r, game), int(r["ca"]) if r.get("ca") else None, int(r["pa"]) if r.get("pa") else None,
             int(parent_view(r)["club_rep"]) if parent_view(r).get("club_rep") else None]  # contract: days from the game date; last: the player's club's reputation (his parent club's on loan)
-           for r, s in zip(rows, strings) if r["club"] != managed and keep(r)]  # your own players: the squad page
+           for r, s in zip(rows, strings) if r["club"] != managed and r.get("loan_from") != managed and keep(r)]  # your own players, and those you've loaned out: the squad page
     data = {"world": True, "total": len(rows), "bar": bar,"date": files[-1].name[:10], "attrs": attrs, "clubs": list(clubs), "divs": list(divs), "rows": out,
             "cap": PERSUADE_CAP * my_rep if my_rep else None, "bars": bars, "myRep": my_rep, "myDiv": my_div, "myNat": my_div[:3] or "ENG", "managed": managed,
             "shards": WORLD_SHARDS, "scoring": {"win": w.get("win", {}), "gk_pts": w.get("gk_pts", {}), "age": w["age_benchmark"]}}
@@ -1133,6 +1143,7 @@ def xi_page(save_dir, w, cfg, managed, core=False):
     my_rep = next((int(r["club_rep"]) for r in mine if r.get("club_rep")), None)
     my_div = Counter(r["div"] for r in mine).most_common(1)[0][0] if mine else ""
     home = home_nations(my_div)
+    parents = parent_clubs(rows)
     roles = w.get("roles", {})
     slots = []  # local copies: cfg isn't changed
     for s in cfg["xi"]:
@@ -1284,7 +1295,7 @@ def xi_page(save_dir, w, cfg, managed, core=False):
                     s += v * x
                 s = s / slot["tot"] * f
                 if weakest is None or s >= weakest + XI_MIN_GAIN:
-                    p = persuadable(r, my_rep, home)
+                    p = persuadable(r, my_rep, home, parents)
                     cost = signing_cost(value, wage, est, pre, not r["club"])
                     gain = s - (weakest or 0)
                     cands.append({**player(r, s, slot), **abil(r), "gain": gain, "cost": cost, "vfm": gain / (max(cost, VFM_MIN_COST) / 1e6),
@@ -1308,9 +1319,8 @@ def xi_page(save_dir, w, cfg, managed, core=False):
         for c in grp[5]:
             if best_at[c["uid"]][1] == g:
                 c["also"] = [short(o[3]) for h, o in enumerate(found) if h != g and c["uid"] in uids[h]]
-        before = len(grp[5][:XI_CANDIDATES])
+        dupes += sum(1 for c in grp[5][:XI_CANDIDATES] if best_at[c["uid"]][1] != g)  # rows that would have been shown, left out as repeats
         grp[5] = [c for c in grp[5] if best_at[c["uid"]][1] == g]
-        dupes += before - len(grp[5][:XI_CANDIDATES])
     bests = []
     for pos, fm, rls, idx, weakest, cands in found:
         byv = sorted(cands, key=lambda c: -c["vfm"])  # the same lists by gain per 1M (the page's w key)
@@ -1354,7 +1364,7 @@ def xi_page(save_dir, w, cfg, managed, core=False):
     young.sort(key=lambda y: (-y[0], -y[1]))
     rows_ = []
     for pa, ca, r, value, wage, pre, est, (t, label, slot) in young[:YOUNG_LIST]:
-        p = persuadable(r, my_rep, home)
+        p = persuadable(r, my_rep, home, parents)
         rows_.append({**player(r, t, slot), **abil(r), "slot": label, "club": r["club"] or "Free agent", "div": r["div"], "nat": r["nat"], "wage": wage or None, "est": est,
                       "value": value, "pre": pre, "pers": None if p is None else round(p * 100), "warn": warnings(r),
                       "cost": signing_cost(value, wage, est, pre, not r["club"])})
@@ -1603,6 +1613,7 @@ def similar_players(save_dir, w, cfg, managed, squad, part=None):
     my_rep = next((int(r["club_rep"]) for r in mine if r.get("club_rep")), None)
     my_div = Counter(r["div"] for r in mine).most_common(1)[0][0] if mine else ""
     home = home_nations(my_div)
+    parents = parent_clubs(rows)
     pool = signing_pool(rows, managed, game, fit, my_rep, cfg.get("transfer_budget"), cfg.get("wage_budget"))
     col = {a: i for i, a in enumerate(attrs)}
     vecs = {}  # uid -> his attributes as bytes (letter = level + 64; '-' = unknown), built the first time a candidate passes the cheap filters
@@ -1693,7 +1704,7 @@ def similar_players(save_dir, w, cfg, managed, squad, part=None):
             rows_ = []
             for nd2, i in sorted(heap, reverse=True):
                 r, value, wage, rating, pre, est = gent[i]
-                p = persuadable(r, my_rep, home)
+                p = persuadable(r, my_rep, home, parents)
                 rows_.append({"name": r["name"], "uid": int(r["uid"]), "club": r["club"] or "Free agent", "div": r["div"], "age": int(r["age"]) if r["age"] else None,
                               "score": round(graw[i] * gfac[i], 2), "ca": gc[i], "pa": int(r["pa"]) if r.get("pa") else None, "value": value or None, "wage": wage or None, "est": est,
                               "pers": None if p is None else round(p * 100), "pre": pre, "cend": r.get("contract_end") or None, "cdays": days_left(r, game),
@@ -1786,7 +1797,7 @@ def staff_cols(roles, names=None):
             {"key": "wage", "label": "Wage", "num": True, "fmt": "money", "title": "wage per week (the save's staff wage; not checked against FM)"},
             {"key": "contract", "label": "Contract", "num": True, "fmt": "cdate", "title": "contract end; sorts by time left"},
             {"key": "ca", "label": "CA", "num": True, "title": "current ability, FM's 1–200 (the true number)"},
-            {"key": "pa", "label": "PA", "num": True, "title": "potential ability, FM's 1–200"}]
+            {"key": "pot", "label": "Pot", "num": True, "title": "potential ability, FM's 1–200 (not PA, the Performance Analyst role)"}]
     merged = {pair[0]: key for key, (_, pair) in STAFF_MERGED.items()}  # the first role of each pair -> the merged column that goes before it
     hidden = {r for _, pair in STAFF_MERGED.values() for r in pair} | {STAFF_USER}
     for r in roles:
@@ -1795,6 +1806,11 @@ def staff_cols(roles, names=None):
             cols.append({"key": key, "label": STAFF_MERGED[key][0], "num": True, "fmt": "f1", "less": True,
                          "title": "the better of " + " and ".join(names.get(x, x) for x in STAFF_MERGED[key][1])})
         cols.append({"key": r, "label": r, "num": True, "fmt": "f1", "title": names.get(r, ""), **({"more": True} if r in hidden else {})})
+    seen = {}  # the page's filters find a column by key or label, case-insensitively, first match: no two columns may share a name
+    for c in cols:
+        for k in {c["key"].lower(), c["label"].lower()}:
+            assert k not in seen or seen[k] is c, f"staff columns {seen[k]['key']!r} and {c['key']!r} share the name {k!r}"
+            seen[k] = c
     return cols
 
 
@@ -1825,7 +1841,7 @@ def staff_extras(save_dir, rows, roles, managed):
         r["cend"] = x["contract_end"] or None if x else None
         r["cdays"] = days_left(x, game) if x else None
         r["contract"] = None if r["cdays"] is None else round(r["cdays"] / 30.4375, 1)
-        r["ca"], r["pa"] = (int(x["ca"]) if x and x["ca"] else None), (int(x["pa"]) if x and x["pa"] else None)
+        r["ca"], r["pot"] = (int(x["ca"]) if x and x["ca"] else None), (int(x["pa"]) if x and x["pa"] else None)
 
 
 def staff_filters(club_staff, roles, words, names):
@@ -2898,8 +2914,9 @@ def _trend_rows(save_dir, w, managed, squad):
                            key=lambda kv: (-abs(kv[1]), -kv[1], kv[0]))
                 o["chg"] = " ".join(f"{'+' if v > 0 else '−'}{abs(v)} {n}" for n, v in d[:TREND_CHANGES]) + \
                     (f" (+{len(d) - TREND_CHANGES} more)" if len(d) > TREND_CHANGES else "")
-    for k, ca_ref in ca_refs.items():  # the window's file has no CA: CA from the oldest later file that has
-        if ca_ref is None or ca_ref in refs:
+    ref_of = {k: p for p, k in refs.items()}
+    for k, ca_ref in ca_refs.items():  # the window's file has no CA: CA from the oldest later file that has (read_world_uids_shared reuses rows already read)
+        if ca_ref is None or ca_ref == ref_of.get(k):
             continue
         for r in read_world_uids_shared(ca_ref, uids)[1]:
             o = out.get(r["uid"])
@@ -3201,7 +3218,7 @@ def finance_page(save_dir, managed, currency="£", w=None, cfg=None):
     wage_explain = None
     if wage12_info and budget["payroll"] is not None:
         wage_explain = {"bill": wage12_info["wages"], "payWeek": budget["payroll"], "payYear": budget["payroll"] * 52}
-    return {"managed": managed, "date": game, "div": div, "peerLabel": peer_label, "lastMonth": last_month[:7], "months": months, "seasons": seasons, "wage12": wage12_info,
+    return {"managed": managed, "date": game, "div": div, "peerLabel": peer_label, "lastMonth": last_month[:7], "months": months, "seasons": seasons, "wage12": wage12_info, "wagePctMax": FIN_WAGE_PCT,
             "budget": budget, "sponsors": sp_rows, "spTotal": my_sp, "spExpiring": sp_soon, "spExpiringN": len(soon), "table": table,
             "wageRoom": room, "wageExplain": wage_explain, "net6": tot, "notes": notes, "roll": FIN_ROLL}
 

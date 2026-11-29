@@ -315,7 +315,7 @@ function clubRows(keep = () => true, best = BEST) {
   const i = rows.findIndex(r => r.club === state.club), me = i >= 0 && rows[i].best != null ? rows[i] : null;
   return { rows, byClub, league, fewest, x, me, rank: i + 1, top: rows[0] };
 }
-// "Kolding IF: 10th of 12 on best 10, 12.3 behind X (+4.1)"
+// "My Club: 10th of 12 on best 10, 12.3 behind X (+4.1)"
 const rankLine = c => c && c.me ? `${ord(c.rank)} of ${c.rows.length} on best ${c.x} %win` : null;
 const gapLine = c => !c || !c.me ? "" : c.rank === 1 ? `, the top club by ${sgn(c.me.best - (c.rows[1]?.best ?? c.me.best))} over ${c.rows[1]?.club ?? "no one"}`
   : `, ${(c.top.best - c.me.best).toFixed(1)} behind ${c.top.club} (${fmtWin(c.top.best)} against ${fmtWin(c.me.best)})`;

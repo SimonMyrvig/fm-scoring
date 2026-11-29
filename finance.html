@@ -98,7 +98,7 @@ function kpis() {
     ${k("Balance", money(b.balance), `net ${mc(T.net6)} over the last 6 months`, b.balance < 0 ? "neg" : "")}
     ${k("Payroll vs wage budget", `${money(b.payroll)}<small>/wk</small>`, over ? `<span class="neg">+${money(-b.headroom)}/wk over</span> the ${money(b.wageBudget)}/wk budget` : `${money(b.headroom)}/wk under the ${money(b.wageBudget)}/wk budget`, over ? "neg" : "")}
     ${k("Transfer budget", money(b.transferRemaining), "remaining", (b.transferRemaining ?? 0) <= 0 ? "neg" : "")}
-    ${k(u("Wages % of income", WAGE_TIP), w ? pct(w.pct) : "–", w ? `last 12 months · division median ${pct(w.median)}` : "no 12 months of data", w && w.pct > 70 ? "neg" : "")}
+    ${k(u("Wages % of income", WAGE_TIP), w ? pct(w.pct) : "–", w ? `last 12 months · division median ${pct(w.median)}` : "no 12 months of data", w && w.pct > T.wagePctMax ? "neg" : "")}
     ${k("Sponsorship ending within a year", money(T.spExpiring), `${T.spExpiringN} of ${T.sponsors.length} contracts · of ${money(T.spTotal)}/yr`, T.spExpiring > 0 ? "warn" : "")}
   </div>`;
 }
