@@ -79,6 +79,9 @@
     "tactics:#": "Position in the league table", "tactics:P": "Matches played", "tactics:W": "Wins", "tactics:D": "Draws", "tactics:L": "Defeats",
     "tactics:GF": "Goals for", "tactics:GA": "Goals against", "tactics:GD": "Goal difference",
     // charts
+    "charts:Position": "Position (each player counted in his best role; first-team players only)",
+    ...Object.fromEntries(["Acceleration", "Pace", "Stamina", "Strength", "Jumping Reach", "Anticipation", "Concentration"].map(a =>
+      ["charts:" + a, a + ": division median / the highlighted club's median; the gap is the club's minus the division's"])),
     "charts:players": "Players counted", "charts:mean": "Mean %win of those players", "charts:median": "Median %win of those players",
     // finance
     "finance:per week": "Weekly figure", "finance:per year (×52)": "Weekly figure × 52, as FM's screen shows it",

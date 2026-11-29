@@ -20,8 +20,8 @@ transcribes them to CSV. The managed club's own squad and staff can instead be r
    Below the table, a collapsed "FM search helpers" section (what the old search page held): the %win filter (each division's median of the charts page's attributes, its clubs' top 18 outfield, and the squad's), then "Player search minimums" per position (the squad's best players and suggested minimums for FM's player search)
 7. **staff**: every staff member observed, scored for each role (manager, coach groups, scout, physio…). Above the table: one collapsed "Staff who'd beat yours" line (roles with a better option and the 3 biggest gains, `TILE_RENDER.staffBeat`); expanded, the per-role signing tiles (the only place they appear). Below the table: a collapsed "FM staff search minimums" per role,
    the club's best staff and suggested minimums (as FM's words) for FM's staff search
-8. **charts**: one division at a time (from the save, or league searches): role scores by position, and an attribute
-   (a toggle: Acceleration, Pace, Stamina, Strength, Jumping Reach, Anticipation, Concentration) by position, with the squad overlaid;
+8. **charts**: one division at a time (from the save, or league searches): a computed headline (the highlighted club's rank on best 10 %win, positions below the division median, slowest position on Pace), role scores by position (full width, the club's players named), a table of the 7 attributes
+   (Acceleration, Pace, Stamina, Strength, Jumping Reach, Anticipation, Concentration) by position as "division median / club median", each section with a one-line takeaway;
    then %win vs minutes and vs rating, and %win by club
 9. **finance** (`finance.html`, `finance_page()`; from the save only): notes in plain English (each line with its number), income and expenditure per month against the division's median, balance and monthly net, this and last season (income, expenditure, wage bill (all), net transfers, net; wages as % of income over the last 12 months, with the division median and rank, `FIN_WAGE_MONTHS`; the Seasons table shows wages % for complete seasons only), wage budget against payroll (weekly and ×52), transfer budget remaining, running sponsorships (ending within 365 days flagged) against the division and the 10 clubs nearest in reputation, and a league comparison table. The division is the managed club's from the latest world file (all clubs with finance data when it has fewer than 4). fmsave labels income, expenditure and net transfers unconfirmed (net transfers doesn't always reconcile with income and expenditure); the wage bill is total wage costs (players + staff, incl. bonuses, not player wages alone), inferred and not checked line by line. Balance, net, budgets and payroll are checked against FM (payroll and wage budget match FM's wage screen). The page marks the unconfirmed ones and says to check one month against FM's finance screen. Unnamed sponsorship kinds show as "Other (type n)"
 
@@ -248,14 +248,16 @@ If FM renames an attribute, use the new name in the CSV header and in the weight
   Dropdowns pick the division (the baseline, blue) and a club to highlight (orange): the managed club's squad
   screen, or any club in that division. Defaults: save.toml's `division` and `managed_club`.
   The two by-position strips take each club's first team only: its top 18 outfield players by %win and top 3 keepers by GKpts
-  (`CORE`, `CORE_GK`: `mark_core` in score.py); the scatters and %win-by-club tables still take every player. The attribute
-  strip shows each position's median beside its label; %win vs average rating runs 5.8–7.6 in 0.2 steps (players outside it left out).
-  r = correlation over the league players; the dashed line is their least-squares fit. The page's data is written with scores to 2 decimals and %win / GKpts to 1 (`round_chart`; output only).
+  (`CORE`, `CORE_GK`: `mark_core` in score.py); the scatters and %win-by-club tables still take every player. The strip names the club's players
+  (`labelPlacer`, shared with the scatters: right of the dot, else left, else not at all; the median's label counts as taken). The attribute table (`attrTable()`) uses the same core players in their best role
+  (`posCompare()`); a gap of half a point or more is coloured, and the takeaways only use cells where both the club and the division have 2+ players. The two scatters sit in a closed "Model checks" `<details>`,
+  drawn only while it is open (a closed one has no width); the minutes axis comes from the selected division's players (`xLocal`), the rating axis runs 5.8–7.6 in 0.2 steps (players outside it left out).
+  r = correlation over the league players; the dashed line is their least-squares fit. The page's data is written with scores to 2 decimals and %win / GKpts to 1 (`round_chart`; output only), and keys that are None or False dropped (the page reads them as missing). The page embeds every coded division's players (~22k, ~7 MB; `scores` is a quarter of it).
   The %win scatters take every outfield player. **%win by club**: each club's players in
-  the division's search, their mean and median %win, **best 10** (the mean of the club's top 10; sorted on it) and the %win of the club's top 12, best on
+  the division's search, their mean and median %win, **best 10** (the mean of the club's top 10; sorted on it) and the %win of the club's top 10 (`TOP`), best on
   the left, coloured by 10-point band (< −50 to ≥ 0). The managed club's row is its whole squad screen (youth included,
   whatever their minutes). Below it, the same table for the 15-, 16- or 17-year-olds (or all three; a toggle) to compare youth
-  intakes, on best x (x = the fewest any club has at that age). Minutes and rating charts are left out when no one's rated (the off-season).
+  intakes, on best x (x = the fewest any club has at that age); it sits in a closed `<details>` whose summary gives the club's rank. Minutes and rating charts are left out when no one's rated (the off-season).
 - **Youth intake:** players in the newest obs files whose source contains `intake` (e.g. `search-youth-intake`) are
   candidates, not the squad: they show only on last until a squad screen shows them (then they're squad, or gone) or
   they're in `intake_kept` (the user's "keep X").

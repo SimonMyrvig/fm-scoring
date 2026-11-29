@@ -3375,9 +3375,11 @@ def dumps(data):
 
 def round_chart(data):
     """The charts page's data with each player's scores to 2 decimals and %win / GKpts to 1 (output only: the filters page's
-    medians and mark_core already used the full values). A copy."""
+    medians and mark_core already used the full values), and keys that are None or False dropped. A copy."""
     r1 = lambda v: None if v is None else round(v, 1)
-    return {**data, "players": [{**p, "scores": {k: round(v, 2) for k, v in p["scores"].items()}, "win": r1(p["win"]), "pts": r1(p.get("pts"))}
+    # None and False are left out too (the page reads them all as missing: `== null`, truthiness, `??`): ~1 MB of "ref":false, "pts":null …
+    return {**data, "players": [{k: v for k, v in {**p, "scores": {k: round(v, 2) for k, v in p["scores"].items()}, "win": r1(p["win"]),
+                                                   "pts": r1(p.get("pts"))}.items() if v is not None and v is not False}
                                 for p in data["players"]]}
 
 
