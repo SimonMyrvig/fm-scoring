@@ -6,7 +6,7 @@
 <title>__TITLE__</title>
 <style>
 __THEME__
-  #clubs, #youth { overflow-x: auto; }
+  #clubs, #youth, #attrs { overflow-x: auto; }
   .helphint { color: var(--dim); text-decoration: none; white-space: nowrap; margin-left: auto; }
   .helphint b { color: var(--fg); font-weight: normal; }
   .legend + .helphint { margin-left: 0; }
@@ -14,7 +14,7 @@ __THEME__
   #help.show { display: flex; }
   #help .tile { width: min(520px, calc(100vw - 32px)); }
   #help td { padding: 3px 10px; vertical-align: top; } #help td:first-child { color: var(--cyan); white-space: nowrap; }
-  @media (max-width: 700px) { body { padding: 6px; } .tile { padding: 8px; } #clubs th, #clubs td { padding: 3px 5px; } .legend { margin-left: 0; flex-wrap: wrap; } }
+  @media (max-width: 700px) { body { padding: 6px; } .tile { padding: 8px; } .ctab th, .ctab td { padding: 3px 5px; } .legend { margin-left: 0; flex-wrap: wrap; } }
   .seg { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; }
   .seg .lbl { color: var(--dim); margin-right: 4px; }
   .seg button { font: inherit; color: var(--dim); background: transparent; border: 1px solid var(--line); border-radius: 999px; padding: 1px 12px; cursor: pointer; }
@@ -46,15 +46,30 @@ __THEME__
   #tip { position: fixed; pointer-events: none; background: var(--desk); border: 1px solid var(--line); padding: 6px 10px; border-radius: 8px;
          display: none; z-index: 5; font-size: 12px; line-height: 1.5; white-space: nowrap; }
   #tip .nm { color: var(--fg); font-weight: 700; } #tip .d { color: var(--dim); }
-  #clubs { margin-bottom: 10px; }
-  #clubs table { border-collapse: collapse; width: 100%; margin-top: 6px; }
-  #clubs th { color: var(--dim); font-weight: normal; text-align: right; padding: 2px 10px; white-space: nowrap; }
-  #clubs td { text-align: right; padding: 3px 10px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-  #clubs th:first-child, #clubs td:first-child { text-align: left; }
-  #clubs th.rank, #clubs td.rank { text-align: center; padding: 3px 4px; width: 4.2%; }
-  #clubs td.rank { border: 2px solid var(--bg); border-radius: 4px; font-size: 12px; cursor: default; }  #clubs tr.hl td:first-child { color: var(--orange); font-weight: 700; }
-  #clubs tr.squad td { color: var(--dim); } #clubs tr.squad.hl td:first-child { color: var(--orange); }
-  #clubs td.key { color: var(--cyan); font-weight: 700; }
+  #clubs, #attrs, #youth { margin-bottom: 10px; }
+  #attrs table { border-collapse: collapse; width: 100%; margin-top: 6px; }
+  #attrs th { color: var(--dim); font-weight: normal; text-align: right; padding: 2px 10px; white-space: nowrap; }
+  #attrs td { text-align: right; padding: 3px 10px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  #attrs th:first-child, #attrs td:first-child { text-align: left; color: var(--purple); }
+  #attrs .d { color: var(--dim); } #attrs .up { color: var(--green); } #attrs .down { color: var(--red); }
+  #attrs .gap { font-size: 11px; margin-left: 4px; }
+  .take { color: var(--fg); font-size: 13px; margin-top: 8px; }
+  .take.top { margin: 0 0 14px; border-left: 3px solid var(--orange); }
+  .take.top b { color: var(--orange); font-weight: 700; }
+  .take .up { color: var(--green); } .take .down { color: var(--red); }
+  details.fold { margin-bottom: 14px; }
+  details.fold > summary { cursor: pointer; color: var(--fg); padding: 6px 2px; }
+  details.fold > summary .d { color: var(--dim); }
+  details.fold > summary::marker { color: var(--cyan); }
+  .dot-label { fill: var(--orange); font-size: 10px; pointer-events: none; paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
+  .ctab table { border-collapse: collapse; width: 100%; margin-top: 6px; }
+  .ctab th { color: var(--dim); font-weight: normal; text-align: right; padding: 2px 10px; white-space: nowrap; }
+  .ctab td { text-align: right; padding: 3px 10px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .ctab th:first-child, .ctab td:first-child { text-align: left; }
+  .ctab th.rank, .ctab td.rank { text-align: center; padding: 3px 4px; width: 4.2%; }
+  .ctab td.rank { border: 2px solid var(--bg); border-radius: 4px; font-size: 12px; cursor: default; }  .ctab tr.hl td:first-child { color: var(--orange); font-weight: 700; }
+  .ctab tr.squad td { color: var(--dim); } .ctab tr.squad.hl td:first-child { color: var(--orange); }
+  .ctab td.key { color: var(--cyan); font-weight: 700; }
   .bandkey { display: flex; flex-wrap: wrap; gap: 12px; color: var(--dim); font-size: 12px; margin-top: 4px; }
   .bandkey i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
 </style>
@@ -64,17 +79,18 @@ __THEME__
   <span class="pages">__NAV__</span>
   <span class="seg"><span class="lbl">division</span><select id="division"></select></span>
   <span class="seg"><span class="lbl">club</span><select id="club"></select></span>
-  <span class="seg" id="speed"><span class="lbl">attribute</span></span>
   <span class="legend" title="blue: the division's players; orange: the highlighted club"><span><i style="background:var(--blue)"></i><span id="lLeague"></span> <span id="nLeague"></span></span><span><i style="background:var(--orange)"></i><span id="lClub"></span> <span id="nSquad"></span></span></span>
   <a class="helphint" href="#" id="helphint"><b>?</b> keys</a>
 </div>
-<div class="grid">
-  <div class="tile"><div class="ttitle">Role score by position</div><div class="tsub">How to read: one row per position, one dot per player (each club's first team: top 18 outfield, top 3 keepers). Further right is better; the white tick is the division's median.</div><div id="strip-score"></div></div>
-  <div class="tile"><div class="ttitle" id="t-strip-speed"></div><div class="tsub">The same rows for one attribute (pick it above). The number beside each position is the division's median.</div><div id="strip-speed"></div></div>
+<div class="tile take top" id="take"></div>
+<div class="tile" id="strips">
+  <div class="ttitle">Role score by position</div><div class="tsub">How to read: one row per position, one dot per player (each club's first team: top 18 outfield, top 3 keepers). Further right is better; the white tick is the division's median. The highlighted club's players are named.</div>
+  <div id="strip-score"></div><div class="take" id="take-score"></div>
 </div>
-<div class="grid" id="wins"></div>
-<div class="tile" id="clubs"></div>
-<div class="tile" id="youth"></div>
+<div class="tile" id="attrs"></div>
+<div class="tile ctab" id="clubs"></div>
+<details class="fold" id="youth-fold"><summary id="youth-sum"></summary><div class="tile ctab" id="youth"></div></details>
+<details class="fold" id="checks"><summary>Model checks <span class="d">· %win against minutes and against average rating</span></summary><div class="grid" id="wins"></div></details>
 <div id="tip"></div>
 <div id="help" role="dialog" aria-modal="true" aria-label="keyboard shortcuts"><div class="tile">
   <div class="ttitle">keyboard shortcuts</div>
@@ -101,12 +117,11 @@ const divName = d => DIV_NAMES[d] ? `${d} ${DIV_NAMES[d]}` : short(d);
 // Divisions from leagues/ (shared searches, names anonymised), not this save's own
 const SHARED = new Set(DATA.filter(p => p.ref).map(p => p.division));
 const YOUTH = { 15: "15", 16: "16", 17: "17", all: "15–17" };  // the youth %win table's toggle
-const SPEEDS = Object.fromEntries(["Acceleration", "Pace", "Stamina", "Strength", "Jumping Reach", "Anticipation", "Concentration"].map(a => [a, a]));
+const ATTRS = ["Acceleration", "Pace", "Stamina", "Strength", "Jumping Reach", "Anticipation", "Concentration"];
 const STORE = "fm:__SAVE__:charts", SITE = __SITE__;
-let state = { speed: "Acceleration", youth: "all",
+let state = { youth: "all",
               division: DIVISIONS.includes(HOME_DIVISION) ? HOME_DIVISION : DIVISIONS[0], club: MANAGED };
 try { Object.assign(state, JSON.parse(localStorage.getItem(STORE) || "{}")); } catch (e) {}
-if (!(state.speed in SPEEDS)) state.speed = "Acceleration";
 if (!(state.youth in YOUTH)) state.youth = "all";
 if (!DIVISIONS.includes(state.division)) state.division = DIVISIONS[0];
 // The division's players are the baseline; the club's are highlighted (the managed club: its squad screen)
@@ -121,8 +136,8 @@ const save = () => { try { localStorage.setItem(STORE, JSON.stringify(state)); }
 const WAGE_STEPS = [[250e3, 1e4], [100e3, 5e3], [50e3, 1e3], [20e3, 500], [5e3, 250], [1e3, 100], [500, 25], [0, 10]];  // score.py: the same
 const wage = v => { const s = WAGE_STEPS.find(([low]) => v >= low)[1]; v = Math.floor(v / s + 0.5) * s;  // as FM shows it
   return SITE.currency + (v >= 1e6 ? +(v / 1e6).toFixed(2) + "M" : v >= 1e3 ? +(v / 1e3).toFixed(2) + "K" : v); };
-// Players without the attribute (keepers have no Pace or Jumping Reach) drop out of its charts
-const speed = p => p[state.speed];
+const ord = n => n + (n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th");
+const sgn = (v, d = 1) => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(d);
 const inGroup = (p, pos) => p.scores[pos] != null && p.best === pos;  // each player in their best role
 const jitter = name => { let h = 0; for (const c of name) h = (h * 31 + c.charCodeAt(0)) | 0; return ((h >>> 0) % 1000) / 1000 - 0.5; };
 const median = vs => { const s = [...vs].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
@@ -152,10 +167,21 @@ function hover(p, e) {
   tip.innerHTML = `<div class="nm">${p.name}</div><div class="d">${p.club} · ${p.age} · ${p.wage == null ? "–" : wage(p.wage) + " p/w"}</div>` +
     `<div>${sc} <span class="d">(best ${p.best})</span>${p.win == null ? "" : ` · %win ${fmtWin(p.win)}`}${p.pts == null ? "" : ` · GKpts ${fmtWin(p.pts)}`}</div>` +
     `<div>${p.rating == null ? "" : `rating ${p.rating.toFixed(2)} <span class="d">in ${p.minutes} mins</span> · `}` +
-    `${Object.keys(SPEEDS).map(a => `${a === state.speed ? "<b>" : ""}${a.toLowerCase()} ${p[a] ?? "–"}${a === state.speed ? "</b>" : ""}`).join(" · ")}</div>`;
+    `${ATTRS.map(a => `${a.toLowerCase()} ${p[a] ?? "–"}`).join(" · ")}</div>`;
   tip.style.display = "block";
   const x = e.clientX + 14, y = e.clientY + 14, w = tip.offsetWidth, h = tip.offsetHeight;
   tip.style.left = Math.min(x, innerWidth - w - 8) + "px"; tip.style.top = (y + h > innerHeight ? e.clientY - h - 10 : y) + "px";
+}
+// Label placement shared by the scatters and the strips: right of the dot, else left, else not at all; a label never overlaps another
+// at about the same height. Returns place(cx, cy, text) -> the label's x range, or null.
+function labelPlacer(minX, maxX, placed = []) {
+  return (cx, cy, text) => {
+    const w = text.length * 6.2 + 2;
+    const box = [[cx + 7, cx + 7 + w], [cx - 7 - w, cx - 7]].find(([a, b]) => a >= minX && b <= maxX &&
+      !placed.some(([pa, pb, py]) => a < pb && b > pa && Math.abs(py - cy) < 11));
+    if (box) placed.push([...box, cy]);
+    return box || null;
+  };
 }
 function dot(svg, p, cx, cy) {
   const c = el("circle", { cx, cy, r: p.hl ? 5 : 4, class: "dot " + (p.hl ? "squad" : "league"), "data-name": p.name }, svg);
@@ -177,8 +203,8 @@ function axis(svg, scale, horizontal, at, span, label) {
 }
 
 // One row of dots per position, each club's first team only (p.core: mark_core in score.py); tick = league median (labelled with its value when showMedian)
-// min: where the axis starts; values below it sit on the axis's left edge. medianByLabel: the median beside the row's label
-function strip(id, value, label, groupFor, step, showMedian, min, medianByLabel) {
+// min: where the axis starts; values below it sit on the axis's left edge. The highlighted club's players are named (surname)
+function strip(id, value, label, groupFor, step, showMedian, min) {
   const box = document.getElementById(id); box.innerHTML = "";
   const W = box.clientWidth, rowH = 46, L = 64, R = 46, H = POSITIONS.length * rowH + 30;
   const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, height: H }, box);
@@ -191,9 +217,16 @@ function strip(id, value, label, groupFor, step, showMedian, min, medianByLabel)
   rows.forEach(({ pos, ps }, i) => {
     const cy = i * rowH + rowH / 2, league = ps.filter(inLeague);
     const t = el("text", { x: 0, y: cy + 4, class: "row-label" }, svg); t.textContent = pos;
-    if (medianByLabel && league.length) el("tspan", { dx: 6, class: "median-label" }, t).textContent = +median(league.map(p => value(p, pos))).toFixed(1);
     el("text", { x: W, y: cy + 4, "text-anchor": "end", class: "row-n" }, svg).textContent = `n=${league.length}`;
-    for (const p of [...ps.filter(p => !p.hl), ...ps.filter(p => p.hl)]) dot(svg, p, x(value(p, pos)), cy + jitter(p.name + pos) * (rowH - 14));
+    const where = p => [x(value(p, pos)), cy + jitter(p.name + pos) * (rowH - 14)];
+    for (const p of [...ps.filter(p => !p.hl), ...ps.filter(p => p.hl)]) dot(svg, p, ...where(p));
+    // the median's own label is in the way too (drawn last, at the top of the row)
+    const mv = league.length ? median(league.map(p => value(p, pos))) : null;
+    const place = labelPlacer(L, W - R + 30, mv != null && showMedian ? [[x(mv) + 3, x(mv) + 10 + mv.toFixed(1).length * 7, cy - rowH / 2 + 8]] : []);
+    for (const p of ps.filter(p => p.hl).sort((a, b) => value(b, pos) - value(a, pos))) {
+      const [cx, py] = where(p), text = p.name.split(" ").slice(-1)[0], box = place(cx, py, text);
+      if (box) el("text", { x: box[0], y: py + 3, class: "dot-label" }, svg).textContent = text;
+    }
     if (league.length) {
       const v = median(league.map(p => value(p, pos))), m = x(v);
       el("line", { x1: m, x2: m, y1: cy - rowH / 2 + 3, y2: cy + rowH / 2 - 3, class: "median" }, svg);
@@ -229,7 +262,7 @@ function scatter(spec) {
   const W = box.clientWidth, H = Math.max(240, Math.min(360, W * 0.62)), L = 40, B = 34, T = 14, R = 10;
   const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, height: H }, box);
   const pool = AXIS_POOL().filter(has);
-  const xs = pool.map(spec.x), ys = pool.map(spec.y);
+  const xs = (spec.xLocal ? ps : pool).map(spec.x), ys = pool.map(spec.y);  // xLocal: the x axis from this division's players alone
   const x = linear(spec.xDomain || extent(xs, 0.05), [L, W - R], spec.xStep);
   const y = linear(extent(ys, 0.06), [H - B, T]);
   axis(svg, x, true, H - B, H - B - T, spec.xl); axis(svg, y, false, L, W - L - R, spec.yl);
@@ -240,14 +273,18 @@ function scatter(spec) {
   }
   for (const p of [...rest, ...hl]) dot(svg, p, x(spec.x(p)), y(spec.y(p)));
   // Name the division's top three on this chart's y, and every club player: right of the dot, else left, else not at all
-  const top = new Set([...rest].sort((a, b) => spec.y(b) - spec.y(a)).slice(0, 3)), placed = [];
+  const top = new Set([...rest].sort((a, b) => spec.y(b) - spec.y(a)).slice(0, 3)), place = labelPlacer(L, W);
   for (const p of [...hl, ...top]) {
-    const cx = x(spec.x(p)), cy = y(spec.y(p)), text = p.ref ? p.name : p.name.split(" ").slice(-1)[0], w = text.length * 6.2 + 2;
-    const box = [[cx + 7, cx + 7 + w], [cx - 7 - w, cx - 7]].find(([a, b]) => a >= L && b <= W &&
-      !placed.some(([pa, pb, py]) => a < pb && b > pa && Math.abs(py - cy) < 11));
+    const cx = x(spec.x(p)), cy = y(spec.y(p)), text = p.ref ? p.name : p.name.split(" ").slice(-1)[0], box = place(cx, cy, text);
     if (!box) continue;
-    placed.push([...box, cy]);
     el("text", { x: box[0], y: cy + 3, class: "squad-label", style: p.hl ? "" : "fill: var(--fg)" }, svg).textContent = text;
+  }
+  // What it shows for the club: where its players sit against the fit line
+  const mine = hl.filter(p => f);
+  if (mine.length >= 3) {
+    const dy = mean(mine.map(p => spec.y(p) - (f.icpt + f.slope * spec.x(p))));
+    const t2 = document.createElement("div"); t2.className = "take"; tile.appendChild(t2);
+    t2.innerHTML = `${state.club}'s ${mine.length} players sit <span class="${dy >= 0 ? "up" : "down"}">${Math.abs(dy).toFixed(1)} %win ${dy >= 0 ? "above" : "below"}</span> the line on average: ${spec.above(dy >= 0)}.`;
   }
 }
 
@@ -255,19 +292,18 @@ function scatter(spec) {
 // best x (x = BEST, or for the youth table the fewest players any club has there, so every club is compared on the same number), and its top TOP
 // players' %win, best first, coloured by band. The managed club's row is its whole squad screen (whatever their
 // minutes), kept out of x. The youth table does the same for the 15-, 16- or 17-year-olds (or all three): intake quality.
-const TOP = 12, BEST = 10;
+const TOP = 10, BEST = 10;
 const fmtWin = v => (v > 0 ? "+" : "") + v.toFixed(1);
 const BANDS = [[-Infinity, -50, "#2a3560"], [-50, -40, "#33467f"], [-40, -30, "#3f5ba3"], [-30, -20, "#5274c8"],
                [-20, -10, "#6b91ea"], [-10, 0, "#9db9fa"], [0, Infinity, "#d4e1ff"]];  // worst to best: one hue, dark to light
 const bandLabel = ([lo, hi]) => lo === -Infinity ? `< ${hi}` : hi === Infinity ? `≥ ${lo}` : `${lo} to ${hi}`;
 const mean = vs => vs.reduce((s, v) => s + v, 0) / vs.length;
-function clubTable(id, keep = () => true, title = "%win by club", seg = "", best = BEST) {
-  const box = document.getElementById(id);
+// The division's clubs ranked on their best x (the managed club's squad screen added when it isn't in the division's search)
+function clubRows(keep = () => true, best = BEST) {
   const league = DATA.filter(p => inLeague(p) && p.win != null && keep(p)), byClub = {};
   for (const p of league) (byClub[p.club] ||= []).push(p);
   const rows = Object.entries(byClub).map(([club, ps]) => ({ club, ps }));
-  if (!rows.length) { box.style.display = "none"; return; }
-  box.style.display = "";
+  if (!rows.length) return null;
   const fewest = Math.min(...rows.map(r => r.ps.length)), x = best ?? fewest;
   const squad = DATA.filter(p => p.squad && p.win != null && keep(p));
   if (squad.length && state.division === HOME_DIVISION && !byClub[MANAGED]) rows.push({ club: MANAGED, ps: squad, squad: true });
@@ -276,6 +312,18 @@ function clubTable(id, keep = () => true, title = "%win by club", seg = "", best
     Object.assign(r, { n: ws.length, mean: mean(ws), median: median(ws), best: ws.length >= x ? mean(ws.slice(0, x)) : null });
   }
   rows.sort((a, b) => (b.best ?? -Infinity) - (a.best ?? -Infinity));
+  const i = rows.findIndex(r => r.club === state.club), me = i >= 0 && rows[i].best != null ? rows[i] : null;
+  return { rows, byClub, league, fewest, x, me, rank: i + 1, top: rows[0] };
+}
+// "Kolding IF: 10th of 12 on best 10, 12.3 behind X (+4.1)"
+const rankLine = c => c && c.me ? `${ord(c.rank)} of ${c.rows.length} on best ${c.x} %win` : null;
+const gapLine = c => !c || !c.me ? "" : c.rank === 1 ? `, the top club by ${sgn(c.me.best - (c.rows[1]?.best ?? c.me.best))} over ${c.rows[1]?.club ?? "no one"}`
+  : `, ${(c.top.best - c.me.best).toFixed(1)} behind ${c.top.club} (${fmtWin(c.top.best)} against ${fmtWin(c.me.best)})`;
+function clubTable(id, keep = () => true, title = "%win by club", seg = "", best = BEST, what = "") {
+  const box = document.getElementById(id), c = clubRows(keep, best);
+  if (!c) { box.style.display = "none"; return null; }
+  box.style.display = "";
+  const { rows, byClub, league, fewest, x } = c;
   box.innerHTML = `<div class="ttitle" style="display:flex;gap:12px;align-items:center">${title}${seg}</div><div class="tsub">${league.length} ${short(state.division)} players with %win, ` +
     `${Object.keys(byClub).length} clubs · <b>best ${x}</b> = mean of each club's top ${x}${x === fewest ? " (the fewest any club has here)" : ""}` +
     `${rows.some(r => r.squad) ? ` · ${MANAGED}: its latest squad screen, not in the search` : ""} · click a club to highlight it</div>` +
@@ -309,6 +357,9 @@ function clubTable(id, keep = () => true, title = "%win by club", seg = "", best
     }
     t.appendChild(tr);
   }
+  const tk = document.createElement("div"); tk.className = "take"; box.appendChild(tk);
+  tk.textContent = c.me ? `${state.club} is ${rankLine(c)}${what}${gapLine(c)}.` : `${state.club} isn't in this division's table, so it has no rank here.`;
+  return c;
 }
 
 function render() {
@@ -320,33 +371,105 @@ function render() {
     s.innerHTML = opts.map(([v, l]) => `<option value="${v}"${v === state[id] ? " selected" : ""}>${l}</option>`).join("");
     s.onchange = () => set(id, s.value);
   }
-  // [value, label] pairs, not objects: "9" and "10" would jump the queue as integer keys
-  for (const [id, opts, key] of [["speed", Object.entries(SPEEDS), "speed"]]) {
-    const seg = document.getElementById(id); seg.querySelectorAll("button").forEach(b => b.remove());
-    for (const [v, l] of opts) {
-      const b = document.createElement("button"); b.textContent = l; b.className = state[key] === v ? "on" : ""; b.setAttribute("aria-pressed", state[key] === v);
-      b.onclick = () => set(key, v); seg.appendChild(b);
-    }
-  }
   document.getElementById("lLeague").textContent = divName(state.division);
   document.getElementById("lClub").textContent = state.club;
   document.getElementById("nLeague").textContent = VIEW.filter(p => !p.hl).length;
   document.getElementById("nSquad").textContent = VIEW.filter(p => p.hl).length;
-  const sp = SPEEDS[state.speed];
-  document.getElementById("t-strip-speed").textContent = `${sp} attribute by position`;
   strip("strip-score", (p, pos) => p.scores[pos], "role score", inGroup, undefined, true, 9);
-  strip("strip-speed", p => speed(p), sp, (p, pos) => p.best === pos, 2, false, undefined, true);
-  const rating = p => p.rating;
-  // Minutes and ratings are per season: in the off-season (a search with none) those charts are left out
-  const rated = VIEW.some(p => p.rating != null);
-  document.getElementById("wins").innerHTML = "";
-  const win = p => p.win, mins = p => p.minutes;
-  if (rated) scatter({ title: "%win vs minutes (all outfield players)", x: mins, y: win, xl: "minutes", yl: "%win", into: "wins", how: "each dot is a player; r near 0 means minutes tell you little about %win" });
-  if (rated) scatter({ title: "%win vs average rating (all outfield players)", x: rating, y: win, xl: "average rating", yl: "%win", into: "wins", xDomain: [5.8, 7.6], xStep: 0.2, how: "does %win predict match rating? the dashed line is the best fit, r its strength (1 = perfect)" });
-  clubTable("clubs");
+  const roles = posCompare((p, pos) => p.scores[pos]);
+  document.getElementById("take-score").innerHTML = roleTakeaway(roles);
+  const attrs = attrTable();
+  const clubsRes = clubTable("clubs");
   const age = state.youth === "all" ? (p => p.age >= 15 && p.age <= 17) : (p => p.age === +state.youth);
-  clubTable("youth", age, `%win by club: ${YOUTH[state.youth]}-year-olds`,
-    `<span class="seg">${Object.entries(YOUTH).map(([v, l]) => `<button data-v="${v}" class="${state.youth === v ? "on" : ""}">${l}</button>`).join("")}</span>`, null);
+  const youth = clubTable("youth", age, `%win by club: ${YOUTH[state.youth]}-year-olds`,
+    `<span class="seg">${Object.entries(YOUTH).map(([v, l]) => `<button data-v="${v}" class="${state.youth === v ? "on" : ""}">${l}</button>`).join("")}</span>`, null,
+    ` (the ${YOUTH[state.youth]}-year-olds)`);
+  const fold = document.getElementById("youth-fold");
+  fold.style.display = youth ? "" : "none";
+  document.getElementById("youth-sum").textContent = youth && youth.me
+    ? `${state.club}'s youth intake (${YOUTH[state.youth]}-year-olds) ranks ${ord(youth.rank)} of ${youth.rows.length} on best ${youth.x}`
+    : `Youth intake (${YOUTH[state.youth]}-year-olds): ${state.club} has no one to rank`;
+  document.getElementById("take").innerHTML = headline(clubsRes, roles, attrs);
+  // Minutes and ratings are per season: in the off-season (a search with none) those charts are left out
+  document.getElementById("checks").style.display = VIEW.some(p => p.rating != null) ? "" : "none";
+  renderChecks();
+}
+// The two scatters, only while their <details> is open (a closed one has no width to draw in)
+function renderChecks() {
+  const box = document.getElementById("wins"); box.innerHTML = "";
+  if (!document.getElementById("checks").open || !VIEW.some(p => p.rating != null)) return;
+  const win = p => p.win;
+  scatter({ title: "%win vs minutes (all outfield players)", x: p => p.minutes, y: win, xl: "minutes", yl: "%win", into: "wins", xLocal: true,
+    how: "each dot is a player; r near 0 means minutes tell you little about %win",
+    above: up => up ? "more %win than their minutes alone suggest" : "less %win than their minutes alone suggest" });
+  scatter({ title: "%win vs average rating (all outfield players)", x: p => p.rating, y: win, xl: "average rating", yl: "%win", into: "wins", xDomain: [5.8, 7.6], xStep: 0.2,
+    how: "does %win predict match rating? the dashed line is the best fit, r its strength (1 = perfect)",
+    above: up => up ? "more %win than their ratings suggest: attributes ahead of results" : "less %win than their ratings suggest: results ahead of attributes" });
+}
+document.getElementById("checks").addEventListener("toggle", renderChecks);
+
+// Per position: the median of a value over the division's first-team players in that role (p.core, best role) and over the highlighted club's
+function posCompare(value) {
+  return POSITIONS.map(pos => {
+    const grp = VIEW.filter(p => p.core && p.best === pos && value(p, pos) != null);
+    const dv = grp.filter(inLeague).map(p => value(p, pos)), cv = grp.filter(p => p.hl).map(p => value(p, pos));
+    const div = dv.length ? median(dv) : null, club = cv.length ? median(cv) : null;
+    return { pos, div, club, nDiv: dv.length, nClub: cv.length, gap: div != null && club != null ? club - div : null };
+  });
+}
+const cls = g => Math.round(g * 10) / 10 === 0 ? "" : g > 0 ? "up" : "down";
+const span = (g, text) => `<span class="${cls(g)}">${text}</span>`;
+function roleTakeaway(roles) {
+  const g = roles.filter(r => r.gap != null && r.nClub >= 1);
+  if (!g.length) return `${state.club} has no first-team players in this view.`;
+  const by = [...g].sort((a, b) => a.gap - b.gap), low = by.filter(r => cls(r.gap) === "down").slice(0, 2), high = [...by].reverse().filter(r => cls(r.gap) === "up").slice(0, 2);
+  const list = rs => rs.map(r => `${r.pos} ${span(r.gap, sgn(r.gap))}`).join(", ");
+  return `${state.club} is above the division median at ${g.filter(r => cls(r.gap) === "up").length} of ${g.length} positions` +
+    `${low.length ? `; furthest below: ${list(low)}` : ""}${high.length ? `; furthest above: ${list(high)}` : ""}.`;
+}
+const f1 = v => v == null ? "–" : +v.toFixed(1);
+// Rows = positions, columns = the 7 attributes: "division median / club median", the club's number and its gap coloured. Returns the cells.
+function attrTable() {
+  const box = document.getElementById("attrs");
+  const cols = ATTRS.map(a => posCompare(p => p[a]));
+  const cells = cols.flatMap((c, i) => c.map(r => ({ ...r, attr: ATTRS[i] })));
+  box.innerHTML = `<div class="ttitle">Attributes by position</div><div class="tsub">The same first-team players as the strip above, in their best role. Each cell: <b>division median / ${state.club}'s median</b>; ` +
+    `the club's number and its gap are green when it is at least half a point better, red when worse.</div>`;
+  const t = document.createElement("table"); box.appendChild(t);
+  t.innerHTML = `<tr><th>Position</th>${ATTRS.map(a => `<th>${a}</th>`).join("")}</tr>`;
+  POSITIONS.forEach((pos, i) => {
+    const tr = document.createElement("tr"); tr.innerHTML = `<td>${pos}</td>`;
+    cols.forEach((c, j) => {
+      const r = c[i], td = document.createElement("td"); tr.appendChild(td);
+      if (r.div == null && r.club == null) { td.className = "d"; td.textContent = "–"; return; }
+      const g = r.gap, k = g == null ? "d" : Math.abs(g) >= 0.5 ? (g > 0 ? "up" : "down") : "d";
+      td.title = `${ATTRS[j]} at ${pos}: division ${f1(r.div)} (${r.nDiv} players), ${state.club} ${f1(r.club)} (${r.nClub} players)`;
+      td.innerHTML = `<span class="d">${f1(r.div)} /</span> <span class="${k}">${f1(r.club)}</span>${g == null ? "" : `<span class="gap ${k}">${sgn(g)}</span>`}`;
+      if (g != null) td.dataset.sort = g;
+    });
+    t.appendChild(tr);
+  });
+  // Takeaway: the biggest gaps, from cells where both sides have 2+ players (one player's median is just that player)
+  const ok = cells.filter(r => r.gap != null && r.nClub >= 2 && r.nDiv >= 2).sort((a, b) => a.gap - b.gap);
+  const low = ok.filter(r => r.gap <= -0.5).slice(0, 3), high = [...ok].reverse().filter(r => r.gap >= 0.5).slice(0, 2);
+  const list = rs => rs.map(r => `${r.attr} at ${r.pos} ${span(r.gap, sgn(r.gap))}`).join(", ");
+  const tk = document.createElement("div"); tk.className = "take"; box.appendChild(tk);
+  tk.innerHTML = low.length || high.length ? `${state.club}'s biggest gaps to the division: ${low.length ? `below on ${list(low)}` : "none below"}${high.length ? `; above on ${list(high)}` : ""}.`
+    : `${state.club} is within half a point of the division median on every attribute and position with 2+ players.`;
+  return cells;
+}
+// One line for the top of the page: league rank, weak positions, pace
+function headline(c, roles, cells) {
+  const bits = [], rank = rankLine(c);
+  if (rank) bits.push(`${rank} (${fmtWin(c.me.best)})`);
+  const g = roles.filter(r => r.gap != null);
+  if (g.length) {
+    const below = g.filter(r => cls(r.gap) === "down").sort((a, b) => a.gap - b.gap);
+    bits.push(below.length ? `below the division median at ${below.slice(0, 4).map(r => r.pos).join(", ")}${below.length > 4 ? ` and ${below.length - 4} more` : ""}` : "at or above the division median at every position");
+  }
+  const pace = cells.filter(r => r.attr === "Pace" && r.pos !== "GK" && r.gap != null && r.nClub >= 2 && r.nDiv >= 2).sort((a, b) => a.gap - b.gap)[0];
+  if (pace) bits.push(pace.gap <= -0.5 ? `slowest at ${pace.pos} (Pace ${f1(pace.club)} against ${f1(pace.div)})` : "no slower than the division at any position");
+  return `<b>${state.club}</b> in ${divName(state.division)}${bits.length ? ": " + bits.join("; ") : ""}.`;
 }
 function set(k, v) { state[k] = v; save(); render(); }
 
