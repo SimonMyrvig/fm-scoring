@@ -9,6 +9,7 @@ Finance (OUT_DIR/finance/: finance.csv, sponsorships.csv, stadium.csv) is read u
 Match data (OUT_DIR/match/) is read only without --no-match, and, with --match-since, only if the game date is 7+ days after it.
 """
 import csv
+from collections import Counter
 import json
 import sys
 import time
@@ -116,6 +117,12 @@ def task_leagues(save, out, match, cur):
             # A knockout cup (the Danish cup) and the European competitions have no league table: also keep every fixture the managed club
             # plays (its first team plays them under its own team id; a reserve / youth competition is only here if the club is in it).
             mine = {m.club_uid for m in s.managed_clubs()}
+            # The managed club's own league (the competition its first team, slot 0, plays most fixtures in) is kept whole even when FM
+            # has dropped its table (the off-season): without it only the club's own league fixtures survived and every other club
+            # looked like it had played 2-4 matches. Found from the fixtures, not the tables.
+            n_by = Counter(f.competition_id for f in fixtures if f.season_start_year is not None and f.season_start_year >= cur - 1
+                           and ((f.home_club_uid in mine and f.home_team_slot == 0) or (f.away_club_uid in mine and f.away_team_slot == 0)))
+            comps = comps | ({n_by.most_common(1)[0][0]} if n_by else set())
             fixtures.filter(lambda f: f.season_start_year is not None and f.season_start_year >= cur - 1
                             and (f.competition_id in comps or f.home_club_uid in mine or f.away_club_uid in mine)) \
                 .write_csv(out / "match" / "fixtures.csv")

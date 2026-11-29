@@ -2782,15 +2782,16 @@ def season_projection(uids, names, base, strength, mean_h, mean_a, fixtures, dat
         for r, i in enumerate(final):
             pos[i][r] += 1
         if po_d:
-            for i in final[:po_d]:
-                europe[i] += 1
+            got = set(final[:po_d])
             hi, ai = pfix[:2] if pfix else (final[po_d], final[sizes[0]])  # the first title-group club without a direct place hosts the other group's top club
             win = pfix[2] if pfix and pplayed else None
             if win is None:
                 cum, wt = table(hi, ai)
                 gh, ga_ = divmod(cut(cum, rnd() * wt), side)
                 win = hi if gh > ga_ else ai if ga_ > gh else hi if rnd() < 0.5 else ai
-            europe[win] += 1
+            got.add(win)  # a set: a club that has a direct place and also wins the playoff (a table with odd data) still counts once
+            for i in got:
+                europe[i] += 1
         for i in range(n):
             pts = (tot[i] + 500_000) // 1_000_000
             hist[i][pts] += 1
@@ -2802,6 +2803,7 @@ def season_projection(uids, names, base, strength, mean_h, mean_a, fixtures, dat
             run += c[v]
             if run >= q * sims:
                 return v
+    assert all(e <= sims for e in europe) and sum(europe) <= ((po_d + 1) * sims if po_d else 0), "europe count above 100% or above (direct + 1) places"
     clubs = []
     for u, i in idx.items():
         pcount = Counter({r + 1: c for r, c in enumerate(pos[i]) if c})
@@ -2851,6 +2853,13 @@ def playoff_stages(league):
         clubs.setdefault(f["season_start_year"], set()).update((f["home_club_uid"], f["away_club_uid"]))
         per[f["season_start_year"], f.get("stage_id", "")] += 1
     return {k for k, n in per.items() if n < len(clubs[k[0]]) / 2}
+
+
+def league_incomplete(fixtures, year):
+    """True when the league fixtures of season `year` can't be the whole league: a club has under half as many fixtures as the one with most (an import that
+    kept only the managed club's own league fixtures leaves every other club with 2-4, and a finished season would show one club on 32 matches and the rest on 2-4)."""
+    per = Counter(u for f in fixtures if int(f["season_start_year"]) == year for u in (f["home_club_uid"], f["away_club_uid"]))
+    return bool(per) and min(per.values()) * 2 < max(per.values())
 
 
 def short_date(d):
@@ -2979,8 +2988,11 @@ def next_season(league, played, match_stats, names, me, game_date, top, split_ru
         return None
     fx = [f for f in league if int(f["season_start_year"]) == year]
     label = season_label(year)
+    if league_incomplete(league, year):
+        return {"label": label, "released": False, "msg": f"{label}: league data incomplete in this import (some clubs' fixtures are missing); re-import to fix."}
     clubs = sorted({u for f in fx for u in (f["home_club_uid"], f["away_club_uid"])})
     base, plays = {}, Counter()
+    tab = {u: {"p": 0, "w": 0, "d": 0, "l": 0, "gf": 0, "ga": 0} for u in clubs}  # the season's table so far (every club listed, 0 played at first)
     for f in fx:
         if not played(f):
             continue
@@ -2989,13 +3001,20 @@ def next_season(league, played, match_stats, names, me, game_date, top, split_ru
             p, pts, gd, gfor = base.get(uid, (0, 0, 0, 0))
             base[uid] = (p + 1, pts + (3 if gf > gaa else 1 if gf == gaa else 0), gd + gf - gaa, gfor + gf)
             plays[uid] += 1
+            t = tab[uid]
+            t["p"] += 1
+            t["gf"] += gf
+            t["ga"] += gaa
+            t["w" if gf > gaa else "l" if gf < gaa else "d"] += 1
     strength, prior, mean_h, mean_a, means, _, basis = projection_inputs(league, played, match_stats, year, clubs, top if top["year"] == year - 1 else None, label)
     todo = [(f["home_club_uid"], f["away_club_uid"]) for f in sorted(fx, key=lambda f: (f["date"], f["home_club_uid"])) if not played(f) and f["date"][:10] >= game_date]
     sstate = split_state(split_rule, fx, played) if split_rule and len(clubs) == sum(split_rule["groups"]) else None
     pl = {"direct": split_rule["europe_direct"], "fixture": None} if sstate and split_rule.get("playoff") else None
     out = {"label": label, "year": year, "released": True, "date": game_date, "nPlayed": sum(plays.values()) // 2, "nFixtures": len(fx),
            "rounds": [min((plays[u] for u in clubs), default=0), max((plays[u] for u in clubs), default=0)], "inLeague": me in clubs, "basis": basis,
-           "last": {t["uid"]: i for i, t in enumerate(top["table"], 1)}, "proj": None}
+           "last": {t["uid"]: i for i, t in enumerate(top["table"], 1)}, "proj": None,
+           "table": sorted(({"uid": u, "name": names.get(u, u), "me": u == me, **t, "pts": 3 * t["w"] + t["d"]} for u, t in tab.items()),
+                           key=lambda t: (-t["pts"], -(t["gf"] - t["ga"]), -t["gf"], t["name"]))}
     nm = next((f for f in sorted(fx, key=lambda f: (f["date"], f["home_club_uid"])) if not played(f) and f["date"][:10] >= game_date
                and me in (f["home_club_uid"], f["away_club_uid"])), None)
     if nm:
@@ -3052,6 +3071,9 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
     cur_year = max((int(f["season_start_year"]) for f in league if played(f)), default=None)
     if cur_year is None:
         return None
+    if all(league_incomplete(league, y) for y in {int(f["season_start_year"]) for f in league if played(f)}):  # nothing usable: say so (below)
+        return {"incomplete": [season_label(y) for y in sorted({int(f["season_start_year"]) for f in league if played(f)}, reverse=True)],
+                "managed": managed, "date": mdir.name}
     cur_clubs = {u for f in league if int(f["season_start_year"]) == cur_year for u in (f["home_club_uid"], f["away_club_uid"])}
 
     # Team stats: one row per team per match, joined to fixtures on competition + both teams + date
@@ -3076,8 +3098,11 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
     split_by_year = {}  # {season: split_state}, for the seasons whose league has the rule's number of clubs
     game_date = files[-1].name[:10]
 
-    seasons, poss_by_year = [], {}  # poss_by_year: {season: {club uid: mean league possession %}}
+    seasons, poss_by_year, incomplete = [], {}, []  # poss_by_year: {season: {club uid: mean league possession %}}; incomplete: labels of seasons left out
     for year in sorted({int(f["season_start_year"]) for f in league if played(f)}, reverse=True)[:3]:
+        if league_incomplete(league, year):  # never show a table built from part of the league
+            incomplete.append(season_label(year))
+            continue
         acc, table, by_club, played_by = {}, {}, {}, {}  # by_club / played_by: {club uid: its league matches with stats / all played}
         for f in league:
             if int(f["season_start_year"]) != year or not played(f):
@@ -3149,7 +3174,7 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
         seasons.append({"year": year, "label": season_label(year), "clubs": clubs, "table": standings, **({"split": split_info} if split_info else {}), **extra,
                         **team_form(by_club.get(me, []), standings, acc, me), "_by_club": by_club, "_played": played_by, "_acc": acc})
     if not seasons:
-        return None
+        return {"incomplete": incomplete, "managed": managed, "date": mdir.name} if incomplete else None
 
     # The match log: the club's latest played matches (league and cup), with xG and possession when the stats were kept
     recent = []
@@ -3351,7 +3376,7 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
             "stats": {k: {"label": l, "tip": t, "better": b, "dec": d} for k, (l, t, b, d) in PLAYER_STATS.items()},
             "groups": {g: {"name": GROUP_NAMES[g], "stats": ks} for g, ks in PLAYER_GROUPS.items()},
             "min": TACTICS_MIN, "pool": TACTICS_POOL, "perfMin": TACTICS_PERF_MIN, "reliable": TACTICS_RELIABLE, "possAdj": list(TACTICS_POSS_ADJ),
-            "perfSrc": {str(y): d for y, d in perf_src.items()},
+            "perfSrc": {str(y): d for y, d in perf_src.items()}, "incomplete": incomplete,
             "opp": opponents, "proj": proj, "next": nxt, "seasons": seasons, "recent": recent, "starters": starters, "perf": {str(y): v for y, v in perf.items()}, "notes": notes}
 
 

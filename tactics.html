@@ -77,16 +77,21 @@ const zc = z => z == null ? "" : z >= 1 ? "z4" : z >= 0.3 ? "z3" : z > -0.3 ? ""
 
 function render() {
   if (!T) { app.innerHTML = `<div class="tile"><div class="ttitle">No match data yet</div><div class="sub">The tactics page reads the match data the import writes (saves/…/match/). Run update.bat (or <b>score.py import</b>) after saving in FM, with at least ${5} league matches played.</div></div>`; return; }
+  if (T.incomplete && T.incomplete.length && !T.seasons) { app.innerHTML = incompleteTile(); return; }
+  const newS = newSeason();
+  const tabs = (newS ? [[-1, newS.label]] : []).concat(T.seasons.map((s, i) => [i, s.label]));
+  document.getElementById("seasons").innerHTML = tabs.length > 1 ? tabs.map(([i, l]) => `<button class="${i === season ? "on" : ""}" data-s="${i}">${esc(l)}</button>`).join("") : "";
+  if (season === -1 && newS) { renderNew(newS); return; }
+  if (season < 0) season = 0;
   const S = T.seasons[season];
-  document.getElementById("seasons").innerHTML = T.seasons.length > 1 ? T.seasons.map((s, i) => `<button class="${i === season ? "on" : ""}" data-s="${i}">${esc(s.label)}</button>`).join("") : "";
   const me = S.clubs.find(c => c.me);
   const tac = T.tactic ? `<div class="chips"><span class="chip">tactic <b>${esc(T.tactic.name)}</b></span>${T.tactic.style ? `<span class="chip">style <b>${esc(T.tactic.style)}</b></span>` : ""}${T.tactic.mentality ? `<span class="chip">mentality <b>${esc(T.tactic.mentality)}</b></span>` : ""}<span class="chip">from the save of <b>${esc(T.date)}</b></span></div>` : "";
   const N = S.clubs.length, xdr = 1 + S.clubs.filter(c => c.vals.xgd != null && c.vals.xgd > (me.vals.xgd ?? -1e9)).length;
   app.innerHTML = `
     <div class="tile"><div class="ttitle">${esc(T.managed)} · ${esc(S.label)} at a glance</div>${tac}
       <ul class="notes">${T.notes.map(n => `<li>${esc(n)}</li>`).join("")}</ul>
-      ${T.curN < 5 ? `<div class="sub">This season (${esc(T.curLabel)}): only ${T.curN} league match${T.curN === 1 ? "" : "es"} so far; it shows here from 5${T.next && T.next.proj ? ", the projection is in “Next season” below" : ""}.</div>` : ""}</div>
-    ${nextTile()}
+      ${T.curN < 5 ? `<div class="sub">This season (${esc(T.curLabel)}): only ${T.curN} league match${T.curN === 1 ? "" : "es"} so far; it shows here from 5${newS ? ", the table and projection are under the " + esc(newS.label) + " tab" : ""}.</div>` : ""}</div>
+    ${incompleteNote()}${newS ? "" : nextTile()}
     <div id="opp">${oppTile()}</div>
     ${leagueTile(S)}
     <div class="grid">
@@ -102,6 +107,39 @@ function render() {
     ${det("league", "League comparison · " + S.label, `${N} clubs; ${esc(T.managed)} are ${ord(xdr)} on xG difference. Click a column to sort.`, `<div class="sub">Per match. Green = among the best in the league for that number, red = among the worst (no colour where neither is better). Faded: clubs no longer in the league.</div><table id="metrics" data-nosort>${metrics(S)}</table>`)}`;
   scatter(S);
   formChart(S);
+}
+
+// ---- A season with no (or too few) matches played yet: its table (every club at 0) and projection, from score.py next_season ----
+function incompleteTile() {
+  return `<div class="tile"><div class="ttitle">League data incomplete in this import</div><div class="sub">The match data of ${esc((T.incomplete || []).join(", "))} holds only part of the league (clubs' fixtures are missing), so no table is shown. Run the import again.</div></div>`;
+}
+function incompleteNote() {
+  return T.incomplete && T.incomplete.length ? `<div class="tile"><div class="sub"><b>League data incomplete in this import</b> for ${esc(T.incomplete.join(", "))}: that season is left out.</div></div>` : "";
+}
+function newSeason() {
+  const X = T.next;
+  if (!X || !X.proj || !X.table) return null;
+  const P = X.proj, pos = {};
+  P.clubs.forEach((c, i) => pos[c.uid] = i);
+  const table = X.nPlayed ? X.table : [...X.table].sort((a, b) => (pos[a.uid] ?? 99) - (pos[b.uid] ?? 99));  // 0 played: by projected place
+  return { label: X.label, table, clubs: [], split: null, X };
+}
+function renderNew(N) {
+  const X = N.X, P = X.proj;
+  const played = X.nPlayed ? `${X.nPlayed} of ${X.nFixtures} league matches played (${X.rounds[0] === X.rounds[1] ? X.rounds[0] : X.rounds[0] + "–" + X.rounds[1]} per club)` : `${X.nFixtures} league matches scheduled, none played`;
+  const nm = X.nextMatch ? ` ${esc(T.managed)} play ${X.nextMatch.home ? "at home to" : "away at"} ${esc(X.nextMatch.opp)} on ${esc(X.nextMatch.date)}.` : "";
+  const tac = T.tactic ? `<div class="chips"><span class="chip">tactic <b>${esc(T.tactic.name)}</b></span><span class="chip">from the save of <b>${esc(T.date)}</b></span></div>` : "";
+  app.innerHTML = `
+    <div class="tile"><div class="ttitle">${esc(T.managed)} · ${esc(X.label)}</div>${tac}
+      <div class="sub">${played}.${nm} The numbers tiles (form, xG, splits, ranks) need matches: until ${esc(X.label)} has ${5}, they are in the ${esc(T.seasons[0].label)} tab.</div>
+      ${P.note ? `<div style="margin:6px 0">${esc(P.note)}</div>` : X.inLeague ? "" : `<div class="sub">${esc(T.managed)} are not in this league's ${esc(X.label)} fixtures.</div>`}
+      <div class="sub">${esc(X.basis)}</div></div>
+    ${incompleteNote()}
+    <div id="opp">${oppTile()}</div>
+    ${leagueTile(N)}
+    <div class="tile"><div class="ttitle">Last season, ${esc(T.seasons[0].label)}</div><div class="sub">Final table, outcome and every number tile are in the ${esc(T.seasons[0].label)} tab above.</div></div>
+    <div class="tile"><div class="ttitle">Recent matches</div><div class="sub">League, cup and playoff, newest first.</div>${recent()}</div>
+    ${det("starters", "Your starters against their position", startersSum(), `<div class="sub">Your best XI, per 90 minutes, against the league's players at the same position; ${esc(X.label)} has no minutes yet, so last season's numbers carry it.</div>${starters()}`)}`;
 }
 
 // ---- Team analyser ----
@@ -288,6 +326,7 @@ function nextTile() {
 
 // ---- League table, with the season projection (score.py season_projection) beside the points
 function projOf(S) {
+  if (S.X) return S.X.proj;
   const P = T.proj;
   return P && P.label === S.label ? P : null;
 }
@@ -301,7 +340,7 @@ function leagueTile(S) {
     const c = S.clubs.find(c => c.uid === t.uid), x = c?.vals.xgd, q = pm[t.uid], n = P ? P.clubs.length : 0;
     return `<tr class="${t.me ? "me" : ""}"${S.split && i > 0 && t.grp !== S.table[i - 1].grp ? ' style="border-top:2px solid var(--fg, currentColor)"' : ""}><td>${i + 1}</td><td class="l">${esc(t.name)}</td><td>${t.p}</td><td>${t.w}</td><td>${t.d}</td><td>${t.l}</td><td>${t.gf}</td><td>${t.ga}</td><td>${t.gf - t.ga >= 0 ? "+" : ""}${t.gf - t.ga}</td><td><b>${t.pts}</b></td><td>${x == null ? "–" : (x >= 0 ? "+" : "") + x.toFixed(2)}</td>${c ? `<td>${c.tot.xpts.toFixed(1)}</td><td><span class="z ${zc((c.tot.pts - c.tot.xpts) / 3)}"${c.n < t.p ? ` title="over ${c.n} of ${t.p} matches (the rest have no stats)"` : ""}>${sg(c.tot.pts - c.tot.xpts, 1)}</span></td>` : "<td>–</td><td>–</td>"}${P ? (q ? `<td data-sort="${q.mean}"><b>${q.mean.toFixed(1)}</b></td>${top6 ? pcell(pc(q.champ), "") : ""}${pcell(eu ? pc(q.europe) : pc(sum(q, 0, 3)), "")}${pcell(pc(sum(q, n - 2, n)), "")}` : `<td>–</td>${top6 ? "<td>–</td>" : ""}<td>–</td><td>–</td>`) : ""}</tr>`; }).join("");
   const tab = `<table><thead><tr><th>#</th><th class="l">Club</th><th>P</th><th>W</th><th>D</th><th>L</th><th>GF</th><th>GA</th><th>GD</th><th>Pts</th><th title="xG difference per match">xGD</th><th title="expected points: each match replayed from both teams' xG (Poisson), over the matches with stats">xPts</th><th title="points minus xPts over the matches with stats: positive = more points than the chances deserved">Pts−xPts</th>${P ? `<th title="mean final points over the simulated rest of the season">Proj pts</th>${top6 ? `<th title="chance of finishing the regular season in the top ${P.split.groups[0]}, the championship group">Top ${P.split.groups[0]}</th>` : ""}${eu ? `<th title="chance of a European place: finishing in the top ${P.playoff.direct} (direct places) or winning the one-match European playoff. The cup winner's place is not modelled.">Europe</th>` : `<th title="chance of finishing in the top 3 (stands in for the European places)">Top 3</th>`}<th title="chance of finishing in the bottom 2 (${eu ? "relegated" : "stands in for relegation"})">Bottom 2</th>` : ""}</tr></thead><tbody>${body}</tbody></table>`;
-  return `<div class="tile"><div class="ttitle">Table · ${esc(S.label)}</div>${S.split ? `<div class="sub">Shown by group, as after the split: the top ${S.split.groups[0]} (title group) first, then the other ${S.split.groups[1]}; points carried over from the ${S.split.after} regular rounds.</div>` : ""}${tab}${S.playoff ? `<div class="sub" style="margin-top:6px"><b>${esc(S.playoff.line)}</b></div>` : ""}${S.outcome ? `<div class="sub" style="margin-top:4px">${esc(S.label)} is over. ${esc(S.outcome)}</div>` : ""}${P ? projDetails(P) : ""}</div>`;
+  return `<div class="tile"><div class="ttitle">Table · ${esc(S.label)}</div>${S.X && !S.X.nPlayed ? `<div class="sub">No match played yet: every club on 0, listed by projected final place. Proj pts and the columns after it are the projection.</div>` : ""}${S.split ? `<div class="sub">Shown by group, as after the split: the top ${S.split.groups[0]} (title group) first, then the other ${S.split.groups[1]}; points carried over from the ${S.split.after} regular rounds.</div>` : ""}${tab}${S.playoff ? `<div class="sub" style="margin-top:6px"><b>${esc(S.playoff.line)}</b></div>` : ""}${S.outcome ? `<div class="sub" style="margin-top:4px">${esc(S.label)} is over. ${esc(S.outcome)}</div>` : ""}${P ? projDetails(P) : ""}</div>`;
 }
 function projDetails(P) {
   const N = P.clubs.length, nm = esc(T.managed);
@@ -443,6 +482,7 @@ document.addEventListener("keydown", e => {
 });
 help.addEventListener("click", e => { if (e.target === help) help.classList.remove("show"); });
 document.getElementById("helphint").addEventListener("click", e => { e.preventDefault(); help.classList.add("show"); });
+if (T && T.seasons && newSeason()) season = -1;
 render();
 </script>
 __SORT__</body>
