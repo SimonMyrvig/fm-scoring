@@ -73,6 +73,7 @@ __THEME__
   #detail table.win tr.unseen td:first-child { color: var(--dim); }
   #detailbody.start table.win td.start { box-shadow: inset 0 0 0 2px var(--orange); }
   #detail .st { color: var(--orange); }
+  #detail details.winlvl { margin-top: 14px; } #detail details.winlvl > summary { cursor: pointer; margin: 0 0 8px; }
   #detailbody:not(.start) .st { display: none; }
   #detail table.win td.wt { color: var(--fg); }
   #detail table.win tr.total td { border-top: 1px solid var(--line); font-weight: 700; }
@@ -87,7 +88,8 @@ __THEME__
   #help td:first-child { color: var(--cyan); }
   #help b { color: var(--fg); font-weight: normal; }
   #help .sub { white-space: normal; padding-top: 10px; }
-  .helphint { color: var(--dim); text-decoration: none; white-space: nowrap; }
+  .helphint { color: var(--dim); text-decoration: none; white-space: nowrap; border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; font-size: 12px; }
+  .helphint:hover { border-color: var(--fg); }
   .helphint b { color: var(--fg); font-weight: normal; }
   .tiles td.wrap { white-space: normal; }
   /* Tiles that sit side by side (not the full-width .xi ones): tighter cells, and the name column and header labels may wrap, so two fit across a laptop screen. Numbers stay on one line. */
@@ -173,7 +175,7 @@ __THEME__
   <span id="count"></span>
   <span id="pin" title="the player pinned for comparison (d on a row moves the pin; enter on another player compares). click to unpin"></span>
   <span id="batch" title="b: older batch · B: newer"></span>
-  <a class="helphint" href="#" id="helphint"><b>?</b> keyboard shortcuts</a>
+  <a class="helphint" href="#" id="helphint" title="keyboard shortcuts (?)" aria-label="keyboard shortcuts"><b>?</b></a>
 </div>
 <div id="hint"><span>Click a column to sort · Enter or double-click a player for history · <b>?</b> for all keys</span><button id="hintx" aria-label="dismiss hint">got it</button></div>
 <div id="above"></div>
@@ -203,7 +205,8 @@ __THEME__
     <tr><td><b>m</b> <b>h</b> <b>a</b> <b>e</b> <b>l</b></td><td>players page from the save (your own players are on the squad page): maybe, i.e. likely persuadable (≥ 70%) · home: clubs in your club's nation (and its free agents) · free agents only (off at first) · <b>e</b>xpiring: contract ends within 12 months of the game date (off at first; or filter <b>contract&lt;=6</b>, in months left; also <b>ca</b> <b>pa</b> <b>potgap</b>) · divisions below yours. Targets page: <b>a</b> shows only free agents as XI signings, <b>e</b> only free agents and contracts ending within 6 months (pre-contract)</td></tr>
     <tr><td><b>w</b></td><td>targets page: value for money. Ranks every signings group by <b>gain per 1M</b> of two-year cost (fee, none for free agents and pre-contracts, plus two years of the wage he'd ask, the larger of his wage and the estimate; cost floor 50K) instead of by gain. Remembered between visits. The <b>2y cost</b> and <b>Gain/M</b> columns are always shown and sort by click</td></tr>
     <tr><td><b>t</b></td><td>squad page: show the whole squad, then one team at a time (First team, the youth sides, out on loan); or click a team above the table</td></tr>
-    <tr><td><b>v</b></td><td>players page: show all columns (Left, the score at each position, GKpts, Pot gap) or just the main ones; the filter box finds hidden columns too (e.g. <b>pot gap&gt;=20</b>, <b>cb&gt;=12</b>; the positions are <b>gk fb wb cb dm cm w am st</b>)</td></tr>
+    <tr><td><b>v</b></td><td>players and squad pages: show all columns (players: %win, vs Age, Left, the score at each position, GKpts, Pot gap, and Maybe where its model isn't fitted; squad: Value, Left, the score at each position, %win, GKpts) or just the main ones; the filter box finds hidden columns too (e.g. <b>pot gap&gt;=20</b>, <b>cb&gt;=12</b>; the positions are <b>gk fb wb cb dm cm w am st</b>)</td></tr>
+    <tr><td>Gain</td><td>players page, with a best XI: his Score at the position he can play where he beats your weakest XI starter by most (his score there, with position familiarity, minus that starter's score at it: position scores only, no slot roles). The page opens sorted on it. <b>Maybe</b>: the chance he'd consider joining you; a player on loan is judged by his parent club</td></tr>
     <tr><td><b>o</b></td><td>positions: a little pitch of all 15 of FM's positions; click one for natural (rating 18+), again for accomplished (13+), again for off. Players must cover every position set; a <b>Pos</b> column shows their naturals (green) and accomplished positions, 13–17 (light green). on the pitch, <b>← ↑ ↓ →</b> move and <b>enter</b> clicks. <b>x</b> (or the <b>clear</b> link) clears, <b>esc</b> closes. From the save (import)</td></tr>
     <tr><td>familiarity</td><td>FM's position ratings (1–20) in the FM positions a score needs, and their neighbours one band lower (FB / WB = DL, DR, WBL, WBR; CB = DC, SW; DM = DM, + MC; CM = MC, + DM, AMC; W = ML, MR, AML, AMR; AM = AMC, + MC; ST = ST, + AMC). Natural (18+) or accomplished (13+): no mark, full score. <span style="box-shadow: inset 0 -2px 0 var(--yellow)">Yellow underline</span>: competent (10–12), ×0.97 for Best. <span style="box-shadow: inset 0 -2px 0 var(--orange)">Orange underline</span>: unconvincing (5–9), can be trained there, ×0.93. <b>Faded</b>: awkward or worse, can't play it. Cells show the raw score; <b>Best</b>, the score and vs Age take the highest score × that factor among the positions he can play (all of them, unfactored, when he can play none). The XI, youth pathway and signings use the same rule on each slot's FM positions, tagging picks below accomplished <span class="trn fy">trainable</span>. From the save (import)</td></tr>
     <tr><td><b>b</b> / <b>B</b></td><td>latest pages: the previous / next of the last few batches (or click the batch name)</td></tr>
@@ -236,10 +239,11 @@ const FMT = {
   win: v => Math.abs(v) < 0.05 ? "0.0" : (v > 0 ? "+" : "−") + Math.abs(v).toFixed(1),  // %win: win-rate points vs an all-12 team
   pts: v => Math.abs(v) < 0.05 ? "0.0" : (v > 0 ? "+" : "−") + Math.abs(v).toFixed(1),  // keeper pts: league points a season vs a level-12 keeper
   gap: v => v < 0.05 ? "0.0" : "+" + v.toFixed(1),  // staff: best score minus the score in his current job (red = far better elsewhere: RANGE.gap runs 3 → 0)
+  gain: v => Math.abs(v) < 0.05 ? "0.0" : (v > 0 ? "+" : "−") + Math.abs(v).toFixed(1),  // the Gain column (players page): score minus your weakest starter's
   score: v => v.toFixed(1),  // the Score column (the best position's score): not "f1", which marks the per-position columns
 };
 // Colour bands: value range mapped to red → green in five steps (t0–t4)
-const RANGE = { gap: [3, 0], delta: [-1, 1], f1: [6, 13], f2: [6.5, 7.1], pct: [0.6, 1.0], attr: [5, 15], win: [-90, -10], pts: [-4, 5], score: [6, 13] };  // f2: average match rating
+const RANGE = { gap: [3, 0], delta: [-1, 1], f1: [6, 13], f2: [6.5, 7.1], pct: [0.6, 1.0], attr: [5, 15], win: [-90, -10], pts: [-4, 5], score: [6, 13], gain: [-3, 0.5] };  // f2: average match rating
 const COLS = __COLS__;
 const WEIGHTS = __WEIGHTS__;  // { position or staff role: { attribute: weight } }
 const WIN = __WIN__;  // { attribute: %win at levels 1–18 }, biggest effect first
@@ -365,19 +369,36 @@ class WorldRow {
     this.clubRep = clubRep ?? null;
     this.uid = uid; this.name = name; this.pos = pos; this.loan = loanFrom ? "in" : null; this.loanFrom = typeof loanFrom === "string" ? loanFrom : null;
     this.club = club; this.div = div; this.nat = nat; this.age = age; this.foot = foot; this.wage = wage; this.value = value; this.valueLo = value; this.rep = rep;
+    this.maybe = pers == null ? null : Math.round(pers * 100); this.maybeSort = club === "Free agent" ? 101 : this.maybe;  // the Maybe column: percent; free agents sort above everyone
     this.keeper = keeper; this.minutes = minutes; this.rating = rating; this.s = s; this.pers = pers; this.left = foot == null ? null : foot >= 12 ? "yes" : "no";
     this.cdays = cdays ?? null; this.contract = cdays == null ? null : Math.round(cdays / 30.4375 * 10) / 10;  // days / months from the game date to the contract's end
     this.ca = ca ?? null; this.pa = pa ?? null; this.potGap = ca != null && pa != null ? pa - ca : null;
     this.sc = null;
   }
 }
-const ensure = r => {  // score a world row (once): r.sc = { positions, best, score, vsAge, win, pts, posText, posHtml }
+// Gain (players page, with a best XI): his Score at the position he can play where he beats your weakest XI starter by most (WORLD.bars: score.py xi_bars,
+// the starter's plain position score), his score there including position familiarity. null: no XI, or no scored position that has a slot in the XI
+const gainOf = (r, o) => {
+  const bars = WORLD.bars;
+  if (!bars) return null;
+  let g = null;
+  for (const k of r.keeper ? SCORE.gk : SCORE.outfield) {
+    if (bars[k] == null || o[k] == null) continue;
+    const f = r.keeper ? 1 : famFactor(posBand(k, r.pos));
+    if (f == null) continue;
+    const x = o[k] * f - bars[k];
+    if (g == null || x > g) g = x;
+  }
+  return g;
+};
+const ensure = r => {  // score a world row (once): r.sc = { positions, best, score, vsAge, win, pts, gain, posText, posHtml }
   if (r.sc) return r;
   r.sc = scoreString(r.s, r.keeper, r.age, r.pos);
+  r.sc.gain = gainOf(r, r.sc);
   if (r.pos) posInfo(r, r.sc);
   return r;
 };
-if (WORLD) for (const k of [...POSITIONS, "best", "bestOff", "score", "vsAge", "win", "pts", "posText", "posHtml"])
+if (WORLD) for (const k of [...POSITIONS, "best", "bestOff", "score", "vsAge", "win", "pts", "gain", "posText", "posHtml"])
   Object.defineProperty(WorldRow.prototype, k, { configurable: true, get() { return (this.sc || ensure(this).sc)[k]; } });
 const ROWS = !WORLD ? DATA : WORLD.rows.map(([uid, name, ci, di, nat, age, foot, wage, value, rep, keeper, minutes, rating, s, pers, pos, loanFrom, cdays, ca, pa, clubRep]) =>
   new WorldRow(uid, name, pos, loanFrom, WORLD.clubs[ci] || "Free agent", WORLD.divs[di] || null, nat, age, foot, wage, value, rep, !!keeper, minutes, rating, s, pers == null ? null : pers / 100, cdays, ca, pa, clubRep));
@@ -395,10 +416,11 @@ const tierOf = d => { const m = /^[A-Z]{3}(\d+)/.exec(d || ""); return m ? +m[1]
 const MY_TIER = WORLD && tierOf(WORLD.myDiv);
 const PERSUADABLE = 0.7;  // the maybe toggle: Pers at least this (score.py persuadable(): the model)
 const YOUNG_PA_ABOVE = 15, YOUNG_CA_BELOW = 30;  // good enough, 21 and under: PA at least this far above the weakest starter's CA, and CA no further below it
-const UNKNOWN_CLUB_RATIO = 0.7;  // maybe, unknown chance: the player's club reputation at most this × yours (a clearly smaller club)
+const UNKNOWN_CLUB_RATIO = 0.7;  // maybe, unknown chance: the player's club reputation at most this × yours (a clearly smaller club)...
+const UNKNOWN_CLUB_MIN_RATIO = 0.25;  // ...and at least this × yours: academy, college and amateur sides (reputation ~1) aren't a realistic step to you
 const TOGGLES = !WORLD ? [] : [
-  { key: "pers", hint: "m", label: "<u>m</u>aybe", title: `maybe: likely to consider joining you (≥ 70% chance of considering a transfer to ${WORLD.managed}; where the chance is unknown (clubs abroad) only players at a club clearly smaller than yours (≤ 70% of its reputation); free agents: reputation up to 1.2× the club's; model fitted on English and Scottish clubs: an estimate elsewhere)`,
-    test: r => r.pers != null ? r.pers >= PERSUADABLE : WORLD.myRep == null || (r.club === "Free agent" ? r.rep <= WORLD.cap : r.clubRep == null || r.clubRep <= UNKNOWN_CLUB_RATIO * WORLD.myRep) },
+  { key: "pers", hint: "m", label: "<u>m</u>aybe", title: `maybe: likely to consider joining you (≥ 70% chance of considering a transfer to ${WORLD.managed}; where the chance is unknown (clubs abroad) only players at a club clearly smaller than yours (between 25% and 70% of its reputation: not academy or amateur sides); free agents: reputation up to 1.2× the club's; model fitted on English and Scottish clubs: an estimate elsewhere)`,
+    test: r => r.pers != null ? r.pers >= PERSUADABLE : WORLD.myRep == null || (r.club === "Free agent" ? r.rep <= WORLD.cap : r.clubRep == null || (r.clubRep <= UNKNOWN_CLUB_RATIO * WORLD.myRep && r.clubRep >= UNKNOWN_CLUB_MIN_RATIO * WORLD.myRep)) },
   // good enough: over 21 must at least match the weakest starter's CA; 21 and under need the potential to clear it comfortably
   ...(WORLD.bar == null ? [] : [{ key: "good", hint: "g", label: "<u>g</u>ood enough", title: `good enough: CA at least your weakest starter's, or (21 and under) PA ${YOUNG_PA_ABOVE}+ above it and CA within ${YOUNG_CA_BELOW} of it`,
     test: r => r.ca == null || (r.age <= 21 ? r.pa != null && r.pa >= WORLD.bar + YOUNG_PA_ABOVE && r.ca >= WORLD.bar - YOUNG_CA_BELOW : r.ca >= WORLD.bar) }]),
@@ -425,14 +447,14 @@ try {
   const s = JSON.parse(localStorage.getItem(STORE) || "{}");
   if (s.sortKey && COLS.some(c => c.key === s.sortKey)) ({ sortKey, dir } = s);
   input.value = s.q || "";
-  if (s.toggles && s.tv === 4) toggles = { ...toggles, ...s.toggles };
+  if (s.toggles && s.tv === 5) toggles = { ...toggles, ...s.toggles };
   if (HAS_POS && s.posSel) posSel = s.posSel;
   if (s.allCols) allCols = true;
   if (TEAMS.some(t => t.slot === s.team)) teamSel = s.team;
 } catch (e) {}
 setVis();
 function save() {
-  try { localStorage.setItem(STORE, JSON.stringify({ sortKey: sortKey === POS_COL.key ? null : sortKey, dir, q: input.value, toggles, tv: 4, posSel, allCols, team: teamSel })); } catch (e) {}
+  try { localStorage.setItem(STORE, JSON.stringify({ sortKey: sortKey === POS_COL.key ? null : sortKey, dir, q: input.value, toggles, tv: 5, posSel, allCols, team: teamSel })); } catch (e) {}
 }
 
 function tier(v, [lo, hi]) {
@@ -495,7 +517,8 @@ function refresh() {
   if (need.length && ci < 0) { COLS.splice(1, 0, POS_COL); setVis(); if (cur.c >= 1) cur.c++; }
   if (!need.length && ci >= 0) { COLS.splice(ci, 1); setVis(); if (cur.c >= ci) cur.c = Math.max(0, cur.c - 1); if (sortKey === POS_COL.key) sortKey = DEFAULT_SORT; }
   const rows = base.filter(r => need.every(([c, lo]) => posRating(r, c) >= lo) && tests.every(t => t(r)));
-  const keys = rows.map(r => r[sortKey]);  // read each row's key once (a world row scores on its first read)
+  const sk = (COLS.find(c => c.key === sortKey) || {}).sortKey || sortKey;
+  const keys = rows.map(r => r[sk]);  // read each row's key once (a world row scores on its first read)
   view = Array.from(rows.keys()).sort((i, j) => {
     const x = keys[i], y = keys[j];
     if (x == null || y == null) return (x == null) - (y == null);  // blanks always last
@@ -521,7 +544,7 @@ function render(again = true) {
   tg.innerHTML = (!TEAMS.length ? "" : pill(teamSel === null, 'data-team="all"', `All ${n(ROWS.length)}`, `every player at the club (key t cycles the teams)`)
     + TEAMS.map(t => pill(teamSel === t.slot, `data-team="${t.slot}"`, `${esc(t.label)} ${n(t.n)}`, `${t.title} (key t cycles the teams)`)).join(""))
     + TOGGLES.map(t => `<button data-t="${t.key}" class="${toggles[t.key] ? "on" : ""}" aria-pressed="${!!toggles[t.key]}" title="${t.title} (key ${t.hint})">${t.label}</button>`).join("")
-    + (HAS_MORE ? `<button data-t="allcols" class="${allCols ? "on" : ""}" aria-pressed="${allCols}" title="show every column: Left, the score at each position, GKpts, Pot gap (key v)">all columns (<u>v</u>)</button>` : "");
+    + (HAS_MORE ? `<button data-t="allcols" class="${allCols ? "on" : ""}" aria-pressed="${allCols}" title="show every column: ${PAGE === "squad" ? "Value, Left, the score at each position, %win, GKpts" : "%win, vs Age, Left, the score at each position, GKpts, Pot gap"} (key v)">all columns (<u>v</u>)</button>` : "");
   renderPos();
   if (BATCHES.length) {
     const el = document.getElementById("batch");
@@ -533,15 +556,18 @@ function render(again = true) {
     `<th data-key="${c.key}" class="${c.num ? "num" : ""} ${c.key === sortKey ? "sorted " + (dir > 0 ? "asc" : "desc") : ""} ${ci === cur.c ? "curcol" : ""}"${c.title ? ` title="${esc(c.title)}"` : ""}${c.key === sortKey ? ` aria-sort="${dir > 0 ? "ascending" : "descending"}"` : ""}>${c.label}</th>`).join("");
   document.getElementById("body").innerHTML = !shown.length ? `<tr id="loading"><td colspan="${VIS.length}">No rows match${input.value ? " this filter" : ""}.</td></tr>` : shown.map((r, i) => { const ri = pageStart + i; return `<tr class="${ri === cur.r ? "currow" : ""}">` + VIS.map((c, ci) => {
     const v = r[c.key], at = ri === cur.r && ci === cur.c ? " cur" : "";
+    if (c.fmt === "maybe") return r.club === "Free agent" ? `<td class="num t4${at}" title="a free agent: no club to persuade">free</td>`
+      : v == null ? `<td class="num dim${at}" title="unknown: no club reputation, or the club's nation is outside the model">–</td>`
+      : `<td class="num ${v >= 70 ? "t4" : v >= 30 ? "t2" : "t0"}${at}" title="${esc(c.title)}">${v}%</td>`;
     if (v == null) return `<td class="${c.num ? "num " : ""}dim${at}">–</td>`;
     if (c.fmt === "money") return `<td class="num${at}">${FMT.wage(v)}</td>`;
     if (c.fmt === "range") return `<td class="num${at}">${r.valueLo === v ? FMT.value(v) : FMT.value(r.valueLo) + "–" + FMT.value(v)}</td>`;
     if (c.fmt === "cdate") return `<td class="num ${v <= 6 ? "t0" : v <= 12 ? "t2" : ""}${at}" title="${esc(r.cend || cdateFull(r.cdays))}: ${v} months left">${r.cend ? MONTHS[+r.cend.slice(5, 7) - 1] + " " + r.cend.slice(2, 4) : cdateShort(r.cdays)}</td>`;
     if (c.fmt === "yesno") return `<td class="${v === "yes" ? "t4" : "dim"}${at}">${v}</td>`;
     if (c.fmt === "f1" && r.pos) { const fc = famCell(c.key, r.pos); if (fc) return `<td class="num ${tier(v, RANGE.f1)}${fc[0]}${at}" title="${fc[1]}">${FMT.f1(v)}</td>`; }
-    if (c.fmt) return `<td class="num ${tier(v, RANGE[c.fmt])}${at}">${FMT[c.fmt](v)}</td>`;
+    if (c.fmt) return `<td class="num ${c.dimUnder && (r[c.dimUnder[0]] ?? 0) < c.dimUnder[1] ? "dim" : tier(v, RANGE[c.fmt])}${at}">${FMT[c.fmt](v)}</td>`;  // dimUnder: [minutes key, minutes]: too few to trust
     if (c.key === "posText") return `<td class="${at}">${r.posHtml}</td>`;
-    if (c.key === "name") return `<td class="${at}">${v}${r.team ? `<span class="team">${esc(r.team)}</span>` : ""}${r.loan ? `<span class="loan ${r.loan}"${r.loanFrom ? ` title="on loan from ${esc(r.loanFrom)}"` : ""}>${loanLabel(r)}</span>` : ""}</td>`;
+    if (c.key === "name") return `<td class="${at}">${v}${r.warn ? warnTags(r) : ""}${r.team ? `<span class="team">${esc(r.team)}</span>` : ""}${r.loan ? `<span class="loan ${r.loan}"${r.loanFrom ? ` title="on loan from ${esc(r.loanFrom)}"` : ""}>${loanLabel(r)}</span>` : ""}</td>`;
     return `<td class="${c.num ? "num" : "text"}${at}">${v}</td>`;
   }).join("") + "</tr>"; }).join("");
   const mainEl = document.getElementById("main");
@@ -634,7 +660,7 @@ document.addEventListener("keydown", e => {
   }
   if (detail.classList.contains("show")) {
     if (e.key === "Escape" || e.key === "Enter") { detail.classList.remove("show"); e.preventDefault(); }
-    else if (e.key === "s") showStart = document.getElementById("detailbody").classList.toggle("start");
+    else if (e.key === "s") { showStart = document.getElementById("detailbody").classList.toggle("start"); if (showStart) document.querySelectorAll("#detail details.winlvl").forEach(d => { d.open = true; }); }
     else if (e.key === "f" && SIMILAR_ON) toggleSimilar();
     else if (e.key === "d" && !STAFF_PAGE && detailRow) {  // comparison <-> this player alone; with nothing pinned, pin him
       if (pin && !samePlayer(pin, detailRow)) detailRow.comparing ? showDetail(detailRow) : showCompare(detailRow);
@@ -779,9 +805,10 @@ function abilSection(r) {
   if (!s.length) return "";
   const first = s[0], last = s[s.length - 1], f = v => v ?? "–";
   const from = (i) => first !== last && first[i] != null && last[i] != null && first[i] !== last[i] ? ` <span class="${last[i] > first[i] ? "t4" : "t0"}">(from ${first[i]})</span>` : "";
-  return `<div class="ttitle">Ability <span class="sub">· CA ${f(last[1])}${from(1)} · PA ${f(last[2])}${from(2)}${s.length === 1 ? " · one import so far: the line appears once the save has been imported on another game date" : ""}</span></div>` +
-    abilChart([{ name: r.name, tag: "CA", color: "var(--cyan)", pts: s.filter(x => x[1] != null).map(x => [x[0], x[1]]) },
-               { name: r.name, tag: "PA", color: "var(--purple)", dash: true, pts: s.filter(x => x[2] != null).map(x => [x[0], x[2]]) }]);
+  const still = s.length > 1 && s.every(x => x[1] === first[1] && x[2] === first[2]);  // neither CA nor PA ever moved: the title says it all, no chart
+  return `<div class="ttitle">Ability <span class="sub">· CA ${f(last[1])}${from(1)} · PA ${f(last[2])}${from(2)}${still ? ` · unchanged since ${first[0]}` : ""}${s.length === 1 ? " · one import so far: the line appears once the save has been imported on another game date" : ""}</span></div>` +
+    (still ? "" : abilChart([{ name: r.name, tag: "CA", color: "var(--cyan)", pts: s.filter(x => x[1] != null).map(x => [x[0], x[1]]) },
+               { name: r.name, tag: "PA", color: "var(--purple)", dash: true, pts: s.filter(x => x[2] != null).map(x => [x[0], x[2]]) }]));
 }
 
 // Season stats (score.py player_stats): [year, club, apps, rating, *STATSDATA.cols] per season, newest first. null: this save has no match data;
@@ -944,9 +971,13 @@ function showDetail(r) {
   const pos = COLS.filter(c => c.fmt === "f1" && H.some(h => h[c.key] != null)).map(c => c.key);
   const chg = (v, p) => p == null || Math.abs(v - p) < 0.05 ? "" :
     `<span class="chg ${v > p ? "t4" : "t0"}">${FMT.delta(v - p)}</span>`;
-  const scoreRows = H.map((h, i) => {
-    const p = H[i - 1];
-    return `<tr><td>${h.date}</td><td class="text">${h.club}</td><td class="num">${h.age ?? "–"}</td>` +
+  // Runs of snapshots that show the same numbers (the history keeps one whenever anything changed, ability and hidden attributes included) collapse into one row
+  const sameRow = (a, b) => a.club === b.club && a.age === b.age && a.best === b.best && a.win === b.win && a.pts === b.pts && a.vsAge === b.vsAge && pos.every(k => a[k] === b[k]);
+  const runs = [];
+  for (const h of H) { const run = runs[runs.length - 1]; if (run && sameRow(run.h, h)) run.to = h.date; else runs.push({ h, from: h.date, to: h.date, n: 1 }); }
+  const scoreRows = runs.map((run, i) => {
+    const h = run.h, p = runs[i - 1]?.h;
+    return `<tr><td>${run.from === run.to ? run.from : `${run.from} → ${run.to} <span class="sub">no change</span>`}</td><td class="text">${h.club}</td><td class="num">${h.age ?? "–"}</td>` +
       pos.map(k => h[k] == null ? `<td class="num dim">–</td>` :  // e.g. seen before the views showed every attribute the position needs
         `<td class="num ${tier(h[k], RANGE.f1)}${(fc => fc ? fc[0] + "\" title=\"" + fc[1] : "")(famCell(k, r.pos))}">${FMT.f1(h[k])}${chg(h[k], p?.[k])}</td>`).join("") +
       (!win ? "" : h.win == null ? `<td class="num dim">–</td>` : `<td class="num ${tier(h.win, RANGE.win)}">${FMT.win(h.win)}${chg(h.win, p?.win)}</td>`) +
@@ -974,12 +1005,13 @@ function showDetail(r) {
     ${H.length === 1 ? `<div class="sub">Only one observation so far (${last.date}); changes appear once there's a later game date (screenshots or an import).</div>` : ""}
     <table><thead><tr><th>Date</th><th>Club</th><th class="num">Age</th>${pos.map(k => `<th class="num">${k}</th>`).join("")}${win ? `<th class="num">%win</th>` : ""}${pts ? `<th class="num">GKpts</th>` : ""}<th>Best</th>${vs ? `<th class="num">vs Age</th>` : ""}</tr></thead>
       <tbody>${scoreRows}</tbody></table>
-    ${r.uid != null ? abilSection(r) + statsSection(r, r.keeper ?? pts) + similarSection(r) : ""}
     <div class="ttitle">Attributes</div>
     <table><thead>${wpos.length ? `<tr><th></th><th class="group wt${gr ? " nb" : ""}">weight</th>${gr ? `<th class="group wt">growth</th>` : ""}<th class="group" colspan="${AH.length}">value</th></tr>` : ""}
       <tr><th class="ago"></th>${wpos.map(() => `<th class="wt ago${gr ? " nb" : ""}"></th>`).join("")}${gr ? `<th class="wt ago"></th>` : ""}${AH.map(h => `<th class="num ago">${yearsAgo(h.date)}</th>`).join("")}</tr>
       <tr><th></th>${wpos.map(k => `<th class="num wt${gr ? " nb" : ""}">${k}</th>`).join("")}${gr ? `<th class="num wt">${yearsAgo(H[0].date)}</th>` : ""}${AH.map(h => `<th class="num">${h.date}</th>`).join("")}</tr></thead>
-      <tbody>${attrRows}</tbody></table>${winBreakdown(r, last, "win")}${winBreakdown(r, last, "pts")}`;
+      <tbody>${attrRows}</tbody></table>
+    ${r.uid != null ? abilSection(r) + statsSection(r, r.keeper ?? pts) + similarSection(r) : ""}
+    ${winBreakdown(r, last, "win")}${winBreakdown(r, last, "pts")}`;
   document.getElementById("detailbody").classList.toggle("wide", r.win != null || r.pts != null);
   document.getElementById("detailbody").classList.toggle("start", showStart);
   document.getElementById("detailbody").classList.toggle("nosim", !similarOpen);
@@ -1005,11 +1037,11 @@ function winBreakdown(r, last, key) {
       vals.map((v, i) => `<td class="num${i + 1 === at ? " lvl" + (seen ? "" : " as12") : ""}${i + 1 === st ? " start" : ""}"${shade(v)}>${pct(v)}</td>`).join("") + "</tr>";
   }).join("");
   const ago = from && yearsAgo(from.date);
-  return `<div class="ttitle">${key === "pts" ? "GKpts" : "%win"} ${FMT[key](r[key])}${from ? ` <span class="st">· start ${FMT[key](from[key])}${ago ? `, ${ago} ago` : ""}</span>
-    <span class="sub">· <b>s</b> start</span>` : ""}</div>
+  return `<details class="winlvl"><summary class="ttitle">${key === "pts" ? "GKpts" : "%win"} ${FMT[key](r[key])} <span class="sub">· by attribute and level</span>${from ? ` <span class="st">· start ${FMT[key](from[key])}${ago ? `, ${ago} ago` : ""}</span>
+    <span class="sub">· <b>s</b> start</span>` : ""}</summary>
     <table class="win"><thead><tr><th>Attribute</th>
       ${T[Object.keys(T)[0]].map((_, i) => `<th class="num">${i + 1}</th>`).join("")}</tr></thead>
-      <tbody>${rows}</tbody></table>`;
+      <tbody>${rows}</tbody></table></details>`;
 }
 
 // Tile pages: DATA is a list of tiles and section headings (xi_page(), development_page(), filters() and staff_filters() in score.py); staff values come with FM's words as labels.
@@ -1039,10 +1071,10 @@ TILE_RENDER.decline = f => !f.rows.length ? `<div class="tile xi" id="t-decline"
   <tbody>${f.rows.map(o => `<tr><td>${trendWho(o)}</td><td class="num">${o.age}</td><td>${esc(o.best ?? "–")}</td>${trendD(o.dca, 0)}${trendD(o.dscore, 1)}
     <td class="num">${o.value ? FMT.money(o.value) : "–"}</td>${contractCell(o)}<td class="${o.hint === "sell while value holds" ? "t1" : "dim"}">${esc(o.hint || "")}</td></tr>`).join("")}</tbody></table></div>`;
 TILE_RENDER.contracts = f => `<details class="tile xi collapse"><summary><span class="ttitle">${esc(f.pos)}</span> <span class="sub">· ${f.n} within 12 months${f.soon ? `, <span class="t0">${f.soon} within 6</span>` : ""}: ${esc([...f.rows].sort((a, b) => (a.where === "first team" ? 0 : 1) - (b.where === "first team" ? 0 : 1)).slice(0, 3).map(r => r.name).join(", "))}${f.n > 3 ? ` and ${f.n - 3} more` : ""}</span></summary>
-  <div class="sub">${esc(f.sub || "")}</div><table><thead><tr><th>Player</th><th class="num">Age</th><th class="num">CA</th><th class="num">PA</th><th>Best</th><th class="num">Ends</th><th class="num">Left</th><th>Where</th><th>Hint</th></tr></thead>
+  <div class="sub">${esc(f.sub || "")}</div><table><thead><tr><th>Player</th><th class="num">Age</th><th class="num">CA</th><th class="num">PA</th><th>Best</th><th class="num">Left</th><th>Where</th><th>Hint</th></tr></thead>
   <tbody>${f.rows.map(r => `<tr><td>${esc(r.name)}</td><td class="num">${r.age}</td><td class="num">${r.ca ?? "–"}</td><td class="num">${r.pa ?? "–"}</td>
-    <td>${esc(r.best || "")}${r.score != null ? ` <span class="sub">${r.score.toFixed(1)}</span>` : ""}</td><td class="num">${esc(r.end || "")}</td>
-    <td class="num ${r.months <= 6 ? "t0" : r.months <= 12 ? "t2" : ""}">${r.months.toFixed(1)} mo</td><td>${esc(r.where)}</td><td class="${/^renew if/.test(r.hint || "") ? "t2" : /^renew/.test(r.hint || "") ? "t4" : /^let go/.test(r.hint || "") ? "t1" : ""}">${esc(r.hint || "")}</td></tr>`).join("")}</tbody></table></details>`;
+    <td>${esc(r.best || "")}${r.score != null ? ` <span class="sub">${r.score.toFixed(1)}</span>` : ""}</td>
+    <td class="num ${r.months <= 6 ? "t0" : r.months <= 12 ? "t2" : ""}" title="contract ends ${esc(r.end || "")}">${r.months.toFixed(1)} mo</td><td>${esc(r.where)}</td><td class="${/^renew if/.test(r.hint || "") ? "t2" : /^renew/.test(r.hint || "") ? "t4" : /^let go/.test(r.hint || "") ? "t1" : ""}">${esc(r.hint || "")}</td></tr>`).join("")}</tbody></table></details>`;
 // Development page: players out on loan (loan_tiles() in score.py)
 const LOAN_CLASS = { "working": "t4", "few minutes": "t1", "check": "dim" };
 TILE_RENDER.loans = f => {

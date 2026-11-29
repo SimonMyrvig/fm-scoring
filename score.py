@@ -430,9 +430,31 @@ def player_cols(w, with_club, with_rating=None, with_ability=False):
                                                   "title": "league points a season a keeper like this adds against an average (level-12) keeper"}] if w.get("gk_pts") else []),  # keepers only
         {"key": "best", "label": "Best", "title": "the position where this player scores highest"},
         {"key": "vsAge", "label": "vs Age", "num": True, "fmt": "pct", "title": "best score against the benchmark for their age; 100% = on track for their age"},
-        *([{"key": "rating", "label": "Rating", "num": True, "fmt": "f2"},
+        *([{"key": "rating", "label": "Rating", "num": True, "fmt": "f2", "dimUnder": ["minutes", TACTICS_RELIABLE],
+            "title": f"average match rating this season; dim under {TACTICS_RELIABLE} minutes (too few to mean much)"},
            {"key": "minutes", "label": "Mins", "num": True}] if with_rating else []),
     ]
+
+
+STATUS_LABELS = {"star_player": "star", "important_player": "important", "first_choice_goalkeeper": "important",
+                 "regular_starter": "regular", **dict.fromkeys(["squad_player", "fringe_player", "impact_sub", "b_team_regular"], "squad"),
+                 **dict.fromkeys(["backup", "emergency_backup", "goalkeeper_emergency_backup", "cup_goalkeeper", "domestic_cup_goalkeeper"], "backup"),
+                 **dict.fromkeys(["breakthrough_prospect", "future_prospect", "youngster"], "prospect"), "surplus_to_requirements": "surplus"}
+STATUS_ORDER = ["star", "important", "regular", "squad", "backup", "prospect", "surplus"]  # the Status column sorts in this order, best first
+
+
+def squad_cols(w):
+    """The squad page's columns: the main ones in the order of a scout's read (who, age, role, best position and score, ability, minutes,
+    contract, wage, vs Age); the rest ("more": value, left foot, every position, %win, GKpts) show with all columns (v)."""
+    by = {c["key"]: c for c in player_cols(w, False, with_rating=True, with_ability=True)}
+    by["minutes"]["title"] = "minutes played this season, all competitive matches"
+    by["score"] = {"key": "score", "label": "Score", "num": True, "fmt": "score", "default": True,
+                   "title": "the best position's score (keepers: the goalkeeper score), on FM's 1-20 scale; the default sort"}
+    by["status"] = {"key": "status", "sortKey": "statusRank", "label": "Status", "title": "his squad status in the save: star, important, regular, squad, backup, prospect, surplus"}
+    by["value"] = {"key": "value", "label": "Value", "num": True, "fmt": "range"}
+    main = ["name", "age", "status", "best", "score", "ca", "pa", "minutes", "rating", "contract", "wage", "vsAge"]
+    more = [k for k in by if k not in main]
+    return [by[k] for k in main] + [{**by[k], "more": True} for k in more]
 
 
 def filters(squad, w):
@@ -725,6 +747,26 @@ def squad_bar(mine, xi=None):
     return cas[len(cas) // 2] if cas else None
 
 
+def xi_bars(mine, xi, w, attrs):
+    """{weights position: the weakest XI starter's plain position score} from the best XI tile (xi_page's first tile): the players page's
+    Gain is a player's Score at a position he can play minus this. The plain score (the position's weights, no slot roles), whatever the
+    slot asks of the starter, so it's comparable with the page's Score column. None without a best XI."""
+    tile = next((t for t in xi or [] if t.get("xi")), None)
+    if not tile:
+        return None
+    by_name = {r["name"]: r for r in mine}
+    gk_groups = {"GK": w["gk"]}
+    bars = {}
+    for slot in tile["slots"]:
+        r = by_name.get(slot["player"]["name"]) if slot.get("player") else None
+        if r is None:
+            continue
+        sc = weighted({k: INTS[r[k]] for k in attrs if r[k]}, gk_groups if slot["pos"] == "GK" else w["outfield"]).get(slot["pos"])
+        if sc is not None and (slot["pos"] not in bars or sc < bars[slot["pos"]]):
+            bars[slot["pos"]] = sc
+    return {k: round(v, 3) for k, v in bars.items()} or None
+
+
 def world_page(save_dir, w, managed, xi=None):
     """The players page from the latest world file: compact rows the page decodes and scores itself (those who could be
     targets: see WORLD_CA_MARGIN), and the reputation cap and division the page's toggles start from. None without a world file."""
@@ -739,8 +781,21 @@ def world_page(save_dir, w, managed, xi=None):
     my_rep = next((int(r["club_rep"]) for r in mine if r.get("club_rep")), None)
     my_div = max({r["div"] for r in mine}, key=[r["div"] for r in mine].count) if mine else ""
     home = home_nations(my_div)
-    pers = lambda r: None if (p := persuadable(r, my_rep, home)) is None else round(p * 100)
+    parents = {}  # club -> (its reputation, its division): a player out on loan is judged by his parent club, not the club he's at
+    for r in rows:
+        if r["club"] and r.get("club_rep") and r["club"] not in parents:
+            parents[r["club"]] = (r["club_rep"], r["div"])
+
+    def parent_view(r):  # the row as the parent club sees it (loan_from's reputation and division), when he's on loan from a club we know
+        if r.get("loan") and r.get("loan_from") in parents:
+            rep_, div_ = parents[r["loan_from"]]
+            return {**r, "club": r["loan_from"], "club_rep": rep_, "div": div_}
+        return r
+
+    pers = lambda r: None if (p := persuadable(parent_view(r), my_rep, home)) is None else round(p * 100)
     bar = squad_bar(mine, xi)
+    bars = xi_bars(mine, xi, w, attrs)
+    covered = my_div[:3] in ("ENG", "SCO", "")  # the persuadable model was fitted on English and Scottish clubs
 
     def keep(r):  # could he be a target? (no bar or no CA: yes)
         if bar is None or not r.get("ca"):
@@ -758,10 +813,10 @@ def world_page(save_dir, w, managed, xi=None):
             int(r["minutes"]) if r["minutes"] else None, float(r["rating"]) if r["rating"] else None, s, pers(r),
             r.get("positions") or None, (r.get("loan_from") or 1) if r.get("loan") else None,  # on loan: from this club (1: not known)
            days_left(r, game), int(r["ca"]) if r.get("ca") else None, int(r["pa"]) if r.get("pa") else None,
-            int(r["club_rep"]) if r.get("club_rep") else None]  # contract: days from the game date; last: the player's club's reputation
+            int(parent_view(r)["club_rep"]) if parent_view(r).get("club_rep") else None]  # contract: days from the game date; last: the player's club's reputation (his parent club's on loan)
            for r, s in zip(rows, strings) if r["club"] != managed and keep(r)]  # your own players: the squad page
     data = {"world": True, "total": len(rows), "bar": bar,"date": files[-1].name[:10], "attrs": attrs, "clubs": list(clubs), "divs": list(divs), "rows": out,
-            "cap": PERSUADE_CAP * my_rep if my_rep else None, "myRep": my_rep, "myDiv": my_div, "myNat": my_div[:3] or "ENG", "managed": managed,
+            "cap": PERSUADE_CAP * my_rep if my_rep else None, "bars": bars, "myRep": my_rep, "myDiv": my_div, "myNat": my_div[:3] or "ENG", "managed": managed,
             "shards": WORLD_SHARDS, "scoring": {"win": w.get("win", {}), "gk_pts": w.get("gk_pts", {}), "age": w["age_benchmark"]}}
     cols = player_cols(w, True)
     cols.insert(2, {"key": "div", "label": "Div"})
@@ -771,12 +826,23 @@ def world_page(save_dir, w, managed, xi=None):
                        {"key": "ca", "label": "CA", "num": True, "title": "current ability, FM's 1–200 (the true number; FM shows stars)"},
                        {"key": "pa", "label": "PA", "num": True, "title": "potential ability, FM's 1–200"},
                        {"key": "potGap", "label": "Pot gap", "num": True, "title": "PA minus CA: room left to grow"}]
-    # Default view for people: the rest ("more": Left, the score at each position, GKpts, Pot gap, Nat) shows with the page's "all columns" (v)
+    # Default view for people: the rest ("more": Left, the score at each position, %win, GKpts, vs Age, Pot gap, Nat, and Maybe where the model isn't
+    # fitted) shows with the page's "all columns" (v)
     for c in cols:
-        if c.get("fmt") == "f1" or c["key"] in ("left", "pts", "potGap", "nat"):
+        if c.get("fmt") in ("f1", "win") or c["key"] in ("left", "pts", "potGap", "nat", "vsAge"):
             c["more"] = True
     at = next(i for i, c in enumerate(cols) if c["key"] == "best") + 1
-    cols.insert(at, {"key": "score", "label": "Score", "num": True, "fmt": "score", "title": "the best position's score, on FM's 1–20 scale"})
+    extra = [{"key": "score", "label": "Score", "num": True, "fmt": "score", "title": "the best position's score, on FM's 1–20 scale"}]
+    if bars:
+        extra.append({"key": "gain", "label": "Gain", "num": True, "fmt": "gain",
+                      "title": "his Score at the position he can play where he beats your weakest XI starter by most (his score there, with position familiarity, minus that "
+                               "starter's score at it; position scores only, no slot roles: the signings page has those); positive = better than your weakest starter there"})
+    extra[-1 if bars else 0]["default"] = True  # sorted on first: Gain, else Score
+    extra.append({"key": "maybe", "sortKey": "maybeSort", "label": "Maybe", "num": True, "fmt": "maybe", "more": not covered,
+                  "title": (f"chance he'd consider a transfer to {managed} (FM's \"Player's interest\": Persuadable); free = a free agent; – = unknown. A player out on loan is judged by his "
+                            "parent club. ") + ("The model was fitted on English and Scottish clubs." if covered
+                                                else "An estimate: the model was fitted on English and Scottish clubs, not on this save's.")})
+    cols[at:at] = extra
     return cols, data
 
 
@@ -2607,25 +2673,29 @@ def contract_alerts(save_dir, managed, squad_rows, xi=None):
         age, ca, pa = r["age"], r.get("ca"), r.get("pa")
         hint = None
         sc = r.get("score")
+        if r.get("loan") == "out":
+            where, order = (f"on loan at {r['at']}" if r.get("at") else "on loan"), 1
+        elif r.get("team") or (r.get("tslot") or 0) > 0 or STATUS_GROUP.get(r.get("wstatus"), "") == "young":
+            where, order = "youth / reserves", 2
+        else:
+            where, order = "first team", 0
         if age >= 29 and median is not None and sc is not None:
             hint = "let go?" if sc < median else "renew short"
         elif bar is not None and ca is not None and pa is not None:
             hint = ("renew: could start" if ca >= bar - 3 else "renew: top prospect" if pa >= bar + 15
                     else "renew if cheap" if pa >= bar else "let go")
         out.append({"name": r["name"], "age": age, "ca": ca, "pa": pa, "best": r.get("best"), "score": r.get("score"), "end": r["cend"],
-                    "months": round(max(days, 0) / 30.4375, 1), "hint": hint,
-                    "where": f"on loan at {r['at']}" if r.get("loan") == "out" and r.get("at") else "on loan" if r.get("loan") == "out"
-                             else "youth / reserves" if r.get("team") or (r.get("tslot") or 0) > 0 or STATUS_GROUP.get(r.get("wstatus"), "") == "young" else "first team"})
+                    "months": round(max(days, 0) / 30.4375, 1), "hint": hint, "where": where, "order": order})
     if not out:
         return []
-    out.sort(key=lambda x: (x["months"], x["name"]))
+    out.sort(key=lambda x: (x["order"], x["months"], x["name"]))  # first team, then out on loan, then youth / reserves; the most urgent first within each
     return [{"kind": "contracts", "pos": "Contracts running out", "n": len(out), "rows": out, "soon": sum(1 for x in out if x["months"] <= 6),
-             "sub": f"contracts ending within 12 months of the latest save, soonest first; hints against the XI's CA bar" + (f" ({bar})" if bar is not None else "")}]
+             "sub": f"contracts ending within 12 months of the latest save: first team, then out on loan, then youth / reserves, soonest first in each; hints against the XI's CA bar" + (f" ({bar})" if bar is not None else "")}]
 
 
 def squad_world_info(save_dir, managed, rows):
-    """Sets cend (contract end date), contract (months left), cdays (days from the latest world file's date), ca, pa, at (the club a loaned-out player is at) and
-    wstatus on the squad's rows from the latest world file, matched like world_positions (name and club; a player out on loan: loan_from)."""
+    """Sets cend (contract end date), contract (months left), cdays (days from the latest world file's date), ca, pa, at (the club a loaned-out player is at),
+    wstatus / status (the label) / statusRank, and warn (warnings()) on the squad's rows from the latest world file, matched like world_positions (name and club; a player out on loan: loan_from)."""
     files = world_files(save_dir)
     if not files or not rows:
         return None
@@ -2648,6 +2718,9 @@ def squad_world_info(save_dir, managed, rows):
         r["contract"] = None if r["cdays"] is None else round(r["cdays"] / 30.4375, 1)  # months left: the Contract column's value
         r["ca"], r["pa"] = (int(x["ca"]) if x.get("ca") else None), (int(x["pa"]) if x.get("pa") else None)
         r["at"], r["wstatus"] = (x["club"] if x["club"] != managed else None), x.get("status")
+        r["status"] = STATUS_LABELS.get(x.get("status"))
+        r["statusRank"] = STATUS_ORDER.index(r["status"]) if r["status"] else None
+        r["warn"] = warnings(x)  # hidden-attribute flags (injury-prone / inconsistent), shown by the name
         r["uid"] = int(x["uid"])  # the history overlay's shard and season stats are keyed by it
         # team_slot: his registered team in the club's team list (0 first team); out on loan: the borrower's team, so -1 (not the club's own)
         r["tslot"] = -1 if x["club"] != managed else int(x["team_slot"]) if x.get("team_slot", "") != "" else None
@@ -3358,7 +3431,7 @@ def _build(save, stages):
     xi = job_xi.result() or []
     world, loans, tactics = job_players.result()
     pages = {
-        "squad": (player_cols(w, False, with_ability=True), signed_up),
+        "squad": (squad_cols(w), signed_up),
         # every player in the save (world/, from `import`), else every other player observed
         "players": world or (player_cols(w, True), [r for r in rows if r["club"] != managed]),
         # a screenshot of just names (e.g. a shortlist) picks players already observed; otherwise the batch's files
