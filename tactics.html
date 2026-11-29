@@ -234,16 +234,28 @@ function oppTile() {
   const O = T.opp, S = T.seasons[0];
   if (!O || !S || !S.clubs.some(c => c.me)) return "";
   const me = S.clubs.find(c => c.me), N = S.clubs.length;
-  const cands = S.clubs.filter(c => c.now && !c.me).sort((a, b) => S.table.findIndex(t => t.uid === a.uid) - S.table.findIndex(t => t.uid === b.uid));
+  // A new season without a table yet (O.list): this season's clubs, last season's numbers for those that have them, only the fixture for a promoted one
+  const byUid = Object.fromEntries(S.clubs.map(c => [c.uid, c]));
+  const cands = O.list ? O.list.map(x => ({ uid: x.uid, name: x.name, prev: x.prev, c: byUid[x.uid] || null }))
+    : S.clubs.filter(c => c.now && !c.me).sort((a, b) => S.table.findIndex(t => t.uid === a.uid) - S.table.findIndex(t => t.uid === b.uid)).map(c => ({ uid: c.uid, name: c.name, prev: S.table.findIndex(t => t.uid === c.uid) + 1, c }));
   if (!cands.some(c => c.uid === oppUid)) oppUid = cands.some(c => c.uid === O.default) ? O.default : cands[0]?.uid;
-  const op = cands.find(c => c.uid === oppUid);
-  if (!op) return "";
+  const pick = cands.find(c => c.uid === oppUid);
+  if (!pick) return "";
+  const op = pick.c || { uid: pick.uid, name: pick.name };
   const D = O.clubs[op.uid], M = O.clubs[me.uid], nx = O.next[op.uid];
   const pos = c => S.table.findIndex(t => t.uid === c.uid) + 1, tr = c => S.table.find(t => t.uid === c.uid);
   const gdf = t => t.gf - t.ga, nm = esc(op.name);
   const isDef = op.uid === O.default;
   const nextTxt = nx ? `${nx.date}, ${nx.home ? "home" : "away"}${nx.cup ? ", " + (nx.kind || "cup") : ""}` : "no fixture in the match data";
-  const opts = cands.map(c => { const n = O.next[c.uid]; return `<option value="${esc(c.uid)}"${c.uid === op.uid ? " selected" : ""}>${pos(c)}. ${esc(c.name)}${n ? ` · next ${n.date} ${n.home ? "H" : "A"}${n.cup ? " (" + (n.kind || "cup") + ")" : ""}` : ""}</option>`; }).join("");
+  const opts = cands.map(c => { const n = O.next[c.uid]; return `<option value="${esc(c.uid)}"${c.uid === op.uid ? " selected" : ""}>${c.prev ? c.prev + ". " : O.list ? "new · " : ""}${esc(c.name)}${n ? ` · next ${n.date} ${n.home ? "H" : "A"}${n.cup ? " (" + (n.kind || "cup") + ")" : ""}` : ""}</option>`; }).join("");
+  if (!pick.c) {  // promoted: no numbers in this league's table; what is known is the fixture and earlier meetings
+    const meet = D.h2h.length ? "Earlier meetings: " + D.h2h.map(m => `${m.home ? "at home" : "away"} ${m.gf}–${m.ga} on ${m.date}${m.kind && m.kind !== "league" ? " (" + m.kind + ")" : ""}`).join("; ") + "." : `No earlier meeting with ${op.name} in the match data.`;
+    const lines = [`Promoted: no league numbers from ${S.label} for ${op.name}, they were not in that league.`, `Next match: ${nextTxt}.`, meet];
+    return `<div class="tile"><div class="ttitle">${esc(O.head || "Next opponent")} · promoted club</div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin:4px 0 8px"><label>Opponent <select id="oppsel" style="font:inherit;color:var(--fg);background:var(--desk);border:1px solid var(--line);border-radius:6px;padding:2px 6px">${opts}</select></label>
+      <span class="sub">${isDef ? `Default: ${esc(O.rule)}.` : `Default is ${esc(cands.find(c => c.uid === O.default)?.name || "")} (${esc(O.rule)}).`}</span></div>
+    <ul class="notes">${lines.map(n => `<li>${esc(n)}</li>`).join("")}</ul></div>`;
+  }
   // form
   const fm = d => d.last5.map(m => { const r = m.gf > m.ga ? ["W", "bw"] : m.gf < m.ga ? ["L", "bl"] : ["D", "bd"];
     return `<span class="badge ${r[1]}" title="${esc(m.date)} ${esc(m.opp)} ${m.home ? "home" : "away"} ${m.gf}–${m.ga}${m.xgf == null ? "" : `, xG ${m.xgf.toFixed(1)}–${m.xga.toFixed(1)}`}">${r[0]}</span> <span class="sub">${m.gf}–${m.ga}</span>`; }).join(" ");
@@ -296,9 +308,9 @@ function oppTile() {
     <div class="sub">Numbers and sd as in “Where ${esc(T.managed)} stand” (standard deviations from the league average; the managed club's own number beside for contrast).</div>
     <div class="ttitle" style="margin-top:10px">Style (neither good nor bad)</div>${sty}
     <div class="sub">Defenders of ${nm} with ${O.minutes}+ ${esc(S.label)} league minutes: tackles + interceptions per 90, per 50% of the opponents' possession (⁎, as on the starters tile).</div>`;
-  return `<div class="tile"><div class="ttitle">${esc(O.head || "Next opponent")} · ${esc(S.label)}</div>
+  return `<div class="tile"><div class="ttitle">${esc(O.head || "Next opponent")} · ${esc(S.label)}${O.list ? " numbers (last season)" : ""}</div>
     <div style="display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin:4px 0 8px"><label>Opponent <select id="oppsel" style="font:inherit;color:var(--fg);background:var(--desk);border:1px solid var(--line);border-radius:6px;padding:2px 6px">${opts}</select></label>
-      <span class="sub">${isDef ? `Default: ${esc(O.rule)}.` : `Default is ${esc(S.clubs.find(c => c.uid === O.default)?.name || "")} (${esc(O.rule)}).`}${isDef && O.mode !== "fixture" ? "" : ` Selected: ${esc(nextTxt)}.`}</span></div>
+      <span class="sub">${isDef ? `Default: ${esc(O.rule)}.` : `Default is ${esc(cands.find(c => c.uid === O.default)?.name || "")} (${esc(O.rule)}).`}${isDef && O.mode !== "fixture" ? "" : ` Selected: ${esc(nextTxt)}.`}</span></div>
     <ul class="notes">${lines.map(n => `<li>${esc(n)}</li>`).join("")}</ul>
     <div class="grid" style="margin-top:8px"><div>${cmp}</div><div>${thr}<div class="sub" style="margin-top:4px">Players of ${nm} with ${O.minutes}+ ${esc(S.label)} league minutes, by xG + xA per 90.</div></div></div>
     <details class="tile collapse inner" data-d="opp-more"${openD.has("opp-more") ? " open" : ""}><summary><span class="ttitle">More on ${nm}</span> <span class="sub">· home and away, strengths and weaknesses, style, defenders</span></summary>${more}</details></div>`;
