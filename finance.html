@@ -15,8 +15,10 @@ __THEME__
   @media (max-width: 1400px) { .grid .tile { padding: 12px 14px; font-size: 12.5px; } .grid .tile th, .grid .tile td { padding: 4px 6px; } }
   table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
   th, td { padding: 4px 8px; white-space: nowrap; text-align: right; }
-  th { color: var(--dim); font-weight: 600; border-bottom: 1px solid var(--line); }
-  tbody td { border-bottom: 1px solid #262a3c; }
+  th { color: var(--dim); font-weight: 600; font-size: 12px; border-bottom: 1px solid var(--line); }
+  tbody tr:hover td { background: var(--hover); }
+
+  tbody td { border-bottom: 1px solid var(--hair); }
   th:first-child, td:first-child, td.l, th.l { text-align: left; }
   tr.me td { background: color-mix(in srgb, var(--orange) 14%, transparent); }
   tr.me td:first-child { color: var(--orange); font-weight: 700; }
@@ -31,14 +33,14 @@ __THEME__
   .kpi { margin-bottom: 0; overflow-x: visible; } .kpi .k { color: var(--dim); } .kpi .v { font-size: 22px; font-weight: 700; margin: 2px 0; white-space: nowrap; } .kpi .v small { font-size: 12px; font-weight: 400; color: var(--dim); }
   .kpi .v.warn { color: var(--orange); } .kpi .s { color: var(--dim); font-size: 12px; }
   .big { font-size: 18px; margin: 4px 0; } .sug { margin: 6px 0; padding: 6px 10px; border-left: 3px solid var(--orange); } .sub { color: var(--dim); margin: 2px 0 6px; }
-  tr.cut td { background: color-mix(in srgb, var(--orange) 14%, transparent); } tr.cut td:first-child { color: var(--orange); font-weight: 700; } .soon { color: var(--yellow); font-size: 11px; }
+  tr.cut td { background: color-mix(in srgb, var(--orange) 14%, transparent); } tr.cut td:first-child { color: var(--orange); font-weight: 700; } .soon { color: var(--yellow); font-size: 12px; }
   tfoot td { border-top: 1px solid var(--line); }
   details.tile > summary { cursor: pointer; } details.tile[open] > summary { margin-bottom: 4px; }
   .legend { display: flex; flex-wrap: wrap; gap: 12px; color: var(--dim); font-size: 12px; margin: 4px 0; } .legend i { display: inline-block; width: 14px; height: 3px; margin-right: 5px; vertical-align: 3px; }
   svg { display: block; width: 100%; overflow: visible; }
-  svg text { fill: var(--dim); font-size: 11px; } svg line.g { stroke: var(--line); } svg path { fill: none; stroke-width: 2; }
-  #help { display: none; position: fixed; inset: 0; background: #16161ee6; align-items: center; justify-content: center; z-index: 10; }
-  #help.show { display: flex; } #help .tile { width: min(520px, calc(100vw - 32px)); }
+  svg text { fill: var(--dim); font-size: 12px; } svg line.g { stroke: var(--line); } svg path { fill: none; stroke-width: 2; }
+  #help { display: none; position: fixed; inset: 0; background: var(--scrim); align-items: center; justify-content: center; z-index: 10; }
+  #help.show { display: flex; } #help .tile { width: min(520px, calc(100vw - 32px)); background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }
   #help td { text-align: left; white-space: normal; } #help td:first-child { color: var(--cyan); white-space: nowrap; }
   .helphint { color: var(--dim); text-decoration: none; white-space: nowrap; margin-left: auto; } .helphint b { color: var(--fg); font-weight: normal; }
 </style>

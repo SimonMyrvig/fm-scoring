@@ -10,49 +10,46 @@ __THEME__
   .helphint { color: var(--dim); text-decoration: none; white-space: nowrap; margin-left: auto; }
   .helphint b { color: var(--fg); font-weight: normal; }
   .legend + .helphint { margin-left: 0; }
-  #help { display: none; position: fixed; inset: 0; background: #16161ee6; align-items: center; justify-content: center; z-index: 10; }
+  #help { display: none; position: fixed; inset: 0; background: var(--scrim); align-items: center; justify-content: center; z-index: 10; }
   #help.show { display: flex; }
-  #help .tile { width: min(520px, calc(100vw - 32px)); }
+  #help .tile { width: min(520px, calc(100vw - 32px)); background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }
   #help td { padding: 3px 10px; vertical-align: top; } #help td:first-child { color: var(--cyan); white-space: nowrap; }
-  @media (max-width: 700px) { body { padding: 6px; } .tile { padding: 8px; } .ctab th, .ctab td { padding: 3px 5px; } .legend { margin-left: 0; flex-wrap: wrap; } }
+  @media (max-width: 700px) { .ctab th, .ctab td { padding: 3px 5px; } .legend { margin-left: 0; flex-wrap: wrap; } }
   .seg { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; }
   .seg .lbl { color: var(--dim); margin-right: 4px; }
-  .seg button { font: inherit; color: var(--dim); background: transparent; border: 1px solid var(--line); border-radius: 999px; padding: 1px 12px; cursor: pointer; }
-  .seg button.on { color: var(--desk); background: var(--cyan); border-color: var(--cyan); font-weight: 700; }
-  select { font: inherit; color: var(--fg); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 2px 8px; }
-  select:focus { outline: 1px solid var(--cyan); }
+  select { font: inherit; color: var(--fg); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; }
+  select:focus { outline: 1px solid var(--accent); }
   .legend { display: flex; gap: 14px; color: var(--dim); margin-left: auto; }
-  .seg button.on { color: var(--desk); }
   .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: 0; }
   .tile { min-width: 0; }
     .tsub { color: var(--dim); font-size: 12px; margin-bottom: 4px; }
   .tsub b { color: var(--fg); font-weight: normal; }
   .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 14px; }
   @media (max-width: 900px) { .grid { grid-template-columns: minmax(0, 1fr); } }
-  svg { display: block; width: 100%; overflow: visible; font: 11px var(--mono); }
+  svg { display: block; width: 100%; overflow: visible; font: 12px var(--mono); }
   .axis text { fill: var(--dim); } .axis line, .axis path { stroke: var(--line); }
   .grid-line { stroke: var(--line); stroke-opacity: .45; }
   .row-label { fill: var(--purple); font-size: 12px; }
   .row-n { fill: var(--dim); }
-  .dot { stroke: var(--bg); stroke-width: 1.5; cursor: pointer; }
+  .dot { stroke: var(--surface); stroke-width: 1.5; cursor: pointer; }
   .dot.league { fill: var(--blue); fill-opacity: .75; }
   .dot.squad { fill: var(--orange); }
   .dot.hl { stroke: var(--fg); stroke-width: 2; fill-opacity: 1; }
   .hit { fill: transparent; cursor: pointer; }
   .median { stroke: var(--fg); stroke-width: 2; }
-  .median-label { fill: var(--fg); font-size: 11px; font-weight: 600; paint-order: stroke; stroke: var(--bg); stroke-width: 3px; pointer-events: none; }
+  .median-label { fill: var(--fg); font-size: 12px; font-weight: 600; paint-order: stroke; stroke: var(--surface); stroke-width: 3px; pointer-events: none; }
   .trend { stroke: var(--dim); stroke-width: 2; stroke-dasharray: 5 4; fill: none; }
-  .squad-label { fill: var(--orange); font-size: 10px; pointer-events: none; }
-  #tip { position: fixed; pointer-events: none; background: var(--desk); border: 1px solid var(--line); padding: 6px 10px; border-radius: 8px;
+  .squad-label { fill: var(--orange); font-size: 11px; pointer-events: none; }
+  #tip { position: fixed; pointer-events: none; background: var(--surface); border: 1px solid var(--line); padding: 6px 10px; border-radius: 6px;
          display: none; z-index: 5; font-size: 12px; line-height: 1.5; white-space: nowrap; }
   #tip .nm { color: var(--fg); font-weight: 700; } #tip .d { color: var(--dim); }
   #clubs, #attrs, #youth { margin-bottom: 10px; }
   #attrs table { border-collapse: collapse; width: 100%; margin-top: 6px; }
-  #attrs th { color: var(--dim); font-weight: normal; text-align: right; padding: 2px 10px; white-space: nowrap; }
+  #attrs th { color: var(--dim); font-weight: 600; font-size: 12px; text-align: right; padding: 2px 10px; white-space: nowrap; }
   #attrs td { text-align: right; padding: 3px 10px; white-space: nowrap; font-variant-numeric: tabular-nums; }
   #attrs th:first-child, #attrs td:first-child { text-align: left; color: var(--purple); }
   #attrs .d { color: var(--dim); } #attrs .up { color: var(--green); } #attrs .down { color: var(--red); }
-  #attrs .gap { font-size: 11px; margin-left: 4px; }
+  #attrs .gap { font-size: 12px; margin-left: 4px; }
   .take { color: var(--fg); font-size: 13px; margin-top: 8px; }
   .take.top { margin: 0 0 14px; border-left: 3px solid var(--orange); }
   .take.top b { color: var(--orange); font-weight: 700; }
@@ -61,13 +58,13 @@ __THEME__
   details.fold > summary { cursor: pointer; color: var(--fg); padding: 6px 2px; }
   details.fold > summary .d { color: var(--dim); }
   details.fold > summary::marker { color: var(--cyan); }
-  .dot-label { fill: var(--orange); font-size: 10px; pointer-events: none; paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
+  .dot-label { fill: var(--orange); font-size: 11px; pointer-events: none; paint-order: stroke; stroke: var(--surface); stroke-width: 3px; }
   .ctab table { border-collapse: collapse; width: 100%; margin-top: 6px; }
-  .ctab th { color: var(--dim); font-weight: normal; text-align: right; padding: 2px 10px; white-space: nowrap; }
+  .ctab th { color: var(--dim); font-weight: 600; font-size: 12px; text-align: right; padding: 2px 10px; white-space: nowrap; }
   .ctab td { text-align: right; padding: 3px 10px; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .ctab th:first-child, .ctab td:first-child { text-align: left; }
   .ctab th.rank, .ctab td.rank { text-align: center; padding: 3px 4px; width: 4.2%; }
-  .ctab td.rank { border: 2px solid var(--bg); border-radius: 4px; font-size: 12px; cursor: default; }  .ctab tr.hl td:first-child { color: var(--orange); font-weight: 700; }
+  .ctab td.rank { border: 2px solid var(--surface); border-radius: 4px; font-size: 12px; cursor: default; }  .ctab tr.hl td:first-child { color: var(--orange); font-weight: 700; }
   .ctab tr.squad td { color: var(--dim); } .ctab tr.squad.hl td:first-child { color: var(--orange); }
   .ctab td.key { color: var(--cyan); font-weight: 700; }
   .bandkey { display: flex; flex-wrap: wrap; gap: 12px; color: var(--dim); font-size: 12px; margin-top: 4px; }

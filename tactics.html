@@ -15,34 +15,33 @@ __THEME__
   @media (max-width: 1400px) { .grid .tile { padding: 12px 14px; font-size: 12.5px; } .grid .tile th, .grid .tile td { padding: 4px 6px; } }
   table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
   th, td { padding: 4px 8px; white-space: nowrap; text-align: right; }
-  th { color: var(--dim); font-weight: 600; border-bottom: 1px solid var(--line); }
-  tbody td { border-bottom: 1px solid #262a3c; }
+  th { color: var(--dim); font-weight: 600; font-size: 12px; border-bottom: 1px solid var(--line); }
+  tbody td { border-bottom: 1px solid var(--hair); }
+  tbody tr:hover td { background: var(--hover); }
   th:first-child, td:first-child, td.l, th.l { text-align: left; }
-  #metrics th { cursor: pointer; user-select: none; } #metrics th.sorted { color: var(--cyan); }
+  #metrics th { cursor: pointer; user-select: none; } #metrics th.sorted { color: var(--accent); }
   tr.me td { background: color-mix(in srgb, var(--orange) 14%, transparent); }
   tr.me td:first-child { color: var(--orange); font-weight: 700; }
   tr.gone td { opacity: .55; }
   .notes { margin: 0; padding-left: 18px; } .notes li { margin: 4px 0; }
-  .badge { display: inline-block; min-width: 22px; text-align: center; border-radius: 6px; font-weight: 700; color: var(--desk); padding: 0 6px; }
+  .badge { display: inline-block; min-width: 22px; text-align: center; border-radius: 4px; font-weight: 600; color: var(--desk); padding: 0 5px; }
   .bw { background: var(--green); } .bd { background: var(--yellow); } .bl { background: var(--red); }
   .z { border-radius: 6px; padding: 1px 6px; }
   .z4 { background: color-mix(in srgb, var(--green) 35%, transparent); } .z3 { background: color-mix(in srgb, var(--green) 16%, transparent); }
   .z1 { background: color-mix(in srgb, var(--red) 16%, transparent); } .z0 { background: color-mix(in srgb, var(--red) 35%, transparent); }
-  .avg { color: var(--dim); font-size: 11px; margin-left: 4px; }
+  .avg { color: var(--dim); font-size: 12px; margin-left: 4px; }
   .few { opacity: .45; }
   details.tile.collapse > summary { cursor: pointer; } details.tile.collapse:not([open]) { padding-top: 8px; padding-bottom: 8px; }
   details.tile.collapse[open] > summary { margin-bottom: 8px; }
   details.tile.collapse.inner { background: transparent; border: 0; padding: 0; margin: 8px 0 0; } details.tile.collapse.inner:not([open]) { padding: 0; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-  .chip { border: 1px solid var(--line); border-radius: 999px; padding: 1px 10px; color: var(--dim); }
+  .chip { border: 1px solid var(--hair); border-radius: 6px; padding: 1px 10px; color: var(--dim); }
   .chip b { color: var(--fg); font-weight: 600; }
   svg { display: block; width: 100%; overflow: visible; }
-  svg text { fill: var(--dim); font-size: 11px; } svg .lbl { fill: var(--fg); } svg .me { fill: var(--orange); font-weight: 700; }
+  svg text { fill: var(--dim); font-size: 12px; } svg .lbl { fill: var(--fg); } svg .me { fill: var(--orange); font-weight: 700; }
   svg line { stroke: var(--line); }
-  .seg button { font: inherit; font-size: 12px; color: var(--dim); background: transparent; border: 1px solid var(--line); border-radius: 999px; padding: 1px 12px; cursor: pointer; }
-  .seg button.on { color: var(--desk); background: var(--cyan); border-color: var(--cyan); font-weight: 700; }
-  #help { display: none; position: fixed; inset: 0; background: #16161ee6; align-items: center; justify-content: center; z-index: 10; }
-  #help.show { display: flex; } #help .tile { width: min(520px, calc(100vw - 32px)); }
+  #help { display: none; position: fixed; inset: 0; background: var(--scrim); align-items: center; justify-content: center; z-index: 10; }
+  #help.show { display: flex; } #help .tile { width: min(520px, calc(100vw - 32px)); background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }
   #help td { text-align: left; white-space: normal; } #help td:first-child { color: var(--cyan); white-space: nowrap; }
   .helphint { color: var(--dim); text-decoration: none; white-space: nowrap; margin-left: auto; } .helphint b { color: var(--fg); font-weight: normal; }
 </style>

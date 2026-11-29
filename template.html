@@ -6,9 +6,9 @@
 <title>__TITLE__</title>
 <style>
 __THEME__
-  #filter { flex: 1 1 220px; min-width: 0; font: inherit; color: var(--fg); background: transparent;
-            border: 1px solid var(--line); border-radius: 999px; padding: 3px 14px; outline: none; background: var(--bg); }
-  #filter:focus { border-color: var(--cyan); }
+  #filter { flex: 1 1 220px; min-width: 0; font: inherit; color: var(--fg); background: var(--surface);
+            border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; outline: none; }
+  #filter:focus { border-color: var(--accent); }
   #filter.bad { border-color: var(--red); }
   #filter::placeholder { color: var(--dim); }
   #count { color: var(--dim); }
@@ -16,39 +16,41 @@ __THEME__
   #detail td.best { font-weight: 700; background: color-mix(in srgb, var(--green) 14%, transparent); }
   #detail th.a { color: var(--cyan); } #detail th.b { color: var(--orange); }
   #detail svg.abil { width: 100%; max-width: 640px; height: auto; display: block; margin: 6px 0 14px; }
-  #detail svg.abil text { font: 11px/1 var(--mono); fill: var(--dim); }
+  #detail svg.abil text { font: 12px/1 var(--mono); fill: var(--dim); }
   #detail .legend { font-size: 12px; margin-top: 4px; } #detail .legend i { font-style: normal; margin-right: 14px; }
   #batch { display: none; color: var(--dim); white-space: nowrap; cursor: pointer; user-select: none; }
-  #batch b { color: var(--cyan); font-weight: normal; }
+  #batch b { color: var(--accent); font-weight: normal; }
   #count.copied { color: var(--green); }
   .tile { overflow-x: auto; }
+  #help .tile, #detail .tile { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }  /* overlays keep their panel on a phone too */
   #main { overflow: visible; padding-top: 4px; }  /* the page scrolls, not the table: a table wider than the page gets .scrolls (set in render) and scrolls sideways in its own box */
   #main.scrolls { overflow-x: auto; }
   table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
-  th, td { padding: 6px 10px; white-space: nowrap; text-align: left; }
+  th, td { padding: 5px 10px; white-space: nowrap; text-align: left; }
   @media (max-width: 700px) {
-    body { padding: 6px; } th, td { padding: 4px 6px; } .tile { padding: 8px; }
+    th, td { padding: 5px 6px; }
     #filter { flex-basis: 100%; order: 5; }
+    #batch { white-space: normal; flex-basis: 100%; }
     .helphint { display: none; }
     #pitch { right: auto; left: 0; }
   }
   th.num, td.num { text-align: right; }
-  th { cursor: pointer; user-select: none; font-weight: 600; font-size: 12px; color: var(--purple); border-bottom: 1px solid var(--line); }
+  th { cursor: pointer; user-select: none; font-weight: 600; font-size: 12px; color: var(--dim); border-bottom: 1px solid var(--line); }
   #main > table > thead th { position: sticky; top: var(--barh, 0px); z-index: 2; background: var(--surface); }
   /* A table wider than the page scrolls sideways in #main, which makes #main the sticky container, so the header can't stick to the page. Then syncHead() moves the header with a transform instead */
   #main.scrolls > table > thead { position: relative; z-index: 2; }
   #main.scrolls > table > thead th { position: static; }
   html { scroll-padding-top: calc(var(--barh, 0px) + var(--headh, 0px)); }  /* keyboard moves scroll the cursor cell out from under the bar and the header */
-  tbody td { border-bottom: 1px solid #262a3c; }
-  th.sorted { color: var(--cyan); }
+  tbody td { border-bottom: 1px solid var(--hair); }
+  th.sorted { color: var(--accent); }
   th[title] { text-decoration: underline dotted var(--line); text-underline-offset: 4px; }
   th.curcol { text-decoration: underline; text-underline-offset: 4px; }
   th.desc::after { content: " ↓"; } th.asc::after { content: " ↑"; }
   tr:hover td, tr.currow td { background: var(--hover); }
   td.cur { outline: 1px solid var(--cyan); outline-offset: -1px; }
   td.text { color: var(--purple); }
-  .loan { font-size: 11px; margin-left: 6px; user-select: none; } .loan.in { color: var(--blue); } .loan.out { color: var(--red); } .loan.trial { color: var(--yellow); }
-  .team { font-size: 11px; margin-left: 6px; user-select: none; color: var(--green); }  /* youth team: U18 */
+  .loan { font-size: 12px; margin-left: 6px; user-select: none; } .loan.in { color: var(--blue); } .loan.out { color: var(--red); } .loan.trial { color: var(--yellow); }
+  .team { font-size: 12px; margin-left: 6px; user-select: none; color: var(--green); }  /* youth team: U18 */
   td.dim, .sub { color: var(--dim); }
   ol.brief { margin: 0; padding-left: 22px; line-height: 1.7; } ol.brief a { white-space: nowrap; font-size: 12px; margin-left: 4px; color: var(--dim); } ol.brief a:hover { color: var(--blue); }
   .t0 { color: var(--red); } .t1 { color: var(--orange); } .t2 { color: var(--yellow); }
@@ -59,16 +61,16 @@ __THEME__
   .tiles th { cursor: default; vertical-align: bottom; }
   .tiles td.search { color: var(--cyan); font-weight: 700; }
   .tiles tr.minor td { opacity: .65; }
-  #help, #detail { display: none; position: fixed; inset: 0; background: #16161ee6; align-items: center; justify-content: center; z-index: 10; }
+  #help, #detail { display: none; position: fixed; inset: 0; background: var(--scrim); align-items: center; justify-content: center; z-index: 10; }
   #help.show, #detail.show { display: flex; }
   #detail .tile { width: min(1000px, calc(100vw - 32px)); max-height: calc(100vh - 40px); max-height: calc(100dvh - 40px); overflow: auto; overscroll-behavior: contain; }
   #detail table + .ttitle { margin-top: 14px; }
-  #detail .chg { font-size: 11px; margin-left: 4px; }
+  #detail .chg { font-size: 12px; margin-left: 4px; }
   #detailbody.nosim #simbody { display: none; }
   #detail #similar { margin-top: 14px; }
   #detail .tile.wide { width: min(1400px, calc(100vw - 32px)); }
   /* %win breakdown: each attribute's win-rate change by level, the player's level outlined */
-  #detail table.win td, #detail table.win th { padding: 3px 5px; font-size: 11px; }
+  #detail table.win td, #detail table.win th { padding: 3px 5px; font-size: 12px; }
   #detail table.win td.lvl { outline: 2px solid var(--fg); outline-offset: -2px; font-weight: 700; color: var(--fg); }
   #detail table.win td.lvl.as12 { outline-style: dashed; outline-color: var(--dim); font-weight: normal; }
   #detail table.win tr.unseen td:first-child { color: var(--dim); }
@@ -79,7 +81,7 @@ __THEME__
   #detail table.win td.wt { color: var(--fg); }
   #detail table.win tr.total td { border-top: 1px solid var(--line); font-weight: 700; }
   /* Weights: small, dim multipliers behind a divider, so they don't read as attribute values */
-  td.wt { color: var(--dim); font-size: 11px; border-right: 1px solid var(--line); padding-right: 12px; }
+  td.wt { color: var(--dim); font-size: 12px; border-right: 1px solid var(--line); padding-right: 12px; }
   th.wt { border-right: 1px solid var(--line); padding-right: 12px; }
   #detail .wt.nb { border-right: 0; }
   #detail th.group { text-align: center; color: var(--dim); font-weight: normal; }
@@ -89,66 +91,41 @@ __THEME__
   #help td:first-child { color: var(--cyan); }
   #help b { color: var(--fg); font-weight: normal; }
   #help .sub { white-space: normal; padding-top: 10px; }
-  .helphint { color: var(--dim); text-decoration: none; white-space: nowrap; border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; font-size: 12px; }
-  .helphint:hover { border-color: var(--fg); }
-  .helphint b { color: var(--fg); font-weight: normal; }
+  #xifree { margin-left: 10px; } #xipre, #xifund, #xivfm { margin-left: 6px; } .xibtn { margin-left: 8px; padding: 0 8px; }
   .tiles td.wrap { white-space: normal; }
   /* Tiles that sit side by side (not the full-width .xi ones): tighter cells, and the name column and header labels may wrap, so two fit across a laptop screen. Numbers stay on one line. */
   .tiles .tile:not(.xi) th, .tiles .tile:not(.xi) td { padding: 5px 6px; }
   @media (max-width: 1400px) { .tiles .tile:not(.xi) { padding: 12px 14px; font-size: 12.5px; } }
   .tiles .tile:not(.xi) th, .tiles .tile:not(.xi) td:first-child { white-space: normal; }
   .tiles .tile:not(.xi) td.num { white-space: nowrap; }
-  .tiles .tile:not(.xi) .roles { display: block; font-size: 11px; }  /* CA / PA under the name instead of wrapping beside it */
-  .tiles .section { grid-column: 1 / -1; color: var(--purple); font-weight: 700; font-size: 16px; padding: 14px 2px 2px; border-bottom: 1px solid var(--line); }
+  .tiles .tile:not(.xi) .roles { display: block; font-size: 12px; }  /* CA / PA under the name instead of wrapping beside it */
+  .tiles .section { grid-column: 1 / -1; color: var(--fg); font-weight: 650; font-size: 16px; padding: 14px 2px 2px; border-bottom: 1px solid var(--line); }
   .tiles .section:first-child { padding-top: 0; }
   #above:not(:empty) { margin-bottom: 14px; } #below:not(:empty) { margin-top: 14px; }
   .tiles details.section { padding: 0; border-bottom: 0; }
   .tiles details.section > summary { cursor: pointer; padding: 14px 2px 2px; border-bottom: 1px solid var(--line); }
   .tiles details.section > .tiles { font-weight: normal; font-size: inherit; margin-top: 14px; }
   #toggles { display: none; flex-wrap: wrap; gap: 6px; }
-  #toggles button { font: inherit; font-size: 12px; color: var(--dim); background: transparent; border: 1px solid var(--line); border-radius: 999px;
-                    padding: 1px 12px; cursor: pointer; }
-  #toggles button.on { color: var(--desk); background: var(--cyan); border-color: var(--cyan); font-weight: 700; }
-  #toggles button.on u { color: var(--desk); }
-  #xifree { font: inherit; font-size: 12px; font-weight: normal; color: var(--dim); background: transparent; border: 1px solid var(--line); border-radius: 999px;
-            padding: 1px 12px; margin-left: 10px; cursor: pointer; }
-  #xifree.on, #xipre.on, #xivfm.on, #xifund.on { color: var(--cyan); border-color: var(--cyan); }
-  #xipre { font: inherit; font-size: 12px; font-weight: normal; color: var(--dim); background: transparent; border: 1px solid var(--line); border-radius: 999px;
-           padding: 1px 12px; margin-left: 6px; cursor: pointer; }
-  #xipre u { text-decoration: none; color: var(--fg); }
-  #xifund { font: inherit; font-size: 12px; font-weight: normal; color: var(--dim); background: transparent; border: 1px solid var(--line); border-radius: 999px;
-    padding: 1px 9px; margin-left: 6px; cursor: pointer; }
-  #xifund u { text-decoration: none; color: var(--fg); }
-  #xivfm { font: inherit; font-size: 12px; font-weight: normal; color: var(--dim); background: transparent; border: 1px solid var(--line); border-radius: 999px;
-           padding: 1px 12px; margin-left: 6px; cursor: pointer; }
-  #xivfm u { text-decoration: none; color: var(--fg); }
-  .warn { color: var(--orange); font-size: 11px; margin-left: 6px; cursor: help; }
-  .pre { color: var(--green); font-size: 11px; cursor: help; }
-  .also { color: var(--purple); font-size: 11px; margin-left: 6px; cursor: help; }
+  .warn { color: var(--orange); font-size: 12px; margin-left: 6px; cursor: help; }
+  .pre { color: var(--green); font-size: 12px; cursor: help; }
+  .also { color: var(--purple); font-size: 12px; margin-left: 6px; cursor: help; }
   .tiles td.club { max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .xibtn { font: inherit; font-size: 12px; color: var(--dim); background: transparent; border: 1px solid var(--line); border-radius: 999px; padding: 0 10px; margin-left: 8px; cursor: pointer; }
-  .xibtn:hover { color: var(--cyan); border-color: var(--cyan); }
   .tiles th.group { text-align: left; font-weight: 700; padding-top: 10px; }
   .tile.strip { padding: 8px 18px; font-size: 14px; } .strip a { color: inherit; text-decoration: none; } .strip a:hover { text-decoration: underline; } .strip b { font-size: 16px; }
   details.legend { margin: 2px 0 6px; } details.legend > summary { cursor: pointer; }
   details.tile.collapse > summary { cursor: pointer; } details.tile.collapse:not([open]) { padding-top: 8px; padding-bottom: 8px; }
   details.tile.collapse[open] > summary { margin-bottom: 8px; }
-  .tiles .tile.xi { grid-column: 1 / -1; } .xi td.slot { white-space: normal; max-width: 280px; } .xi .roles { display: block; font-size: 11px; }
-  #xifree u { text-decoration: none; color: var(--fg); }
+  .tiles .tile.xi { grid-column: 1 / -1; } .xi td.slot { white-space: normal; max-width: 280px; } .xi .roles { display: block; font-size: 12px; }
+  #xifree u, #xipre u, #xifund u, #xivfm u { text-decoration: none; color: var(--fg); }
   #toggles button u { text-decoration: none; color: var(--fg); }
   /* Position filter: a button, and under it a little pitch of FM positions, each off / 18+ / 13+ */
   .tgroup { display: inline-flex; flex-wrap: wrap; gap: 6px; max-width: 100%; }  /* the toggles and pos: spaced as one row of buttons */
   #posbox { display: none; position: relative; white-space: nowrap; }
-  #posbtn { font: inherit; font-size: 12px; color: var(--dim); background: transparent; border: 1px solid var(--line); border-radius: 999px; padding: 1px 12px; cursor: pointer; }
-  #posbtn.on { color: var(--desk); background: var(--cyan); border-color: var(--cyan); font-weight: 700; }
-  #posbtn.on u { color: var(--desk); }
-  #posbtn.on .pn { color: var(--desk); } #posbtn.on .pa { color: var(--desk); text-decoration: underline; }
-  #posbtn u { text-decoration: none; color: var(--fg); }
   .pn { color: var(--green); } .pa { color: color-mix(in srgb, var(--green) 55%, var(--fg)); }
   td.np { color: var(--dim); opacity: .55; }
   /* familiarity below accomplished: a thin underline in FM's colour (competent yellow, unconvincing orange) */
   td.fy { box-shadow: inset 0 -2px 0 var(--yellow); } td.fo { box-shadow: inset 0 -2px 0 var(--orange); }
-  .trn { font-size: 11px; margin-left: 4px; } .trn.fy { color: var(--yellow); } .trn.fo { color: var(--orange); }
+  .trn { font-size: 12px; margin-left: 4px; } .trn.fy { color: var(--yellow); } .trn.fo { color: var(--orange); }
   #pitch { display: none; position: absolute; top: calc(100% + 6px); right: 0; z-index: 5; background: var(--bg);
            border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; }
   #pitch.show { display: block; }
@@ -160,7 +137,7 @@ __THEME__
   #pitch .grid button.cur { outline: 2px solid var(--cyan); outline-offset: 2px; }
   #pitch .grid button.s18 { background: var(--green); border-color: var(--green); color: var(--desk); font-weight: 700; }
   #pitch .grid button.s15 { background: var(--yellow); border-color: var(--yellow); color: var(--desk); font-weight: 700; }
-  #pitch .sub { font-size: 11px; margin-top: 8px; line-height: 1.5; }
+  #pitch .sub { font-size: 12px; margin-top: 8px; line-height: 1.5; }
   #pitch .sub a { color: var(--cyan); cursor: pointer; }
   #pitch .instr { color: var(--fg); font-size: 12px; margin-bottom: 6px; white-space: nowrap; }
   #pitch .instr b { font-weight: normal; }
