@@ -2766,6 +2766,7 @@ FIN_NET_MONTHS = 6  # note: the net of this many latest months
 FIN_FALL_MONTHS = 3  # note: balance down this many months running
 FIN_EXPIRY_DAYS = 365  # note: sponsorships ending within this many days of the game date
 FIN_SIMILAR = 10  # sponsorship income against the median of this many clubs nearest the club's reputation
+FIN_ROLL = 12  # the income and expenditure chart plots rolling sums of this many months
 FIN_MIN_PEERS = 4  # a division needs this many clubs with finance data to be the comparison; else every club with a series
 
 
@@ -2778,11 +2779,12 @@ def fin_money(v, currency):
     return ("-" if v < 0 else "") + currency + text
 
 
-def finance_page(save_dir, managed, currency="£"):
+def finance_page(save_dir, managed, currency="£", w=None, cfg=None):
     """The finance page's data, from the latest finance/<date>/ (written by `import`), the managed club's division from the latest world file.
     None without finance data. Fields fmsave labels verified: balance, net, budgets, payroll; unconfirmed: income, expenditure, net transfers
     (which doesn't always reconcile with income and expenditure). The wage bill is total wage costs (players + staff, incl. bonuses; not just
-    player wages), inferred from FM's wage screen and the staff wages, not checked line by line. The last row of a club's series is the month before the game date's month."""
+    player wages), inferred from FM's wage screen and the staff wages, not checked line by line. The last row of a club's series is the month before the game date's month.
+    `w` and `cfg` (weights, save.toml) give the wage-room tile its best XI (xi_page core mode); without them it has no roles or suggestion."""
     import gzip
     from datetime import date as Date
     from statistics import median
@@ -2851,15 +2853,8 @@ def finance_page(save_dir, managed, currency="£"):
         mine = season_sums(managed).get(y)
         if not mine:
             continue
-        # wages % only for complete seasons (12 months): a part season's income is lumpy, the 12-month figure covers it
         full = mine["n"] >= 12
-        pcts = {c: row_of(season_sums(c)[y])["wagePct"] for c in peers if y in season_sums(c) and season_sums(c)[y]["n"] >= 12} if full else {}
-        pcts = {c: v for c, v in pcts.items() if v is not None}
-        me_pct = pcts.get(managed)
-        seasons.append({"label": f"{y}/{str(y + 1)[2:]}" + ("" if full else f" so far ({mine['n']} months)" if y == cur else f" ({mine['n']} months in the data)"), "year": y, **row_of(mine),
-                        "wagePct": row_of(mine)["wagePct"] if full else None, "partial": not full,
-                        "medWagePct": median(pcts.values()) if pcts else None,
-                        "rankWagePct": 1 + sum(v < me_pct for v in pcts.values()) if me_pct is not None else None, "nWagePct": len(pcts)})
+        seasons.append({"label": f"{y}/{str(y + 1)[2:]}" + ("" if full else f" so far ({mine['n']} months)" if y == cur else f" ({mine['n']} months in the data)"), "year": y, **row_of(mine), "partial": not full})
 
     # wages as a share of income over the last FIN_WAGE_MONTHS months to the latest month: the club's and every peer's (only clubs with all the months)
     ly, lm = int(last_month[:4]), int(last_month[5:7])
@@ -2887,13 +2882,23 @@ def finance_page(save_dir, managed, currency="£"):
         wage12_info = {"from": min(window), "to": max(window), "pct": me12["pct"], "wages": me12["wages"], "income": me12["income"],
                        "median": median(p12.values()), "rank": 1 + sum(v < me12["pct"] for v in p12.values()), "n": len(p12)}
 
-    # monthly lines: the club's, and the peers' median of income and expenditure (excluding transfers) per month
+    # monthly lines: the balance and net, and income / expenditure (excluding transfers) as rolling FIN_ROLL-month sums (a month's
+    # figures are lumpy: prize money, sponsorship): the club's and the peers' median of the same sum
+    def rolling(club, key):
+        rows = byclub[club]
+        vals = [num(r[key]) for r in rows]
+        return {r["month"][:7]: (sum(vals[i - FIN_ROLL + 1:i + 1]) if i >= FIN_ROLL - 1 and None not in vals[i - FIN_ROLL + 1:i + 1] else None) for i, r in enumerate(rows)}
+
+    keys = (("inc", "income_excluding_transfers"), ("exp", "expenditure_excluding_transfers"))
+    roll = {k: {c: rolling(c, key) for c in peers if c != managed} for k, key in keys}
+    roll_me = {k: rolling(managed, key) for k, key in keys}
     months = []
     for r in byclub[managed]:
-        pi = [num(x["income_excluding_transfers"]) for c in peers if c != managed for x in byclub[c] if x["month"] == r["month"]]
-        pe = [num(x["expenditure_excluding_transfers"]) for c in peers if c != managed for x in byclub[c] if x["month"] == r["month"]]
-        months.append({"m": r["month"][:7], "inc": num(r["income_excluding_transfers"]), "exp": num(r["expenditure_excluding_transfers"]),
-                       "bal": num(r["balance"]), "net": num(r["net"]), "pinc": median(pi) if pi else None, "pexp": median(pe) if pe else None})
+        mo = r["month"][:7]
+        pi = [v for v in (roll["inc"][c].get(mo) for c in roll["inc"]) if v is not None]
+        pe = [v for v in (roll["exp"][c].get(mo) for c in roll["exp"]) if v is not None]
+        months.append({"m": mo, "inc": roll_me["inc"].get(mo), "exp": roll_me["exp"].get(mo), "bal": num(r["balance"]), "net": num(r["net"]),
+                       "pinc": median(pi) if pi else None, "pexp": median(pe) if pe else None})
     last = byclub[managed][-1]
     budget = {"wageBudget": num(last["wage_budget_weekly"]), "payroll": num(last["wage_payroll_weekly"]),
               "transferRemaining": num(last["transfer_budget_remaining"]), "balance": num(last["balance"])}
@@ -2930,55 +2935,76 @@ def finance_page(save_dir, managed, currency="£"):
     table.sort(key=lambda r: (r["wagePct"] is None, r["wagePct"] or 0))
 
     m = lambda v: fin_money(v, currency)
-    notes = [{"level": "info", "text": "Income, expenditure and net transfers are fields fmsave labels unconfirmed (net transfers doesn't always reconcile with income and expenditure); "
-                                      "the wage bill is total wage costs (players + staff, incl. bonuses), inferred rather than checked line by line. "
-                                      "Balance, net, the budgets and payroll are verified against FM's finance screen. Check one month against FM before acting."}]
-    if wage12_info:
-        w = wage12_info
-        txt = (f"Wages are {w['pct']:.0f}% of income over the last {FIN_WAGE_MONTHS} months ({w['from']} to {w['to']}, income excluding transfers); "
-               f"division median {w['median']:.0f}%, you rank {w['rank']} of {w['n']} (1 = lowest share) "
-               f"[wage bill (players + staff, incl. bonuses) {m(w['wages'])}, income {m(w['income'])}].")
-        over = w["pct"] > FIN_WAGE_PCT
-        notes.append({"level": "warn" if over else "ok", "text": txt + (f" Above {FIN_WAGE_PCT}% of income, a common warning level." if over else f" Under {FIN_WAGE_PCT}% of income, a common warning level.")})
-    rec = byclub[managed][-FIN_NET_MONTHS:]
-    tot = sum(num(r["net"]) or 0 for r in rec)
-    notes.append({"level": "warn" if tot < 0 else "ok", "text": f"Net over the last {len(rec)} months ({rec[0]['month'][:7]} to {rec[-1]['month'][:7]}): {m(tot)}" + (" (spending more than it earns, transfers included)." if tot < 0 else ".")})
+    soon = [r for r in sp_rows if r["expiring"]]
+    sp_soon = sum(r["annual"] for r in soon)
     bals = [x["bal"] for x in months if x["bal"] is not None]
     run = 0
     while bals and run < len(bals) - 1 and bals[-1 - run] < bals[-2 - run]:
         run += 1
-    if not bals:
-        pass  # no balance recorded
-    elif run >= FIN_FALL_MONTHS:
-        notes.append({"level": "warn", "text": f"Balance has fallen {run} months running: {m(bals[-1 - run])} to {m(bals[-1])}."})
-    else:
-        notes.append({"level": "ok", "text": f"Balance {m(bals[-1])}; it has fallen {run} month{'s' if run != 1 else ''} running (note at {FIN_FALL_MONTHS}+)."})
+    rec = byclub[managed][-FIN_NET_MONTHS:]
+    tot = sum(num(r["net"]) or 0 for r in rec)
+    # notes: at most 5, short, the worst first; only problems (a clean bill is one line)
+    notes = []
     if bals and bals[-1] < 0:
-        notes.append({"level": "warn", "text": f"Balance is negative: {m(bals[-1])}."})
-    if budget["headroom"] is not None:
-        if budget["headroom"] < 0:
-            notes.append({"level": "warn", "text": f"Payroll {m(budget['payroll'])} a week is above the wage budget {m(budget['wageBudget'])} a week, by {m(-budget['headroom'])}."})
-        else:
-            notes.append({"level": "ok", "text": f"Payroll {m(budget['payroll'])} a week, wage budget {m(budget['wageBudget'])} a week: {m(budget['headroom'])} a week of room."})
-    notes.append({"level": "ok" if (budget["transferRemaining"] or 0) > 0 else "warn", "text": f"Transfer budget remaining: {m(budget['transferRemaining'])}."})
-    soon = [r for r in sp_rows if r["expiring"]]
-    if soon:
-        share = sum(r["annual"] for r in soon) / my_sp * 100 if my_sp else 0
-        notes.append({"level": "warn", "text": f"{len(soon)} of {len(sp_rows)} sponsorships end within {FIN_EXPIRY_DAYS} days of {game}: " + ", ".join(f"{r['kind']} {m(r['annual'])} a year (ends {r['end']}, {r['days']} days)" for r in soon)
-                                               + f"; {share:.0f}% of the {m(my_sp)} a year in running contracts."})
-    elif sp_rows:
-        notes.append({"level": "ok", "text": f"No sponsorship ends within {FIN_EXPIRY_DAYS} days of {game}; the first ends {sp_rows[0]['end']} ({sp_rows[0]['days']} days)."})
-    else:
-        notes.append({"level": "warn", "text": f"No running sponsorship contracts at {game} (contracts ended before it are not counted)."})
-    if my_sp and sp_med is not None:
-        notes.append({"level": "warn" if my_sp < sp_med else "ok", "text": f"Running sponsorships {m(my_sp)} a year; median of the {len(sp_peers)} other clubs in the comparison {m(sp_med)}."})
-    if my_sp and sp_sim is not None:
-        notes.append({"level": "warn" if my_sp < sp_sim else "ok", "text": f"Against the {len(near)} clubs nearest your reputation ({my_rep:.0f}): median {m(sp_sim)} a year, yours {m(my_sp)}."})
-    ground = None
-    if (fdir / "stadium.json").exists():
-        ground = json.loads((fdir / "stadium.json").read_text(encoding="utf-8"))
+        notes.append({"level": "warn", "text": f"Balance is {m(bals[-1])}" + (f" and has fallen {run} months running." if run >= FIN_FALL_MONTHS else ".")})
+    elif bals and run >= FIN_FALL_MONTHS:
+        notes.append({"level": "warn", "text": f"Balance {m(bals[-1])} has fallen {run} months running."})
+    if budget["headroom"] is not None and budget["headroom"] < 0:
+        notes.append({"level": "warn", "text": f"Payroll is {m(-budget['headroom'])} a week over the wage budget: see wage room."})
+    if wage12_info and wage12_info["pct"] > FIN_WAGE_PCT:
+        notes.append({"level": "warn", "text": f"Wages take {wage12_info['pct']:.0f}% of income; division median {wage12_info['median']:.0f}%."})
+    if tot < 0:
+        notes.append({"level": "warn", "text": f"Net {m(tot)} over the last {len(rec)} months, transfers included."})
+    if not sp_rows:
+        notes.append({"level": "warn", "text": "No running sponsorship contracts."})
+    elif soon and my_sp and sp_soon / my_sp >= 0.25:
+        notes.append({"level": "warn", "text": f"{sp_soon / my_sp * 100:.0f}% of sponsorship money ({m(sp_soon)} a year) ends within a year."})
+    if (budget["transferRemaining"] or 0) <= 0:
+        notes.append({"level": "warn", "text": "Transfer budget is used up."})
+    notes = notes[:5] or [{"level": "ok", "text": "No money problems flagged."}]
+    room = wage_room(save_dir, w, cfg, managed, budget["payroll"], budget["wageBudget"]) if w is not None and cfg is not None else None
+    wage_explain = None
+    if wage12_info and budget["payroll"] is not None:
+        wage_explain = {"bill": wage12_info["wages"], "payWeek": budget["payroll"], "payYear": budget["payroll"] * 52}
     return {"managed": managed, "date": game, "div": div, "peerLabel": peer_label, "lastMonth": last_month[:7], "months": months, "seasons": seasons, "wage12": wage12_info,
-            "budget": budget, "sponsors": sp_rows, "spTotal": my_sp, "spMedian": sp_med, "spSimilar": sp_sim, "table": table, "ground": ground, "notes": notes}
+            "budget": budget, "sponsors": sp_rows, "spTotal": my_sp, "spExpiring": sp_soon, "spExpiringN": len(soon), "table": table,
+            "wageRoom": room, "wageExplain": wage_explain, "net6": tot, "notes": notes, "roll": FIN_ROLL}
+
+
+def wage_room(save_dir, w, cfg, managed, payroll, wage_budget):
+    """The finance page's wage-room tile: the managed club's players (loan-ins left out) by weekly wage, highest first, with their role in the
+    best XI (xi_page's core tiles: starter / first reserve / not in the XI), CA, age and contract end. `gap` = payroll - wage budget (> 0: over).
+    Over budget: the fewest players in no slot's XI nor first reserve whose wages cover the overrun, highest wage first (a greedy pick is the
+    fewest); one whose contract ends within PRE_CONTRACT_DAYS saves the money anyway (`soon`). Without a best XI there are no roles and no suggestion."""
+    files = world_files(save_dir)
+    if not files or payroll is None or wage_budget is None:
+        return None
+    _, wrows = read_world(files[-1])
+    game = files[-1].name[:10]
+    tile = next((t for t in (xi_page(save_dir, w, cfg, managed, core=True) or []) if t.get("xi")), None)
+    starters = {s["player"]["name"] for s in tile["slots"] if s["player"]} if tile else set()
+    reserves = {s["backup"]["name"] for s in tile["slots"] if s["backup"]} - starters if tile else set()
+    rows = []
+    for r in wrows:
+        if r["club"] != managed or r.get("loan"):
+            continue
+        cd = days_left(r, game)
+        rows.append({"name": r["name"], "wage": int(r["wage"]) if r["wage"] else 0, "age": int(r["age"]) if r["age"] else None,
+                     "ca": int(r["ca"]) if r.get("ca") else None, "cend": r.get("contract_end") or None, "cdays": cd,
+                     "soon": cd is not None and cd <= PRE_CONTRACT_DAYS,
+                     "role": None if not tile else "starter" if r["name"] in starters else "first reserve" if r["name"] in reserves else "not in XI"})
+    rows.sort(key=lambda x: (-x["wage"], x["name"]))
+    gap = payroll - wage_budget
+    out = {"payroll": payroll, "budget": wage_budget, "gap": gap, "over": gap > 0, "rows": rows, "sum": sum(x["wage"] for x in rows), "date": game, "suggest": None}
+    if gap > 0 and tile:
+        picks, total = [], 0
+        for x in (x for x in rows if x["role"] == "not in XI" and x["wage"] > 0):
+            if total >= gap:
+                break
+            picks.append(x["name"])
+            total += x["wage"]
+        out["suggest"] = {"names": picks, "total": total, "enough": total >= gap}
+    return out
 
 
 # --- build stages in worker processes ---
@@ -3099,7 +3125,7 @@ def _build(save, stages):
     job_xi = stages.submit(xi_page, save_dir, w, cfg, managed)
     job_players = stages.submit(_stage_players, save_dir, w, cfg, managed)  # the players page and the loan tiles
     job_chart = stages.submit(world_charts, save_dir, w, managed)
-    job_fin = stages.submit(finance_page, save_dir, managed, load_config().get("currency", "£"))
+    job_fin = stages.submit(finance_page, save_dir, managed, load_config().get("currency", "£"), w, cfg)
 
     players, obs_files = load_players(save_dir / "obs", cfg.get("aliases"))
     rows = [player_row(n, p, w) for n, p in players.items()]

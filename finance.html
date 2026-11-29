@@ -26,8 +26,14 @@ __THEME__
   .notes { margin: 0; padding-left: 18px; } .notes li { margin: 5px 0; }
   .notes li.warn::marker { color: var(--red); content: "▲ "; } .notes li.ok::marker { color: var(--green); content: "● "; } .notes li.info::marker { color: var(--yellow); content: "? "; }
   .neg { color: var(--red); }
-  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-  .chip { border: 1px solid var(--line); border-radius: 999px; padding: 1px 10px; color: var(--dim); } .chip b { color: var(--fg); font-weight: 600; }
+  .kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; margin-bottom: 14px; }
+  @media (max-width: 1100px) { .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } } @media (max-width: 700px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .kpi { margin-bottom: 0; overflow-x: visible; } .kpi .k { color: var(--dim); } .kpi .v { font-size: 22px; font-weight: 700; margin: 2px 0; white-space: nowrap; } .kpi .v small { font-size: 12px; font-weight: 400; color: var(--dim); }
+  .kpi .v.warn { color: var(--orange); } .kpi .s { color: var(--dim); font-size: 12px; }
+  .big { font-size: 18px; margin: 4px 0; } .sug { margin: 6px 0; padding: 6px 10px; border-left: 3px solid var(--orange); } .sub { color: var(--dim); margin: 2px 0 6px; }
+  tr.cut td { background: color-mix(in srgb, var(--orange) 14%, transparent); } tr.cut td:first-child { color: var(--orange); font-weight: 700; } .soon { color: var(--yellow); font-size: 11px; }
+  tfoot td { border-top: 1px solid var(--line); }
+  details.tile > summary { cursor: pointer; } details.tile[open] > summary { margin-bottom: 4px; }
   .legend { display: flex; flex-wrap: wrap; gap: 12px; color: var(--dim); font-size: 12px; margin: 4px 0; } .legend i { display: inline-block; width: 14px; height: 3px; margin-right: 5px; vertical-align: 3px; }
   svg { display: block; width: 100%; overflow: visible; }
   svg text { fill: var(--dim); font-size: 11px; } svg line.g { stroke: var(--line); } svg path { fill: none; stroke-width: 2; }
@@ -67,80 +73,121 @@ function render() {
     app.innerHTML = `<div class="tile"><div class="ttitle">No finance data: run import</div><div class="sub">${T ? esc(T.error) : "The finance page reads finance/&lt;date&gt;/ in the save's folder, which <b>score.py import</b> (update.bat) writes from the save file. (Skipped when the import ran with --no-finance.)"}</div></div>`;
     return;
   }
-  const b = T.budget;
   app.innerHTML = `
-    <div class="banner"><b>Check before trusting:</b> fmsave labels these fields unconfirmed: check one month against FM's finance screen. Fields marked <span class="unc" title="${UNC}">like this</span> are unconfirmed (income, expenditure, net transfers); the wage bill is total wage costs (players + staff, incl. bonuses), inferred rather than checked line by line; balance, net, the wage and transfer budgets and payroll are verified. The last month shown is the month before the game date's month (${esc(T.lastMonth)}, game date ${esc(T.date)}).</div>
+    <div class="banner"><span class="unc" title="${esc(UNC)}"></span> = field fmsave labels unconfirmed (income, expenditure, net transfers); the wage bill is inferred. Check one month against FM's finance screen. Game date <b>${esc(T.date)}</b> · compared with ${esc(T.peerLabel)}.</div>
+    ${kpis()}
+    ${wageRoom()}
     <div class="tile"><div class="ttitle">${esc(T.managed)} · money notes</div>
-      <div class="chips"><span class="chip">compared with <b>${esc(T.peerLabel)}</b></span><span class="chip">game date <b>${esc(T.date)}</b></span>${T.ground ? `<span class="chip">ground capacity <b>${T.ground.capacity.toLocaleString("en")}</b>${T.ground.seated ? ` (${T.ground.seated.toLocaleString("en")} seated)` : ""}</span>` : ""}</div>
       <ul class="notes">${T.notes.map(n => `<li class="${n.level}">${esc(n.text)}</li>`).join("")}</ul></div>
     <div class="grid">
-      <div class="tile"><div class="ttitle">${u("Income")} and ${u("expenditure")} per month</div><div class="sub">Excluding transfers. Solid = ${esc(T.managed)}, dashed = median of the other clubs in the comparison.</div>
-        <div class="legend"><span><i style="background:var(--green)"></i>income</span><span><i style="background:var(--red)"></i>expenditure</span></div><div id="ie"></div></div>
       <div class="tile"><div class="ttitle">Balance at the end of each month</div><div class="sub">Verified field. Bars under the line: the month's net (verified).</div><div id="bal"></div></div>
+      <div class="tile"><div class="ttitle">Seasons</div><div class="sub">Sums of the monthly rows, in months fmsave has. Excluding transfers except net transfers and net.</div>${seasons()}</div>
     </div>
-    <div class="tile"><div class="ttitle">Seasons</div><div class="sub">Sums of the monthly rows, in months fmsave has. Wages as a share of income excluding transfers are shown for complete seasons only (a part season's income is lumpy: see the 12-month figure in the notes and the league table); rank 1 = the lowest share in the comparison.</div>${seasons()}</div>
-    <div class="grid">
-      <div class="tile"><div class="ttitle">Wage and transfer budget</div><div class="sub">Verified. FM's screen shows these as the weekly figure × 52.</div>
-        <table><thead><tr><th class="l"></th><th>per week</th><th>per year (×52)</th></tr></thead><tbody>
-        <tr><td class="l">Wage budget</td><td>${money(b.wageBudget)}</td><td>${money(b.wageBudget == null ? null : b.wageBudget * 52)}</td></tr>
-        <tr><td class="l">Payroll</td><td>${money(b.payroll)}</td><td>${money(b.payroll == null ? null : b.payroll * 52)}</td></tr>
-        <tr><td class="l">Room</td><td>${mc(b.headroom)}</td><td>${mc(b.headroom == null ? null : b.headroom * 52)}</td></tr></tbody></table>
-        <div class="chips"><span class="chip">transfer budget remaining <b>${money(b.transferRemaining)}</b></span><span class="chip">balance <b>${money(b.balance)}</b></span></div></div>
-      <div class="tile"><div class="ttitle">Sponsorships</div><div class="sub">Running contracts at the game date. Orange: ends within 365 days. Annual total ${money(T.spTotal)}; ${T.spMedian == null ? "no comparison clubs" : `median of the comparison ${money(T.spMedian)}`}${T.spSimilar == null ? "" : `; clubs of similar reputation ${money(T.spSimilar)}`}.</div>${sponsors()}</div>
-    </div>
-    <div class="tile"><div class="ttitle">League comparison · latest season so far</div><div class="sub">Sorted by wage share over the last 12 months (wages % of income excl. transfers), lowest first; the other columns are the season so far. ${esc(T.peerLabel)}.</div>${league()}</div>`;
-  chartIE(); chartBal();
+    <div class="tile"><div class="ttitle">League comparison · latest season so far</div><div class="sub">Sorted by wage share over the last 12 months (wages % of income excl. transfers), lowest first; the other columns are the season so far. ${esc(T.peerLabel)}.${T.wage12 ? ` You rank ${T.wage12.rank} of ${T.wage12.n} (1 = lowest share); division median ${pct(T.wage12.median)}.` : ""}</div>${league()}</div>
+    <div class="tile"><div class="ttitle">Sponsorships</div><div class="sub">Running contracts at the game date. Orange: ends within 365 days.</div>${sponsors()}</div>
+    <details class="tile" id="ied"><summary class="ttitle">${u("Income")} and ${u("expenditure")}, rolling ${T.roll} months</summary><div class="sub">Sum of the last ${T.roll} months, excluding transfers. Solid = ${esc(T.managed)}, dashed = median of the other clubs in the comparison.</div>
+      <div class="legend"><span><i style="background:var(--green)"></i>income</span><span><i style="background:var(--red)"></i>expenditure</span></div><div id="ie"></div></details>`;
+  document.getElementById("ied").addEventListener("toggle", chartIE);
+  chartBal();
+}
+
+function kpis() {
+  const b = T.budget, w = T.wage12, over = b.headroom != null && b.headroom < 0;
+  const k = (label, value, sub, cls) => `<div class="tile kpi"><div class="k">${label}</div><div class="v ${cls || ""}">${value}</div><div class="s">${sub}</div></div>`;
+  return `<div class="kpis">
+    ${k("Balance", money(b.balance), `net ${mc(T.net6)} over the last 6 months`, b.balance < 0 ? "neg" : "")}
+    ${k("Payroll vs wage budget", `${money(b.payroll)}<small>/wk</small>`, over ? `<span class="neg">+${money(-b.headroom)}/wk over</span> the ${money(b.wageBudget)}/wk budget` : `${money(b.headroom)}/wk under the ${money(b.wageBudget)}/wk budget`, over ? "neg" : "")}
+    ${k("Transfer budget", money(b.transferRemaining), "remaining", (b.transferRemaining ?? 0) <= 0 ? "neg" : "")}
+    ${k(u("Wages % of income", WAGE_TIP), w ? pct(w.pct) : "–", w ? `last 12 months · division median ${pct(w.median)}` : "no 12 months of data", w && w.pct > 70 ? "neg" : "")}
+    ${k("Sponsorship ending within a year", money(T.spExpiring), `${T.spExpiringN} of ${T.sponsors.length} contracts · of ${money(T.spTotal)}/yr`, T.spExpiring > 0 ? "warn" : "")}
+  </div>`;
+}
+
+const WR_TOP = 10;  // the wage-room table shows this many by wage, plus the suggested ones; the rest sit in a collapsed list
+function wageRoom() {
+  const r = T.wageRoom;
+  if (!r) return "";
+  const sg = r.suggest, pick = new Set(sg ? sg.names : []);
+  const head = r.over ? `You need to cut <b class="neg">${money(r.gap)}/wk</b>` : `Room left: <b>${money(-r.gap)}/wk</b>`;
+  let sug = "";
+  if (r.over && sg) {
+    const soon = r.rows.filter(x => pick.has(x.name) && x.soon);
+    sug = sg.names.length
+      ? `<div class="sug">${sg.enough ? "Fewest players to let go" : "Even letting every surplus player go is not enough"}: <b>${sg.names.map(esc).join(", ")}</b>, saving <b>${money(sg.total)}/wk</b> of the ${money(r.gap)}/wk.${soon.length ? ` ${soon.map(x => esc(x.name)).join(", ")} ${soon.length > 1 ? "have" : "has"} under 6 months left, so ${soon.length > 1 ? "their" : "his"} wage goes anyway.` : ""}</div>`
+      : `<div class="sug">No player outside the XI and first reserves earns a wage.</div>`;
+  } else if (r.over) {
+    sug = `<div class="sug">No best XI in save.toml, so no suggestion.</div>`;
+  }
+  const ex = T.wageExplain;
+  const row = x => `<tr class="${pick.has(x.name) ? "cut" : ""}"><td class="l">${esc(x.name)}</td><td>${money(x.wage)}</td><td class="l">${esc(x.role ?? "–")}</td><td>${x.ca ?? "–"}</td><td>${x.age ?? "–"}</td>
+      <td title="${x.cdays == null ? "" : x.cdays + " days from " + esc(r.date)}">${esc(x.cend ?? "–")}${x.soon ? ' <span class="soon">under 6 mo</span>' : ""}</td><td class="l">${pick.has(x.name) ? "suggested" : ""}</td></tr>`;
+  const head_ = `<thead><tr><th class="l">Player</th><th>Wage /wk</th><th class="l">Role</th><th>CA</th><th>Age</th><th>Contract ends</th><th class="l">Cut?</th></tr></thead>`;
+  const shown = r.rows.filter((x, i) => i < WR_TOP || pick.has(x.name)), rest = r.rows.filter((x, i) => i >= WR_TOP && !pick.has(x.name));
+  return `<div class="tile"><div class="ttitle">Wage room</div><div class="big">${head}</div>
+    <div class="sub">Payroll ${money(r.payroll)}/wk against a wage budget of ${money(r.budget)}/wk. Players on loan from other clubs are left out.</div>${sug}
+    ${ex ? `<div class="sub">Wage bill ${money(ex.bill)} over the last 12 months (players + staff + bonuses) is a different figure from the payroll: ${money(ex.payWeek)}/wk = ${money(ex.payYear)}/yr, the weekly figure FM holds against the wage budget.${r.sum < r.payroll ? ` The players listed below add up to ${money(r.sum)}/wk; the other ${money(r.payroll - r.sum)}/wk is not in this list (staff or players out on loan, not checked).` : ""}</div>` : ""}
+    <table>${head_}<tbody>${shown.map(row).join("")}</tbody></table>
+    ${rest.length ? `<details><summary class="sub">The other ${rest.length} players (${money(rest.reduce((t, x) => t + x.wage, 0))}/wk)</summary><table>${head_}<tbody>${rest.map(row).join("")}</tbody></table></details>` : ""}</div>`;
 }
 
 function seasons() {
   if (!T.seasons.length) return `<div class="sub">No rows.</div>`;
-  const rows = [["Total income", s => s.totalIncome, 1], ["Income excl. transfers", s => s.income, 1], ["Total expenditure", s => s.totalExpenditure, 1], ["Expenditure excl. transfers", s => s.expenditure, 1],
-    ["Wage bill (all)", s => s.wages, 1, WAGE_TIP], ["Net transfers (+ = spend)", s => s.transfers, 1, NT_TIP], ["Net (verified)", s => s.net, 0]];
+  const rows = [["Income", s => s.income, 1], ["Expenditure", s => s.expenditure, 1], ["Wage bill (all)", s => s.wages, 1, WAGE_TIP], ["Net transfers (+ = spend)", s => s.transfers, 1, NT_TIP], ["Net (verified)", s => s.net, 0]];
   return `<table><thead><tr><th class="l"></th>${T.seasons.map(s => `<th>${esc(s.label)}</th>`).join("")}</tr></thead><tbody>
-    ${rows.map(([l, f, un, tip]) => `<tr><td class="l">${un ? u(l, tip) : l}</td>${T.seasons.map(s => `<td>${mc(f(s))}</td>`).join("")}</tr>`).join("")}
-    <tr><td class="l">${u("Wages % of income", WAGE_TIP)}</td>${T.seasons.map(s => `<td${s.partial ? ' title="Part season: see the 12-month figure"' : ""}>${pct(s.wagePct)}</td>`).join("")}</tr>
-    <tr><td class="l">Division median</td>${T.seasons.map(s => `<td>${pct(s.medWagePct)}</td>`).join("")}</tr>
-    <tr><td class="l">Rank of ${Math.max(...T.seasons.map(s => s.nWagePct))}</td>${T.seasons.map(s => `<td>${s.rankWagePct ?? "–"}${s.rankWagePct ? " / " + s.nWagePct : ""}</td>`).join("")}</tr></tbody></table>`;
+    ${rows.map(([l, f, un, tip]) => `<tr><td class="l">${un ? u(l, tip) : l}</td>${T.seasons.map(s => `<td>${mc(f(s))}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
 }
 
 function sponsors() {
   if (!T.sponsors.length) return `<div class="sub">No running contracts.</div>`;
   return `<table><thead><tr><th class="l">Kind</th><th>per year</th><th>start</th><th>end</th><th>days left</th></tr></thead><tbody>${T.sponsors.map(s =>
-    `<tr style="${s.expiring ? "color:var(--orange)" : ""}"><td class="l"${s.unnamed ? ` title="fmsave doesn't name this sponsorship kind"` : ""}>${esc(s.kind)}</td><td>${money(s.annual)}</td><td>${esc(s.start)}</td><td>${esc(s.end)}</td><td>${s.days}</td></tr>`).join("")}
-    <tr><td class="l"><b>Total</b></td><td><b>${money(T.spTotal)}</b></td><td></td><td></td><td></td></tr></tbody></table>`;
+    `<tr style="${s.expiring ? "color:var(--orange)" : ""}"><td class="l"${s.unnamed ? ` title="fmsave doesn't name this sponsorship kind"` : ""}>${esc(s.kind)}</td><td>${money(s.annual)}</td><td>${esc(s.start)}</td><td>${esc(s.end)}</td><td>${s.days}</td></tr>`).join("")}</tbody>
+    <tfoot><tr><td class="l"><b>Total</b></td><td><b>${money(T.spTotal)}</b></td><td></td><td></td><td></td></tr></tfoot></table>`;
 }
 
 function league() {
-  return `<table><thead><tr><th class="l">Club</th><th>months</th><th>${u("income")}</th><th>${u("expenditure")}</th><th>${u("wage bill (all)", WAGE_TIP)}</th><th>${u("wages % (12 mo)", WAGE_TIP)}</th><th>net</th><th>balance</th><th>wage budget /wk</th><th>payroll /wk</th><th>sponsors /yr</th></tr></thead><tbody>
-    ${T.table.map(r => `<tr class="${r.me ? "me" : ""}"><td>${esc(r.club)}</td><td>${r.n}</td><td>${money(r.income)}</td><td>${money(r.expenditure)}</td><td>${money(r.wages)}</td><td>${pct(r.wagePct)}</td><td>${mc(r.net)}</td><td>${mc(r.balance)}</td><td>${money(r.wageBudget)}</td><td>${money(r.payroll)}</td><td>${r.sponsors == null ? "–" : money(r.sponsors)}</td></tr>`).join("")}</tbody></table>`;
+  const w = T.wage12;
+  return `<table><thead><tr><th class="l">Club</th><th>${u("income")}</th><th>${u("expenditure")}</th><th>${u("wage bill (all)", WAGE_TIP)}</th><th>${u("wages % (12 mo)", WAGE_TIP)}</th><th>net</th><th>balance</th><th>wage budget /wk</th><th>payroll /wk</th><th>sponsors /yr</th></tr></thead><tbody>
+    ${T.table.map(r => `<tr class="${r.me ? "me" : ""}"><td>${esc(r.club)}</td><td>${money(r.income)}</td><td>${money(r.expenditure)}</td><td>${money(r.wages)}</td><td>${pct(r.wagePct)}</td><td>${mc(r.net)}</td><td>${mc(r.balance)}</td><td>${money(r.wageBudget)}</td><td>${money(r.payroll)}</td><td>${r.sponsors == null ? "–" : money(r.sponsors)}</td></tr>`).join("")}</tbody>
+    ${w ? `<tfoot><tr><td class="l"><b>Division median</b></td><td></td><td></td><td></td><td><b>${pct(w.median)}</b></td><td colspan="5"></td></tr></tfoot>` : ""}</table>`;
 }
 
-function frame(box, series, bars) {
+// round tick values: a step of 1, 2, 2.5, 5 × a power of ten, the range widened to whole steps
+function niceScale(lo, hi) {
+  const raw = (hi - lo) / 4 || 1, mag = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / mag;
+  const st = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * mag;
+  const a = Math.floor(lo / st + 1e-9) * st, z = Math.ceil(hi / st - 1e-9) * st, n = Math.round((z - a) / st);
+  return { lo: a, hi: z, ticks: Array.from({ length: n + 1 }, (_, i) => a + i * st) };
+}
+
+function frame(box, ms, series, bars) {
   const W = Math.round(box.clientWidth) || 460, H = Math.round(Math.min(300, W * 0.6)), L = 54, R = 8, Tp = 10, B = 24;
   const vals = series.flatMap(s => s.v).concat(bars || []).filter(v => v != null);
-  let lo = Math.min(0, ...vals), hi = Math.max(0, ...vals);
-  if (hi === lo) hi = lo + 1;
-  const n = T.months.length, X = i => L + (n < 2 ? 0 : i / (n - 1)) * (W - L - R), Y = v => Tp + (hi - v) / (hi - lo) * (H - Tp - B);
-  const ticks = Array.from({ length: 5 }, (_, i) => lo + (hi - lo) * i / 4);
-  const step = Math.max(1, Math.ceil(n / Math.max(2, Math.floor((W - L) / 56))));
+  const sc = niceScale(Math.min(0, ...vals), Math.max(0, ...vals)), lo = sc.lo, hi = sc.hi === sc.lo ? sc.lo + 1 : sc.hi;
+  const n = ms.length, X = i => L + (n < 2 ? 0 : i / (n - 1)) * (W - L - R), Y = v => Tp + (hi - v) / (hi - lo) * (H - Tp - B);
+  const step = Math.max(1, Math.ceil(n / Math.max(2, Math.floor((W - L) / 80))));  // a label every `step` months back from the latest, 80 px apart at least
   let svg = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img">`;
-  svg += ticks.map(t => `<line class="g" x1="${L}" x2="${W - R}" y1="${Y(t)}" y2="${Y(t)}"/><text x="${L - 4}" y="${Y(t) + 4}" text-anchor="end">${money(t)}</text>`).join("");
-  svg += T.months.map((m, i) => (i % step === 0 && n - 1 - i >= step * 0.6) || i === n - 1 ? `<text x="${X(i)}" y="${H - 6}" text-anchor="middle">${esc(m.m)}</text>` : "").join("");
+  svg += sc.ticks.map(t => `<line class="g" x1="${L}" x2="${W - R}" y1="${Y(t)}" y2="${Y(t)}"/><text x="${L - 4}" y="${Y(t) + 4}" text-anchor="end">${money(t)}</text>`).join("");
+  svg += ms.map((m, i) => (n - 1 - i) % step === 0 ? `<text x="${X(i)}" y="${H - 6}" text-anchor="middle">${esc(m.m)}</text>` : "").join("");
   if (bars) {
     const bw = Math.max(2, (W - L - R) / Math.max(n, 1) * 0.6);
-    svg += T.months.map((m, i) => m.net == null ? "" : `<rect x="${X(i) - bw / 2}" y="${Math.min(Y(0), Y(m.net))}" width="${bw}" height="${Math.max(1, Math.abs(Y(m.net) - Y(0)))}" fill="var(--${m.net < 0 ? "red" : "green"})" fill-opacity=".45"><title>${esc(m.m)} net ${money(m.net)}</title></rect>`).join("");
+    svg += ms.map((m, i) => m.net == null ? "" : `<rect x="${X(i) - bw / 2}" y="${Math.min(Y(0), Y(m.net))}" width="${bw}" height="${Math.max(1, Math.abs(Y(m.net) - Y(0)))}" fill="var(--${m.net < 0 ? "red" : "green"})" fill-opacity=".45"><title>${esc(m.m)} net ${money(m.net)}</title></rect>`).join("");
   }
   for (const s of series) {
     let d = "", pen = false;
     s.v.forEach((v, i) => { if (v == null) { pen = false; return; } d += `${pen ? "L" : "M"}${X(i).toFixed(1)} ${Y(v).toFixed(1)}`; pen = true; });
     svg += `<path d="${d}" stroke="var(--${s.c})" ${s.dash ? 'stroke-dasharray="5 4" stroke-opacity=".7"' : ""}/>`;
-    if (!s.dash) svg += s.v.map((v, i) => v == null ? "" : `<circle cx="${X(i)}" cy="${Y(v)}" r="2.5" fill="var(--${s.c})"><title>${esc(T.months[i].m)}: ${money(v)}</title></circle>`).join("");
+    if (!s.dash) svg += s.v.map((v, i) => v == null ? "" : `<circle cx="${X(i)}" cy="${Y(v)}" r="2.5" fill="var(--${s.c})"><title>${esc(ms[i].m)}: ${money(v)}</title></circle>`).join("");
   }
   box.innerHTML = svg + "</svg>";
 }
-const chartIE = () => frame(document.getElementById("ie"), [{ v: T.months.map(m => m.inc), c: "green" }, { v: T.months.map(m => m.exp), c: "red" },
-  { v: T.months.map(m => m.pinc), c: "green", dash: 1 }, { v: T.months.map(m => m.pexp), c: "red", dash: 1 }]);
-const chartBal = () => frame(document.getElementById("bal"), [{ v: T.months.map(m => m.bal), c: "blue" }], T.months.map(m => m.net));
+function chartIE() {
+  const box = document.getElementById("ie"), ms = T.months.filter(m => m.inc != null || m.exp != null);  // a rolling sum needs its full months
+  if (!box || !box.offsetParent && !box.clientWidth) return;
+  if (!ms.length) { box.innerHTML = `<div class="sub">Needs ${T.roll} months of data.</div>`; return; }
+  frame(box, ms, [{ v: ms.map(m => m.inc), c: "green" }, { v: ms.map(m => m.exp), c: "red" }, { v: ms.map(m => m.pinc), c: "green", dash: 1 }, { v: ms.map(m => m.pexp), c: "red", dash: 1 }]);
+}
+const chartBal = () => frame(document.getElementById("bal"), T.months, [{ v: T.months.map(m => m.bal), c: "blue" }], T.months.map(m => m.net));
+
 
 let rz = 0;
 window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { if (T && !T.error) { chartIE(); chartBal(); } }, 100); });

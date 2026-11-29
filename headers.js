@@ -83,7 +83,10 @@
     // finance
     "finance:per week": "Weekly figure", "finance:per year (×52)": "Weekly figure × 52, as FM's screen shows it",
     "finance:Kind": "Type of sponsorship", "finance:per year": "Value per year", "finance:start": "Contract start", "finance:end": "Contract end",
-    "finance:days left": "Days until the contract ends", "finance:months": "Months of finance data counted this season",
+    "finance:days left": "Days until the contract ends", "finance:Wage /wk": "Weekly wage (from the save file)",
+    "finance:Role": "Best XI role: starter, first reserve (best player not in the XI for a slot), or not in the XI",
+    "finance:Contract ends": "Contract end date; \"under 6 mo\" = 183 days or fewer from the game date, so the wage goes anyway",
+    "finance:Cut?": "Suggested to let go: the fewest players outside the XI and first reserves whose wages cover the overrun, highest wage first",
     "finance:income": "Income this season so far, excluding transfers", "finance:expenditure": "Expenditure this season so far, excluding transfers",
     "finance:wage bill (all)": "Total wage costs this season so far: players + staff, incl. bonuses (inferred, not checked line by line)",
     "finance:wages % (12 mo)": "Wage bill (players + staff, incl. bonuses) as a share of income excl. transfers, over the last 12 months",
