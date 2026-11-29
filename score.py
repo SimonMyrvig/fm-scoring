@@ -3736,6 +3736,129 @@ def decision_strip(tiles):
     return [{"kind": "decision", "items": items}]
 
 
+# --- the decision brief: the squad page's first tile ("what should I do now?"), made only from tiles the build already has ---
+
+BRIEF_MIN_GAIN = 0.5  # a signing is worth a line when he beats the weakest starter of his slot group by this much
+BRIEF_LINES = 7  # at most this many lines
+BRIEF_LINKS = {  # where each line's evidence is (page, tile id); the one place to change when pages move
+    "money": "finance.html", "contracts": "xi.html", "signings": "targets.html", "youth": "development.html#t-youth",
+    "decline": "development.html#t-decline", "staff": "staff.html#t-vacancies", "next": "tactics.html#opp"}
+
+BRIEF_LABELS = {"money": "wage room", "contracts": "best XI", "signings": "signings", "youth": "youth pathway", "decline": "decline watch",
+                "staff": "vacancies", "next": "opponent"}  # the link's text
+
+
+def _brief_date(iso, year=False):
+    """'2031-06-30' -> '30 Jun' (with the year: '30 Jun 2031')."""
+    try:
+        y, m, d = (int(x) for x in iso[:10].split("-"))
+        return f"{d} {'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split()[m - 1]}" + (f" {y}" if year else "")
+    except (ValueError, IndexError, AttributeError):
+        return iso or ""
+
+
+def decision_brief(currency, game, xi, fin, youth, trends, vac, tactics):
+    """The squad page's first tile, kind "brief": at most BRIEF_LINES lines, each one decision with the number behind it and a link (BRIEF_LINKS).
+    Fixed order, no common score: money (over the wage budget), contracts (best-XI starters and cover with a year or less), signings
+    (BRIEF_MIN_GAIN+), youth, decline, staff, the next match. Every number is read from what the stages already made: `xi` (xi_page's tiles),
+    `fin` (finance_page's dict), `youth` (its youth tile), `trends` (the decline tile among them), `vac` (staff_vacancies' tiles) and
+    `tactics` (tactics_page's dict); a source that is None or empty gives no line. Each category's first line goes in first, then the extra
+    lines in category order up to the cap. [] when there is nothing to say."""
+    cats = []  # (category, [lines])
+
+    def add(cat, lines):
+        if lines:
+            cats.append((cat, [{"text": t, "to": BRIEF_LINKS[cat], "label": BRIEF_LABELS[cat]} for t in lines]))
+
+    money = lambda v: fin_money(v, currency)
+    # 1. money
+    room = fin.get("wageRoom") if isinstance(fin, dict) else None
+    if room and room.get("over"):
+        gap, sug = room["gap"], room.get("suggest")
+        head = f"{money(gap)}/wk over the wage budget"
+        if sug and sug["enough"]:
+            names = sug["names"]
+            head += f": selling {', '.join(names) if len(names) <= 3 else ', '.join(names[:2]) + f' and {len(names) - 2} more'} (in no XI slot or cover) covers it"
+        elif sug:
+            head += (f": selling all {len(sug['names'])} players in no XI slot or cover ({money(sug['total'])}/wk) still leaves {money(gap - sug['total'])} to find,"
+                     " so a starter or cover must go too")
+        add("money", [head])
+    # 2. contracts: starters and cover with a year or less left; the ones who can sign a pre-contract elsewhere (PRE_CONTRACT_DAYS) first
+    tile = next((t for t in xi or [] if t.get("xi")), None)
+    ends = {}
+    for s in (tile["slots"] if tile else []):
+        for key, role in (("player", "starter"), ("backup", "cover")):
+            p = s.get(key)
+            if p and p.get("cdays") is not None and p["cdays"] <= CONTRACT_ALERT_DAYS and p["name"] not in ends:
+                ends[p["name"]] = (p["cdays"] > PRE_CONTRACT_DAYS, role != "starter", p["cdays"], p["name"], role, s["slot"], p.get("cend"))
+    lines = []
+    for _, _, cd, name, role, slot, cend in sorted(ends.values())[:2]:
+        lines.append(f"Renew {name} ({role} at {slot}, ends {_brief_date(cend)})"
+                     + ("; under 6 months left, he can agree a pre-contract elsewhere now" if cd <= PRE_CONTRACT_DAYS else ""))
+    if len(ends) > 2:
+        lines[0] += f"; {len(ends) - 2} more first-team contracts end within a year"
+    add("contracts", lines)
+    # 3. signings
+    groups = [t for t in xi or [] if t.get("xiCands")]
+    if groups:
+        best = []
+        for g in groups:
+            c = max(g["rows"], key=lambda c: (c["gain"], c["name"]), default=None)
+            if c and c["gain"] >= BRIEF_MIN_GAIN:
+                best.append((c["gain"], c["name"], g["pos"], c))
+        best.sort(key=lambda b: (-b[0], b[1]))
+        lines = []
+        for gain, name, pos, c in best[:2]:
+            how = ("free agent" if c["club"] == "Free agent" else f"pre-contract, no fee, from {c['club']}" if c["pre"]
+                   else f"{money(c['value'])}, from {c['club']}" if c.get("value") else f"from {c['club']}")
+            lines.append(f"Sign {name} ({how}): +{gain:.1f} at {pos}")
+        add("signings", lines or [f"No signing improves the XI by {BRIEF_MIN_GAIN:.1f}+ within the budget"])
+    # 4. youth: the development page's youth verdicts
+    rows = youth.get("rows", []) if youth else []
+    lines = [f"Recall {r['name']} from loan (ready at {r['slot']})" if r["loan"] else f"Promote {r['name']} (ready at {r['slot']})" for r in rows if r["verdict"] == "ready"]
+    lines += [f"Loan out {r['name']} ({r['age']}, {r['mins'] or 0} min)" for r in rows if r["verdict"] == "loan" and not r["loan"]]
+    add("youth", lines)
+    # 5. decline watch
+    dec = next((t for t in trends or [] if t.get("kind") == "decline"), None)
+    lines = []
+    for r in (dec["rows"] if dec else [])[:2]:
+        since = _brief_date(dec["window"]["date"], year=True).split(" ", 1)[1]
+        what = (f"CA {r['dca']:+d}" if r.get("dca") is not None else f"score {r['dscore']:+.1f}").replace("-", "−")
+        lines.append(f"Let {r['name']}'s contract run down ({r['age']}, {what} since {since})" if r.get("hint") == "let contract run down"
+                     else f"Sell {r['name']} ({r['age']}, {what} since {since}) while his value holds")
+    add("decline", lines)
+    # 6. staff: vacant and open jobs
+    vt = next((t for t in vac or [] if t.get("kind") == "vacancies"), None)
+    rows = [v for v in (vt["rows"] if vt else []) if v.get("kind") in ("vacant", "open")]
+    lines = [f"Hire a {v['job'].lower()} ({v['employed']}/{v['max']} places used)" if v["kind"] == "open" and v.get("max")
+             else f"Hire a {v['job'].lower()}" + (f" for {v['team']}" if v.get("team") else "") + " (nobody holds the job)" for v in rows[:2]]
+    if len(rows) > 2 and lines:
+        lines[0] += f"; {len(rows) - 2} more staff jobs open"
+    add("staff", lines)
+    # 7. the next match (informational)
+    opp = tactics.get("opp") if isinstance(tactics, dict) else None
+    if opp and opp.get("mode") == "fixture" and opp.get("default") in (opp.get("next") or {}):
+        nm = opp["next"][opp["default"]]
+        season = max(tactics.get("seasons") or [{}], key=lambda s: s.get("year", 0))
+        table = season.get("table") or []
+        name = next((t["name"] for t in table if t["uid"] == opp["default"]), None)
+        place = next((i for i, t in enumerate(table, 1) if t.get("me")), None)
+        if name:
+            add("next", [f"Next match: {name} ({nm['kind']}, {'home' if nm['home'] else 'away'}, {_brief_date(nm['date'])})"
+                         + (f"; you are {ordinal(place)} of {len(table)} in the table" if place else "")])
+    picked = [(i, 0, ls[0]) for i, (c, ls) in enumerate(cats)]
+    spare = BRIEF_LINES - len(picked)
+    for i, (c, ls) in enumerate(cats):
+        for j, extra in enumerate(ls[1:], 1):
+            if spare > 0 and c != "next":
+                picked.append((i, j, extra))
+                spare -= 1
+    out = [x[2] for x in sorted(picked, key=lambda x: x[:2])][:BRIEF_LINES]
+    if not out:
+        return []
+    return [{"kind": "brief", "pos": "What to do now" + (f" · {_brief_date(game, year=True)}" if game else ""), "lines": out}]
+
+
 def development_page(save_dir, w, cfg, managed, xi, squad=()):
     """The development page's tiles: the youth pathway tile (from xi_page's output `xi`), then loans, trends, declines.
     `squad` = the managed club's rows (build()'s signed_up). (build() runs the loans and the trends as separate stages.)"""
@@ -4186,6 +4309,7 @@ def _build(save, stages):
     staff_batches = recent_batches(save, cfg, "last_staff_batch", "last_staff_names")
     xi = job_xi.result() or []
     world, loans, tactics = job_players.result()
+    fin, trends, vac = job_fin.result(), job_trends.result(), job_vac.result()  # each stage's result is read once (a replayed print otherwise)
     pages = {
         "squad": (squad_cols(w), signed_up),
         # every player in the save (world/, from `import`), else every other player observed
@@ -4208,20 +4332,22 @@ def _build(save, stages):
         # who'd improve the XI, then young talents
         "targets": ([], [*([{"section": "Players who'd improve your XI", "xi": True}, *(t for t in xi if t.get("kind") == "signsum"), *(t for t in xi if t.get("xiCands")), *(t for t in xi if t.get("young"))]
                            if any(t.get("xiCands") for t in xi) else [{"note": "No signings yet: they need the save file (import) and an `xi` list in save.toml."}])]),
-        "development": ([], (lambda tiles: [*decision_strip(tiles), *tiles])([*([t for t in xi if t.get("youth")][:1]), *loans, *job_trends.result()])
+        "development": ([], (lambda tiles: [*decision_strip(tiles), *tiles])([*([t for t in xi if t.get("youth")][:1]), *loans, *trends])
                         or [{"note": "Nothing to show yet: this page needs the save file (import) and an `xi` list in save.toml."}]),
         "tactics": ([], tactics),  # the team and starters against the league, from the match data
-        "finance": ([], job_fin.result()),  # the club's money against its division, from finance/<date>/
+        "finance": ([], fin),  # the club's money against its division, from finance/<date>/
     }
     ss = job_ss.result()
+    wf = world_files(save_dir)
+    brief = decision_brief(load_config().get("currency", "£"), wf[-1].name[:10] if wf else None, xi, fin, next((t for t in xi if t.get("youth")), None), trends, vac, tactics)
     extras = {
-        "squad": {"top": contract_alerts(save_dir, managed, signed_up, xi), "teams": squad_teams(cfg, signed_up)},
+        "squad": {"top": [*brief, *contract_alerts(save_dir, managed, signed_up, xi)], "teams": squad_teams(cfg, signed_up)},
         "similar": merge_similar([j.result() for j in jobs_sim]),  # not a page: write_pages puts it in history/similar.js
         # the divisions' medians of the charts page's attributes, then players' search minimums per position
         "players": {"bottom": [{"section": "FM search helpers", "collapsed": True}, *filter(None, [division_medians(chart)]),
                                *filters(signed_up, w)]},
         # staff who'd beat the club's, then staff search minimums per role
-        "staff": {"teams": staff_teams, "top": [*job_vac.result(), *staff_coverage(club_staff, ss, roles, w.get("staff_names", {}), staff_limits(cfg, club_staff, list(roles))), *([{"kind": "staffBeat", "pos": "Staff who'd beat yours", "roles": ss}] if ss else [])],
+        "staff": {"teams": staff_teams, "top": [*vac, *staff_coverage(club_staff, ss, roles, w.get("staff_names", {}), staff_limits(cfg, club_staff, list(roles))), *([{"kind": "staffBeat", "pos": "Staff who'd beat yours", "roles": ss}] if ss else [])],
                   "bottom": [{"section": "FM staff search minimums", "collapsed": True},
                              *staff_filters(club_staff, roles, w.get("staff_words", {}), w.get("staff_names", {}))]},
     }

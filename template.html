@@ -50,6 +50,7 @@ __THEME__
   .loan { font-size: 11px; margin-left: 6px; user-select: none; } .loan.in { color: var(--blue); } .loan.out { color: var(--red); } .loan.trial { color: var(--yellow); }
   .team { font-size: 11px; margin-left: 6px; user-select: none; color: var(--green); }  /* youth team: U18 */
   td.dim, .sub { color: var(--dim); }
+  ol.brief { margin: 0; padding-left: 22px; line-height: 1.7; } ol.brief a { white-space: nowrap; font-size: 12px; margin-left: 4px; color: var(--dim); } ol.brief a:hover { color: var(--blue); }
   .t0 { color: var(--red); } .t1 { color: var(--orange); } .t2 { color: var(--yellow); }
   .t3 { color: var(--cyan); } .t4 { color: var(--green); }
   .tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }  /* two columns; sort.js adds .one when a tile's table would scroll sideways in half the width */
@@ -434,6 +435,7 @@ let toggles = Object.fromEntries(TOGGLES.map(t => [t.key, t.on ?? true]));
 // Teams (squad page, once an import has written team_slot): All, then one team at a time. TEAMS = [{slot, label, title, n}] (score.py squad_teams); teamSel = a slot, or null for all
 const TEAMS = EXTRAS.teams || [];
 let teamSel = null;
+let briefOpen = true;  // the squad page's decision brief (TILE_RENDER.brief): open or collapsed, saved with the page state
 // Staff candidate filters (staff page, keys a / w), two independent ticks held in `sfMode` ("", "a", "w" or "aw"): a = free agents, w = "likely" (at a club below yours in your nation); neither = everyone, one = that kind, both = free or likely (score.py staff_filtered). Saved with the page state (`sf2`; an old `sf` "a" stays a, an old "w" (willing = free + likely) becomes both)
 const SF_ON = PAGE === "staff" && [...(EXTRAS.top || []), ...(EXTRAS.bottom || [])].some(f => (f.kind === "vacancies" && f.rows.length) || f.kind === "staffBeat");
 let sfMode = "";
@@ -458,12 +460,13 @@ try {
   if (s.toggles && s.tv === 5) toggles = { ...toggles, ...s.toggles };
   if (HAS_POS && s.posSel) posSel = s.posSel;
   if (s.allCols) allCols = true;
+  if (s.brief === false) briefOpen = false;
   if (TEAMS.some(t => t.slot === s.team)) teamSel = s.team;
   if (SF_ON) { const v = typeof s.sf2 === "string" ? s.sf2 : s.sf === "w" ? "aw" : s.sf; sfMode = (String(v || "").includes("a") ? "a" : "") + (String(v || "").includes("w") ? "w" : ""); }
 } catch (e) {}
 setVis();
 function save() {
-  try { localStorage.setItem(STORE, JSON.stringify({ sortKey: sortKey === POS_COL.key ? null : sortKey, dir, q: input.value, toggles, tv: 5, posSel, allCols, team: teamSel, sf2: sfMode })); } catch (e) {}
+  try { localStorage.setItem(STORE, JSON.stringify({ sortKey: sortKey === POS_COL.key ? null : sortKey, dir, q: input.value, toggles, tv: 5, posSel, allCols, team: teamSel, sf2: sfMode, brief: briefOpen })); } catch (e) {}
 }
 
 function tier(v, [lo, hi]) {
@@ -1096,6 +1099,10 @@ TILE_RENDER.decline = f => !f.rows.length ? `<div class="tile xi" id="t-decline"
     <th class="num">Value</th><th class="num">Contract</th><th>Hint</th></tr></thead>
   <tbody>${f.rows.map(o => `<tr><td>${trendWho(o)}</td><td class="num">${o.age}</td><td>${esc(o.best ?? "–")}</td>${trendD(o.dca, 0)}${trendD(o.dscore, 1)}
     <td class="num">${o.value ? FMT.money(o.value) : "–"}</td>${contractCell(o)}<td class="${o.hint === "sell while value holds" ? "t1" : "dim"}">${esc(o.hint || "")}</td></tr>`).join("")}</tbody></table></div>`;
+// Squad page: the decision brief (decision_brief() in score.py): one decision per line, each linking to its evidence
+TILE_RENDER.brief = f => `<details class="tile xi collapse" id="t-brief"${briefOpen ? " open" : ""}><summary><span class="ttitle">${esc(f.pos)}</span> <span class="sub">· ${f.lines.length} ${f.lines.length === 1 ? "thing" : "things"} to look at</span></summary>
+  <ol class="brief">${f.lines.map(l => `<li>${esc(l.text)} <a href="${esc(l.to)}" title="the evidence">${esc(l.label)} →</a></li>`).join("")}</ol></details>`;
+document.addEventListener("toggle", e => { if (e.target.id === "t-brief") { briefOpen = e.target.open; save(); } }, true);
 TILE_RENDER.contracts = f => `<details class="tile xi collapse"><summary><span class="ttitle">${esc(f.pos)}</span> <span class="sub">· ${f.n} within 12 months${f.soon ? `, <span class="t0">${f.soon} within 6</span>` : ""}: ${esc([...f.rows].sort((a, b) => (a.where === "first team" ? 0 : 1) - (b.where === "first team" ? 0 : 1)).slice(0, 3).map(r => r.name).join(", "))}${f.n > 3 ? ` and ${f.n - 3} more` : ""}</span></summary>
   <div class="sub">${esc(f.sub || "")}</div><table><thead><tr><th>Player</th><th class="num">Age</th><th class="num">CA</th><th class="num">PA</th><th>Best</th><th class="num">Left</th><th>Where</th><th>Hint</th></tr></thead>
   <tbody>${f.rows.map(r => `<tr><td>${esc(r.name)}</td><td class="num">${r.age}</td><td class="num">${r.ca ?? "–"}</td><td class="num">${r.pa ?? "–"}</td>
