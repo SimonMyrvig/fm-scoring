@@ -118,6 +118,9 @@ __THEME__
   #xivfm u { text-decoration: none; color: var(--fg); }
   .warn { color: var(--orange); font-size: 11px; margin-left: 6px; cursor: help; }
   .pre { color: var(--green); font-size: 11px; cursor: help; }
+  .tiles th.group { text-align: left; font-weight: 700; padding-top: 10px; }
+  .tile.strip { padding: 8px 18px; font-size: 14px; } .strip a { color: inherit; text-decoration: none; } .strip a:hover { text-decoration: underline; } .strip b { font-size: 16px; }
+  details.legend { margin: 2px 0 6px; } details.legend > summary { cursor: pointer; }
   details.tile.collapse > summary { cursor: pointer; } details.tile.collapse:not([open]) { padding-top: 8px; padding-bottom: 8px; }
   details.tile.collapse[open] > summary { margin-bottom: 8px; }
   .tiles .tile.xi { grid-column: 1 / -1; } .xi td.slot { white-space: normal; max-width: 280px; } .xi .roles { display: block; font-size: 11px; }
@@ -228,10 +231,11 @@ const FMT = {
   delta: v => Math.abs(v) < 0.05 ? "0.0" : (v > 0 ? "+" : "−") + Math.abs(v).toFixed(1),
   win: v => Math.abs(v) < 0.05 ? "0.0" : (v > 0 ? "+" : "−") + Math.abs(v).toFixed(1),  // %win: win-rate points vs an all-12 team
   pts: v => Math.abs(v) < 0.05 ? "0.0" : (v > 0 ? "+" : "−") + Math.abs(v).toFixed(1),  // keeper pts: league points a season vs a level-12 keeper
+  gap: v => v < 0.05 ? "0.0" : "+" + v.toFixed(1),  // staff: best score minus the score in his current job (red = far better elsewhere: RANGE.gap runs 3 → 0)
   score: v => v.toFixed(1),  // the Score column (the best position's score): not "f1", which marks the per-position columns
 };
 // Colour bands: value range mapped to red → green in five steps (t0–t4)
-const RANGE = { delta: [-1, 1], f1: [6, 13], f2: [6.5, 7.1], pct: [0.6, 1.0], attr: [5, 15], win: [-90, -10], pts: [-4, 5], score: [6, 13] };  // f2: average match rating
+const RANGE = { gap: [3, 0], delta: [-1, 1], f1: [6, 13], f2: [6.5, 7.1], pct: [0.6, 1.0], attr: [5, 15], win: [-90, -10], pts: [-4, 5], score: [6, 13] };  // f2: average match rating
 const COLS = __COLS__;
 const WEIGHTS = __WEIGHTS__;  // { position or staff role: { attribute: weight } }
 const WIN = __WIN__;  // { attribute: %win at levels 1–18 }, biggest effect first
@@ -408,10 +412,10 @@ let pageStart = 0, base = [];
 const input = document.getElementById("filter"), help = document.getElementById("help"), detail = document.getElementById("detail");
 const DEFAULT_SORT = COLS.find(c => c.default)?.key ?? (COLS.some(c => c.key === "vsAge") ? "vsAge" : COLS.find(c => c.num && c.fmt)?.key);
 let sortKey = DEFAULT_SORT, dir = -1, cur = { r: 0, c: 0 }, view = [];
-// Columns marked "more" (score.py world_page) show only with "all columns" (v). COLS is every column (filters find them all); VIS what the table shows: cur.c, sorting and clicks index VIS
+// Columns marked "more" (score.py world_page, staff_cols) show only with "all columns" (v); those marked "less" (the staff table's merged coach columns) show only without it. COLS is every column (filters find them all); VIS what the table shows: cur.c, sorting and clicks index VIS
 const HAS_MORE = COLS.some(c => c.more);
 let allCols = false, VIS = COLS;
-function setVis() { VIS = allCols ? COLS : COLS.filter(c => !c.more); }
+function setVis() { VIS = allCols ? COLS.filter(c => !c.less) : COLS.filter(c => !c.more); }
 
 try {
   const s = JSON.parse(localStorage.getItem(STORE) || "{}");
@@ -1022,10 +1026,10 @@ TILE_RENDER.trends = f => {
     W.map(x => trendD(o[x.key]?.ca, 0) + trendD(o[x.key]?.score, 1)).join("") + `<td class="wrap sub">${esc(o.chg || "")}</td></tr>`;
   const part = (title, list, none) => `<tr><th class="group" colspan="${5 + 2 * W.length}">${title}</th></tr>` +
     (list.map(row).join("") || `<tr><td colspan="${5 + 2 * W.length}" class="dim">${none}</td></tr>`);
-  return `<div class="tile xi"><div class="ttitle">${esc(f.pos)} <span class="sub">· ${f.n} players · ${esc(f.sub)}</span></div><table>
+  return `<div class="tile xi" id="t-trends"><div class="ttitle">${esc(f.pos)} <span class="sub">· ${f.n} players · ${esc(f.sub)}</span></div><table>
     <thead>${head}</thead><tbody>${part("Risers", f.risers, "no one improved yet")}${part("Fallers", f.fallers, "no one fell")}</tbody></table></div>`;
 };
-TILE_RENDER.decline = f => `<div class="tile xi"><div class="ttitle">${esc(f.pos)} <span class="sub">· ${f.rows.length} · ${esc(f.sub)}</span></div><table>
+TILE_RENDER.decline = f => !f.rows.length ? `<div class="tile xi" id="t-decline"><div class="ttitle">${esc(f.pos)} <span class="sub">· 0 · ${esc(f.sub)}</span></div><div class="dim">${esc(f.empty)}</div></div>` : `<div class="tile xi" id="t-decline"><div class="ttitle">${esc(f.pos)} <span class="sub">· ${f.rows.length} · ${esc(f.sub)}</span></div><table>
   <thead><tr><th>Player <span class="sub">CA/PA</span></th><th class="num">Age</th><th>Best</th><th class="num" title="CA change ${esc(f.window.label)}">ΔCA</th><th class="num" title="best-score change ${esc(f.window.label)}">Δ score</th>
     <th class="num">Value</th><th class="num">Contract</th><th>Hint</th></tr></thead>
   <tbody>${f.rows.map(o => `<tr><td>${trendWho(o)}</td><td class="num">${o.age}</td><td>${esc(o.best ?? "–")}</td>${trendD(o.dca, 0)}${trendD(o.dscore, 1)}
@@ -1035,22 +1039,48 @@ TILE_RENDER.contracts = f => `<details class="tile xi collapse"><summary><span c
   <tbody>${f.rows.map(r => `<tr><td>${esc(r.name)}</td><td class="num">${r.age}</td><td class="num">${r.ca ?? "–"}</td><td class="num">${r.pa ?? "–"}</td>
     <td>${esc(r.best || "")}${r.score != null ? ` <span class="sub">${r.score.toFixed(1)}</span>` : ""}</td><td class="num">${esc(r.end || "")}</td>
     <td class="num ${r.months <= 6 ? "t0" : r.months <= 12 ? "t2" : ""}">${r.months.toFixed(1)} mo</td><td>${esc(r.where)}</td><td class="${/^renew if/.test(r.hint || "") ? "t2" : /^renew/.test(r.hint || "") ? "t4" : /^let go/.test(r.hint || "") ? "t1" : ""}">${esc(r.hint || "")}</td></tr>`).join("")}</tbody></table></details>`;
-// Development page: players out on loan (loan_tiles() in score.py), and young players who could go
+// Development page: players out on loan (loan_tiles() in score.py)
 const LOAN_CLASS = { "working": "t4", "few minutes": "t1", "check": "dim" };
 TILE_RENDER.loans = f => {
-  const cols = 8, sub = (t, label) => `<tr><th class="group" colspan="${cols}" title="${esc(label)}">${t}</th></tr>`;
-  const loanRow = c => `<tr><td>${esc(c.name)}${abilTag(c)}</td><td class="num">${c.age ?? "–"}</td><td class="wrap">${esc(c.club)} <span class="sub">${esc(c.div)}</span></td>
+  const loanRow = c => `<tr><td>${esc(c.name)}${abilTag(c)} <span class="sub ${c.early ? "t2" : ""}" title="${c.cend ? `contract ends ${c.cend}${c.early ? `, before the season ends (${f.seasonEnd})` : ""}` : "no contract end"}">${c.cend ? `ends ${cShort(c.cend)}${c.early ? " (before season end)" : ""}` : ""}</span></td><td class="num">${c.age ?? "–"}</td><td class="wrap">${esc(c.club)} <span class="sub">${esc(c.div)}</span></td>
       <td class="num">${c.mins ?? "–"}</td><td class="num">${c.rating != null ? c.rating.toFixed(2) : "–"}</td>
       <td class="num ${c.change > 0 ? "t4" : c.change < 0 ? "t0" : "dim"}" title="${esc(c.since)}">${c.change == null ? "–" : (c.change > 0 ? "+" : "") + c.change} <span class="sub">${esc(c.since)}</span></td>
-      <td class="num"${c.contract ? ` data-sort="${c.contract}"` : ""}>${cShort(c.contract)}</td><td class="${LOAN_CLASS[c.verdict]}">${esc(c.verdict)}</td></tr>`;
-  const candRow = c => `<tr><td>${esc(c.name)}${abilTag(c)}</td><td class="num">${c.age}</td><td>${c.slot ? `<span class="sub">fits</span> ${esc(c.slot)}` : `<span class="dim">–</span>`}</td>
-      <td class="num">${c.mins ?? "–"}</td><td class="num dim">–</td><td class="num dim">–</td><td class="num dim">–</td><td class="wrap ${c.verdict === "loan" ? "t1" : "dim"}">${esc(c.why)}</td></tr>`;
-  const title = f.n ? f.pos : "Could go on loan";
-  return `<div class="tile xi"><div class="ttitle">${esc(title)} <span class="sub">· ${f.n ? `${f.n} out` : ""}${f.n && f.nCands ? ", " : ""}${f.nCands ? `${f.nCands} could go${f.nCands > f.cands.length ? `, best ${f.cands.length}` : ""}` : ""}</span></div><div class="sub">${esc(f.n ? f.sub : f.candSub)}</div>
-    <table><thead><tr><th title="player, with current and potential ability">Player <span class="sub">CA/PA</span></th><th class="num" title="age">Age</th><th title="the club he is on loan at, or for a candidate the XI slot he fits best">Loan club / fits</th><th class="num" title="league minutes this season">Mins</th><th class="num" title="this season's average rating">Rating</th>
-      <th class="num" title="current ability now against when the loan began">CA change</th><th class="num" title="when his contract with you ends">Contract</th><th title="how the loan is going, or why he could go on loan">Verdict / why</th></tr></thead>
-    <tbody>${f.rows.length ? sub("Out on loan", f.sub) + f.rows.map(loanRow).join("") : ""}${f.cands.length ? sub("Could go on loan", f.candSub) + f.cands.map(candRow).join("") : ""}</tbody></table></div>`;
+      <td class="${LOAN_CLASS[c.verdict]}">${esc(c.verdict)}</td></tr>`;
+  return `<div class="tile xi" id="t-loans"><div class="ttitle">${esc(f.pos)} <span class="sub">· ${f.n} out</span></div><div class="sub">${esc(f.sub)}</div>
+    <table><thead><tr><th title="player, with current and potential ability and when his contract with you ends">Player <span class="sub">CA/PA</span></th><th class="num" title="age">Age</th><th title="the club he is on loan at">Loan club</th><th class="num" title="league minutes this season">Mins</th><th class="num" title="this season's average rating">Rating</th>
+      <th class="num" title="current ability now against when the loan began">CA change</th><th title="how the loan is going">Verdict</th></tr></thead>
+    <tbody>${f.rows.map(loanRow).join("")}</tbody></table></div>`;
 };
+// The development page's decision strip (decision_strip() in score.py): counts, each linking to its tile
+TILE_RENDER.decision = f => `<div class="tile xi strip">${f.items.map(i => {
+  const n = `<b class="${!i.n ? "dim" : i.text === "ready to promote" ? "t4" : i.text === "declining" ? "t0" : i.text === "to loan out" ? "t1" : ""}">${i.n}</b> ${esc(i.text)}`;
+  return i.to ? `<a href="#t-${i.to}">${n}</a>` : n;
+}).join(" · ")}</div>`;
+// The staff page's Staffing tile (staff_coverage() in score.py)
+const clip = (t, n = 24) => t && t.length > n ? t.slice(0, n - 1) + "…" : t;
+const clubTip = c => `<span title="${esc(c)}">${esc(clip(c))}</span>`;
+TILE_RENDER.staffing = f => `<div class="tile xi" id="t-staffing"><div class="ttitle">${esc(f.pos)} <span class="sub">· ${esc(f.sub)}</span></div><table>
+  <thead><tr><th>Role</th><th title="the best of your staff whose FM job is this one">Holds it now</th><th class="num">Score</th><th title="your best scorer at the role, whatever his job">Your best at it</th><th class="num">Score</th>
+    <th title="the best staff member in the game who beats the holder, within your wage budget and reputation reach">Best signing</th><th class="num" title="his score minus the holder's">Gain</th></tr></thead>
+  <tbody>${f.rows.map(r => `<tr><td title="${esc(r.title || r.role)}">${esc(r.role)} <span class="sub">${esc(r.title || "")}</span></td>
+    ${r.holder ? `<td>${esc(r.holder.name)} <span class="sub">${esc(r.holder.job || "")}${r.n > 1 ? ` · best of ${r.n}` : ""}</span></td><td class="num ${tier(r.holder.score, RANGE.f1)}">${r.holder.score.toFixed(1)}</td>`
+      : `<td class="t2">no one holds this job</td><td class="num dim">–</td>`}
+    ${r.mine ? `<td${r.elsewhere || !r.holder ? "" : ` class="dim"`}>${r.elsewhere ? `<span class="t2">${esc(r.mine.name)} (${esc(r.mine.job || "")}) scores best here</span>` : r.holder ? "same" : `${esc(r.mine.name)} <span class="sub">${esc(r.mine.job || "")}</span>`}</td><td class="num ${tier(r.mine.score, RANGE.f1)}">${r.mine.score.toFixed(1)}</td>` : `<td class="dim">–</td><td class="num dim">–</td>`}
+    ${r.sign ? `<td>${esc(r.sign.name)} <span class="sub">${r.sign.free ? `<span class="t4">free agent</span>` : clubTip(r.sign.club)}</span></td><td class="num t4">+${r.sign.gain.toFixed(1)}</td>` : `<td class="dim">no one beats him</td><td class="num dim">–</td>`}</tr>`).join("")}</tbody></table></div>`;
+// Staff search minimums: a role dropdown, one table at a time (staff_filters() in score.py)
+let staffMinRole = null, staffMinTile = null;
+TILE_RENDER.staffMins = f => {
+  staffMinTile = f;
+  const t = f.roles.find(r => r.pos === staffMinRole) || f.roles[0];
+  staffMinRole = t.pos;
+  return `<div class="tile xi" id="staffmin"><div class="ttitle">Role <select id="staffminsel">${f.roles.map(r => `<option value="${esc(r.pos)}"${r.pos === t.pos ? " selected" : ""}>${esc(r.pos)}${r.title ? " · " + esc(r.title) : ""}</option>`).join("")}</select></div>
+    <div id="staffminbody">${staffFilterInner(t)}</div></div>`;
+};
+document.addEventListener("change", e => {
+  if (e.target.id !== "staffminsel" || !staffMinTile) return;
+  staffMinRole = e.target.value;
+  document.getElementById("staffminbody").innerHTML = staffFilterInner(staffMinTile.roles.find(r => r.pos === staffMinRole));
+});
 TILE_RENDER.staffBeat = f => {
   const gain = r => r.rows[0].score - (r.best ?? 0), withBest = f.roles.filter(r => r.best != null && r.rows.length);
   const top = [...withBest].sort((a, b) => gain(b) - gain(a)).slice(0, 3);
@@ -1082,14 +1112,14 @@ function renderTiles() {
 function renderExtras() {  // table pages: the tiles above and below the table
   for (const [id, list] of [["above", EXTRAS.top], ["below", EXTRAS.bottom]]) if (list && list.length) renderTileList(list, document.getElementById(id));
 }
-const staffFilterTile = f => `<div class="tile">
-    <div class="ttitle">${f.pos}${f.title ? ` <span class="sub">· ${f.title}</span>` : ""}</div>
+const staffFilterTile = f => `<div class="tile">${staffFilterInner(f)}</div>`;
+const staffFilterInner = f => `<div class="ttitle">${f.pos}${f.title ? ` <span class="sub">· ${f.title}</span>` : ""}</div>
     <table>
       <thead><tr><th>Attribute</th><th class="num wt">Wt</th>${f.players.map(p =>
         `<th class="num">${p.name}<br><span class="sub">${p.age != null ? p.age + "y · " : ""}${p.score.toFixed(1)}</span></th>`).join("")}<th class="num search">Search ≥</th></tr></thead>
       <tbody>${f.rows.map(r => `<tr class="${r.min == null ? "minor" : ""}"><td>${r.attr}</td><td class="num wt">×${r.weight}</td>${r.values.map((v, i) =>
         `<td class="num ${tier(v, RANGE.attr)}">${r.labels ? r.labels[i] : v}</td>`).join("")}<td class="num search">${r.min == null ? "–" : r.min}</td></tr>`).join("")}</tbody>
-    </table></div>`;
+    </table>`;
 // The XI tiles (xi_page() in score.py): the squad's best XI for save.toml's xi, then per group of like slots the signings who'd beat its weakest starter
 let xiMode = "";  // the XI signings: "a" free agents only, "e" free agents and pre-contracts (contract ends within 6 months), "" everyone
 let xiVfm = false;  // the XI signings ranked by gain per 1M of two-year cost (w); remembered between visits
@@ -1151,17 +1181,20 @@ function xiCandsTile(f) {
 const YOUTH_CLASS = { ready: "t4", close: "t3", develop: "t2", loan: "t1", unlikely: "dim" };
 function youthTile(f) {
   const legend = Object.entries(f.why).map(([k, v]) => `<span class="${YOUTH_CLASS[k]}">${k}</span>: ${esc(v)}`).join(" · ");
-  return `<div class="tile xi"><div class="ttitle">${esc(f.pos)} <span class="sub">· ${f.n} players${f.n > f.rows.length ? `, best ${f.rows.length}` : ""} · ${esc(f.sub)}</span></div>
-    <div class="sub">${legend}</div>${f.already && f.already.length ? `<div class="sub">Already starting: ${esc(f.already.join(", "))}</div>` : ""}<table>
-    <thead><tr><th>Player <span class="sub">CA/PA</span></th><th class="num">Age</th><th>Where</th><th>Best slot</th><th class="num" title="his score at that slot">Score</th><th>Starter</th><th class="num">Score</th>
-      <th class="num" title="starter minus him">Gap</th><th>Verdict</th><th class="num" title="this season">Mins</th><th class="num" title="this season's average rating">Rating</th></tr></thead>
-    <tbody>${f.rows.map(c => `<tr><td>${esc(c.name)}${abilTag(c)}${c.backup ? ` <span class="sub" title="the XI tile's next best for that slot">first backup at ${esc(c.backup)}</span>` : ""}</td><td class="num">${c.age}</td><td class="wrap${c.loan ? " t2" : ""}">${esc(c.where)}</td>
+  const head = `<tr><th>Player <span class="sub">CA/PA</span></th><th class="num">Age</th><th>Where</th><th>Best slot</th><th class="num" title="his score at that slot">Score</th><th title="the starter of that slot; hover for his score">Starter</th>
+      <th class="num" title="starter minus him">Gap</th><th class="num" title="this season">Mins</th><th class="num" title="this season's average rating">Rating</th></tr>`;
+  const row = c => `<tr><td>${esc(c.name)}${abilTag(c)}${c.backup ? ` <span class="sub" title="the XI tile's next best for that slot">first backup at ${esc(c.backup)}</span>` : ""}</td><td class="num">${c.age}</td><td class="wrap${c.loan ? " t2" : ""}">${esc(c.where)}</td>
       <td>${c.slot ? esc(c.slot) + (c.playable ? trnTag(c) : ` <span class="t1" title="FM rates him awkward or worse (under 5) in every position of this slot">not yet playable</span>`) : `<span class="dim">–</span>`}</td>
       <td class="num ${c.score != null ? tier(c.score, RANGE.f1) : "dim"}">${c.score != null ? c.score.toFixed(1) : "–"}</td>
-      <td>${c.starter ? esc(c.starter.name) : `<span class="dim">–</span>`}</td><td class="num ${c.starter ? tier(c.starter.score, RANGE.f1) : "dim"}">${c.starter ? c.starter.score.toFixed(1) : "–"}</td>
-      <td class="num dim">${c.gap != null ? c.gap.toFixed(1) : "–"}</td><td class="${YOUTH_CLASS[c.verdict]}" title="${esc(f.why[c.verdict])}">${c.verdict}</td>
-      <td class="num">${c.mins ?? "–"}</td><td class="num">${c.rating != null ? c.rating.toFixed(2) : "–"}</td></tr>`).join("")
-      || `<tr><td colspan="11" class="dim">no young players in the squad</td></tr>`}</tbody></table></div>`;
+      <td${c.starter ? ` title="${esc(c.starter.name)}: score ${c.starter.score.toFixed(1)}"` : ""}>${c.starter ? esc(c.starter.name) : `<span class="dim">–</span>`}</td>
+      <td class="num dim">${c.gap != null ? c.gap.toFixed(1) : "–"}</td><td class="num">${c.mins ?? "–"}</td><td class="num">${c.rating != null ? c.rating.toFixed(2) : "–"}</td></tr>`;
+  const groups = Object.keys(f.why).map(v => {
+    const list = f.rows.filter(c => c.verdict === v), n = f.counts ? f.counts[v] : list.length;
+    return list.length ? `<tr><th class="group ${YOUTH_CLASS[v]}" colspan="9" title="${esc(f.why[v])}">${v} · ${n}${n > list.length ? ` <span class="sub">(best ${list.length} shown)</span>` : ""}</th></tr>${list.map(row).join("")}` : "";
+  }).join("");
+  return `<div class="tile xi" id="t-youth"><div class="ttitle">${esc(f.pos)} <span class="sub">· ${f.n} players${f.n > f.rows.length ? `, best ${f.rows.length}` : ""} · ${esc(f.sub)}</span></div>
+    <details class="legend"><summary class="sub">what the verdicts mean</summary><div class="sub">${legend}</div></details>${f.already && f.already.length ? `<div class="sub">Already starting: ${esc(f.already.join(", "))}</div>` : ""}<table>
+    <thead>${head}</thead><tbody>${groups || `<tr><td colspan="9" class="dim">no young players in the squad</td></tr>`}</tbody></table></div>`;
 }
 // The sell list: squad players in no slot's XI nor first reserve (xi_page() in score.py)
 function sellTile(f) {
@@ -1187,7 +1220,7 @@ function staffCandsTile(f) {
     <div class="sub">${esc(f.sub)}</div><table>
     <thead><tr><th>Name</th><th>Club</th><th class="num">Age</th><th class="num">Score</th><th class="num">Wage</th><th class="num">Contract</th></tr></thead>
     <tbody>${f.rows.map(c => `<tr><td>${esc(c.name)}${c.job ? ` <span class="sub">${esc(c.job)}</span>` : ""}${c.ca != null ? ` <span class="sub" title="current / potential ability">${c.ca}/${c.pa ?? "?"}</span>` : ""}</td>
-      <td class="wrap">${c.free ? `<span class="t4">free agent</span>` : esc(c.club)}</td><td class="num">${c.age ?? "–"}</td><td class="num ${tier(c.score, RANGE.f1)}">${c.score.toFixed(1)}</td>
+      <td>${c.free ? `<span class="t4">free agent</span>` : clubTip(c.club)}</td><td class="num">${c.age ?? "–"}</td><td class="num ${tier(c.score, RANGE.f1)}">${c.score.toFixed(1)}</td>
       <td class="num">${c.wage == null ? "–" : FMT.money(c.wage)}</td>${contractCell(c)}</tr>`).join("")}</tbody></table></div>`;
 }
 // The filters page's first tile: each division's median of the charts page's attributes (division_medians() in score.py)

@@ -15,7 +15,8 @@
     Mgr: "Manager", AM: "Assistant Manager", AsstMgr: "Assistant Manager", HoYD: "Head of Youth Development", AttTct: "Coach: Attacking Tactical",
     AttTec: "Coach: Attacking Technical", DefTct: "Coach: Defending Tactical", DefTec: "Coach: Defending Technical",
     PosTct: "Coach: Possession Tactical", PosTec: "Coach: Possession Technical", GKC: "Coach: Goalkeeping", FitC: "Coach: Fitness",
-    SetC: "Coach: Set Pieces", DoF: "Director of Football", Scout: "Scout", PA: "Performance Analyst", Physio: "Physio", SpSci: "Sports Scientist",
+    Att: "Coach: Attacking, the better of Tactical and Technical", Def: "Coach: Defending, the better of Tactical and Technical",
+    Pos: "Coach: Possession, the better of Tactical and Technical", SetC: "Coach: Set Pieces", DoF: "Director of Football", Scout: "Scout", PA: "Performance Analyst", Physio: "Physio", SpSci: "Sports Scientist",
   };
   const WIN = "Change in team win rate, in points, if a whole team had his attributes; 0 = average";
   const D = {
@@ -35,6 +36,12 @@
     "Where": "Where he is now: at the club or out on loan", "Hint": "Suggested action",
     "Note": "Sell or keep, and why", "Verdict": "Our call on him, from his ability and minutes",
     "Why": "Why he is a loan candidate", "Loan club": "Club he is on loan at",
+    "Best role": "The staff role where he scores highest", "Best score": "His score in that role, FM's 1–20 scale",
+    "In job": "His score in the role his current job is (a Coach: the best of the coach roles)",
+    "staff:Δ": "Best score minus the score in his current job: how much better another role would suit him",
+    "staff:Role": "Staff role", "Holds it now": "The best of your staff whose FM job is this one",
+    "Your best at it": "Your best scorer at the role, whatever his job", "Best signing": "The best staff member in the game who beats the holder, within your wage budget and reputation reach",
+    "staff:Gain": "His score minus the holder's", "Gap": "Starter's score minus his",
     "Starter": "Current starter at that slot", "Slot": "Position slot in your tactic",
     "Next best": "Best player outside the XI who can play the slot", "Fits": "Slot group where he scores best",
     "Mins": "Minutes played this season", "Rating": "Average match rating this season",
@@ -97,6 +104,8 @@
     [/\d+y · [\d.]+$/, "Player, age and best score"],
     [/^\d+(st|nd|rd|th)$/, "Chance of finishing in this place in the simulated season, %"],
     [/^\d{4}-\d\d-\d\d$/, "Attribute values on this game date"],
+    [/^ΔCA /, "Change in current ability since that import"],
+    [/^Δ \d/, "Change in best-position score since that import"],
     [/^[\d.]+ years$/, "How long before the latest observation"],
   ];
   const page = () => (location.pathname.split("/").pop() || "").replace(/\.html?$/i, "");

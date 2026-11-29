@@ -1006,7 +1006,8 @@ def youth_tile(rows, mine, slots, sc, pick, xi, managed, score, trainable=lambda
             row["verdict"] = "develop"
         out.append(row)
     out.sort(key=lambda x: (YOUTH_VERDICTS.index(x["verdict"]), -(x["pa"] or 0)))
-    return {"youth": True, "pos": "Youth pathway", "n": len(out), "rows": out[:YOUTH_LIST], "why": YOUTH_WHY, "already": already,
+    counts = {v: sum(x["verdict"] == v for x in out) for v in YOUTH_VERDICTS}  # over every player, not just the rows shown (the verdict headings and the decision strip)
+    return {"youth": True, "pos": "Youth pathway", "n": len(out), "rows": out[:YOUTH_LIST], "why": YOUTH_WHY, "already": already, "counts": counts,
             "sub": f"your players aged {YOUTH_MAX_AGE} or under (loaned-out ones too), against the starter of the XI slot each fits best"}
 
 
@@ -1653,11 +1654,75 @@ def staff_row(name, p, roles):
     return {"name": name, **{k: v for k, v in latest.items() if k not in ("date", "attrs")}, **known, "history": history}
 
 
+STAFF_JOBS = {  # staff role -> the FM jobs (lower case) that hold it: a "Coach" scores on all six coach roles, a "Head Physio" on Physio
+    "Mgr": {"manager"}, "AsstMgr": {"assistant manager"}, "HoYD": {"head of youth development"},
+    "AttTct": {"coach"}, "AttTec": {"coach"}, "DefTct": {"coach"}, "DefTec": {"coach"}, "PosTct": {"coach"}, "PosTec": {"coach"},
+    "GKC": {"goalkeeping coach"}, "FitC": {"fitness coach"}, "SetC": {"set piece coach"}, "DoF": {"director of football"},
+    "Scout": {"scout", "chief scout"}, "PA": {"performance analyst", "head performance analyst"},
+    "Physio": {"physio", "head physio"}, "SpSci": {"sports scientist", "head of sports science"}}
+STAFF_MERGED = {"AttC": ("Att", ("AttTct", "AttTec")), "DefC": ("Def", ("DefTct", "DefTec")), "PosC": ("Pos", ("PosTct", "PosTec"))}  # the staff table's merged coach columns: key -> (label, the two roles it is the max of)
+STAFF_USER = "Mgr"  # the role the user plays: no signings, no search minimums for it
+
+
+def job_roles(job, roles):
+    """The staff roles (of `roles`) a job holds: Coach -> the six coach roles."""
+    j = (job or "").lower()
+    return [r for r in roles if j in STAFF_JOBS.get(r, ())]
+
+
 def staff_cols(roles, names=None):
+    """The staff table's columns: who he is, his best role and how he does in his current job, wage, contract, CA / PA, then the role scores.
+    Club, Personality and the six coach roles (merged into Att / Def / Pos, the better of each pair) and Mgr are behind `v` (more: the 17 original columns)."""
     names = names or {}
-    return [{"key": "name", "label": "Name"}, {"key": "club", "label": "Club"}, {"key": "age", "label": "Age", "num": True},
-            {"key": "job", "label": "Job"}, {"key": "personality", "label": "Personality"},
-            *({"key": r, "label": r, "num": True, "fmt": "f1", "title": names.get(r, "")} for r in roles)]
+    cols = [{"key": "name", "label": "Name"}, {"key": "club", "label": "Club", "more": True}, {"key": "age", "label": "Age", "num": True},
+            {"key": "job", "label": "Job"}, {"key": "personality", "label": "Personality", "more": True},
+            {"key": "best", "label": "Best role", "title": "the role where he scores highest"},
+            {"key": "score", "label": "Best score", "num": True, "fmt": "score", "title": "his score in that role, FM's 1–20 scale"},
+            {"key": "jobScore", "label": "In job", "num": True, "fmt": "score", "title": "his score in the role his current job is (a Coach: the best of the coach roles)"},
+            {"key": "gap", "label": "Δ", "num": True, "fmt": "gap", "title": "best score minus the score in his current job: how much better another role would suit him (red = far better elsewhere)"},
+            {"key": "wage", "label": "Wage", "num": True, "fmt": "money", "title": "wage per week (the save's staff wage; not checked against FM)"},
+            {"key": "contract", "label": "Contract", "num": True, "fmt": "cdate", "title": "contract end; sorts by time left"},
+            {"key": "ca", "label": "CA", "num": True, "title": "current ability, FM's 1–200 (the true number)"},
+            {"key": "pa", "label": "PA", "num": True, "title": "potential ability, FM's 1–200"}]
+    merged = {pair[0]: key for key, (_, pair) in STAFF_MERGED.items()}  # the first role of each pair -> the merged column that goes before it
+    hidden = {r for _, pair in STAFF_MERGED.values() for r in pair} | {STAFF_USER}
+    for r in roles:
+        if r in merged and all(x in roles for x in STAFF_MERGED[merged[r]][1]):
+            key = merged[r]
+            cols.append({"key": key, "label": STAFF_MERGED[key][0], "num": True, "fmt": "f1", "less": True,
+                         "title": "the better of " + " and ".join(names.get(x, x) for x in STAFF_MERGED[key][1])})
+        cols.append({"key": r, "label": r, "num": True, "fmt": "f1", "title": names.get(r, ""), **({"more": True} if r in hidden else {})})
+    return cols
+
+
+def staff_world_index(save_dir):
+    """({(name, club): row} for the employed staff in the latest world/*_staff.csv.gz, game date); ({}, None) without the file."""
+    files = sorted(save_dir.glob("world/*_staff.csv.gz"))
+    if not files:
+        return {}, None
+    import gzip
+    with gzip.open(files[-1], "rt", newline="", encoding="utf-8") as f:
+        reader = csv.DictReader(f)
+        return {(r["name"], r["club"]): r for r in reader if r["club"]}, files[-1].name[:10]
+
+
+def staff_extras(save_dir, rows, roles, managed):
+    """Sets on each staff row: the merged coach columns (AttC / DefC / PosC), jobScore (his score in his current job's role) and gap (best minus
+    that), and from the latest staff world file (name and club): wage, cend / cdays / contract (months), ca, pa."""
+    index, game = staff_world_index(save_dir)
+    for r in rows:
+        for key, (_, pair) in STAFF_MERGED.items():
+            got = [r[x] for x in pair if r.get(x) is not None]
+            r[key] = max(got) if got else None
+        held = [r[x] for x in job_roles(r.get("job"), roles) if r.get(x) is not None]
+        r["jobScore"] = max(held) if held else None
+        r["gap"] = r["score"] - r["jobScore"] if r.get("score") is not None and r["jobScore"] is not None else None
+        x = index.get((r["name"], r["club"]))
+        r["wage"] = int(x["wage"]) if x and x["wage"] else None
+        r["cend"] = x["contract_end"] or None if x else None
+        r["cdays"] = days_left(x, game) if x else None
+        r["contract"] = None if r["cdays"] is None else round(r["cdays"] / 30.4375, 1)
+        r["ca"], r["pa"] = (int(x["ca"]) if x and x["ca"] else None), (int(x["pa"]) if x and x["pa"] else None)
 
 
 def staff_filters(club_staff, roles, words, names):
@@ -1666,6 +1731,8 @@ def staff_filters(club_staff, roles, words, names):
         return min(words, key=lambda w: abs(words[w] - v))
     out = []
     for role, rw in roles.items():
+        if role == STAFF_USER:
+            continue
         ranked = sorted((r for r in club_staff if r.get(role) is not None), key=lambda r: -r[role])[:3]
         if not ranked:
             continue
@@ -1676,17 +1743,42 @@ def staff_filters(club_staff, roles, words, names):
                          "min": word(sum(values) / len(values)) if weight >= SEARCH_MIN_WEIGHT else None})
         out.append({"pos": role, "title": names.get(role) if names.get(role) != role else None, "rows": rows,
                     "players": [{"name": r["name"], "age": r["age"], "score": r[role]} for r in ranked]})
+    return [{"kind": "staffMins", "roles": out}] if out else []  # one tile: a role dropdown, one table at a time
+
+
+def club_reputations(path):
+    """{club: reputation} from a world/<date>.csv.gz (just those two columns)."""
+    import gzip
+    out = {}
+    with gzip.open(path, "rt", newline="", encoding="utf-8") as f:
+        reader = csv.reader(f)
+        header = next(reader, [])
+        ic, ir = header.index("club"), header.index("club_rep")
+        for row in reader:
+            if len(row) > max(ic, ir) and row[ic] and row[ir] and row[ic] not in out:
+                out[row[ic]] = int(row[ir])
     return out
 
 
 STAFF_BOARD = {"chairperson", "director", "managing director", "president", "owner"}  # the board: not hirable staff
 
 
+def staff_bar(role, club_staff):
+    """What a signing for `role` has to beat: the best score among the club's staff who hold that job now (by their FM job), else (nobody holds
+    it) the best scorer at the role of everyone the club has. ((score, name, job), held) or (None, False)."""
+    mine = [r for r in club_staff if r.get(role) is not None]
+    held = [r for r in mine if (r.get("job") or "").lower() in STAFF_JOBS.get(role, ())]
+    pool = held or mine
+    best = max(pool, key=lambda r: r[role], default=None)
+    return ((best[role], best["name"], best.get("job")) if best else None), bool(held)
+
+
 def staff_signings(save_dir, cfg, w, club_staff, managed):
-    """Per staff role: the best staff in the game's latest staff world file (employed or free agents; not the club's own, nor
-    those FM no longer lists) who'd beat the club's current best, within `wage_budget`: top STAFF_SIGNINGS. [] without the file."""
+    """Per staff role (not the manager's): the best staff in the game's latest staff world file (employed or free agents; not the club's own, nor
+    the board) who'd beat the person who holds that job at the club now (`staff_bar`), within `wage_budget` and with a club whose reputation is
+    at most PERSUADE_CAP x the managed club's: top STAFF_SIGNINGS. [] without the file."""
     files = sorted(save_dir.glob("world/*_staff.csv.gz"))
-    roles, words = w.get("staff", {}), w.get("staff_words", {})
+    roles, words = {k: v for k, v in w.get("staff", {}).items() if k != STAFF_USER}, w.get("staff_words", {})
     if not files or not roles:
         return []
     import gzip
@@ -1698,10 +1790,15 @@ def staff_signings(save_dir, cfg, w, club_staff, managed):
     i_status, i_club, i_job, i_wage = ix["status"], ix["club"], ix["job"], ix["wage"]
     cols = [(k, i) for i, k in enumerate(header) if k not in ("job", "club", "name", "nat", "status")]
     wages, game = cfg.get("wage_budget"), files[-1].name[:10]
-    best = {role: max(((r[role], r["name"]) for r in club_staff if r.get(role) is not None), default=None) for role in roles}
+    reps = club_reputations(world_files(save_dir)[-1]) if world_files(save_dir) else {}
+    my_rep = reps.get(managed)
+    cap = PERSUADE_CAP * my_rep if my_rep else None  # no one at a club above this would come (as for players); free agents have no club reputation here
+    bar = {role: staff_bar(role, club_staff) for role in roles}
     top = {role: [] for role in roles}
     for row in rows:
         if row[i_status] not in ("employed", "free_agent") or row[i_club] == managed or row[i_job].lower() in STAFF_BOARD:
+            continue
+        if cap is not None and row[i_club] and reps.get(row[i_club], 0) > cap:
             continue
         wage = int(row[i_wage]) if row[i_wage] else 0
         if wages is not None and wage > wages:
@@ -1709,20 +1806,47 @@ def staff_signings(save_dir, cfg, w, club_staff, managed):
         attrs = {k: words[row[i]] for k, i in cols if row[i] in words}
         r = None
         for role, score in weighted(attrs, roles).items():
-            if best[role] is None or score > best[role][0]:
+            if bar[role][0] is None or score > bar[role][0][0]:
                 if r is None:
                     r = dict(zip(header, row))
                 top[role].append((score, r, wage))
     out = []
     for role, found in top.items():
         found.sort(key=lambda t: -t[0])
-        out.append({"staffCands": True, "pos": role, "title": w.get("staff_names", {}).get(role),
-                    "sub": (f"beating your {best[role][1]} ({best[role][0]:.1f})" if best[role] else "no one of yours") + f" · {len(found)} in the game",
-                    "n": len(found), "best": best[role][0] if best[role] else None, "rows": [{"name": r["name"], "age": int(r["age"]) if r["age"] else None, "job": r["job"] or None,
+        (best, held), job_names = bar[role], w.get("staff_names", {})
+        sub = ("no one of yours" if best is None else
+               f"beating your {best[2] or 'staff'} {best[1]} ({best[0]:.1f})" if held else
+               f"no one at the club holds this job: beating {best[1]} ({best[0]:.1f}), your best at the role")
+        out.append({"staffCands": True, "pos": role, "title": job_names.get(role), "held": held,
+                    "holder": {"name": best[1], "job": best[2], "score": best[0]} if best else None,
+                    "sub": sub + f" · {len(found)} in the game",
+                    "n": len(found), "best": best[0] if best else None, "rows": [{"name": r["name"], "age": int(r["age"]) if r["age"] else None, "job": r["job"] or None,
                                                 "club": r["club"] or "Free agent", "free": not r["club"], "wage": wage or None,
                                                 "cdays": days_left(r, game), "cend": r["contract_end"] or None, "score": score, "ca": int(r["ca"]) if r["ca"] else None,
                                                 "pa": int(r["pa"]) if r["pa"] else None} for score, r, wage in found[:STAFF_SIGNINGS]]})
     return [o for o in out if o["rows"]]
+
+
+def staff_coverage(club_staff, signings, roles, names):
+    """The staff page's "Staffing" tile: one row per role (not the manager's): who holds that job now and his score, the club's best scorer at the
+    role (flagged when it's someone else, e.g. an analyst who'd make the best fitness coach), and the best realistic signing with his gain."""
+    sign = {t["pos"]: t["rows"][0] for t in signings}
+    out = []
+    for role in roles:
+        if role == STAFF_USER:
+            continue
+        best, held = staff_bar(role, club_staff)
+        mine = max((r for r in club_staff if r.get(role) is not None), key=lambda r: r[role], default=None)
+        n = sum((r.get("job") or "").lower() in STAFF_JOBS.get(role, ()) for r in club_staff)
+        top = sign.get(role)
+        bar = best[0] if best else None
+        out.append({"role": role, "title": names.get(role), "n": n,
+                    "holder": {"name": best[1], "job": best[2], "score": best[0]} if held else None,
+                    "mine": {"name": mine["name"], "job": mine.get("job"), "score": mine[role]} if mine else None,
+                    "elsewhere": bool(mine and held and mine["name"] != best[1]),
+                    "sign": {"name": top["name"], "club": top["club"], "free": top["free"], "score": top["score"], "gain": top["score"] - (bar or 0)} if top else None})
+    return [{"kind": "staffing", "pos": "Staffing", "rows": out,
+             "sub": "per role: who holds that job at the club now (by FM job), your best scorer at it, and the best signing you could realistically get"}] if out else []
 
 
 # --- pages ---
@@ -2540,19 +2664,24 @@ def squad_teams(cfg, rows):
     return out
 
 
-def loan_tiles(save_dir, managed, youth):
-    """STUB (development page): tiles about the club's players out on loan (how they're doing). `youth` is the youth pathway
-    tile (a dict with "rows"), or None. Returns a list of tiles."""
+def season_end(game):
+    """The 30 June that ends the season `game` (YYYY-MM-DD) is in: this year's up to June, next year's from July."""
+    d = datetime.date.fromisoformat(game)
+    return f"{d.year + (d.month > 6)}-06-30"
+
+
+def loan_tiles(save_dir, managed):
+    """Development page: a tile of the club's players out on loan (how they're doing). [] with none."""
     files = world_files(save_dir)
     if not files:
         return []
     num = lambda v: int(v) if v not in (None, "") else None
     attrs, rows = read_world(files[-1])
     game = files[-1].name[:10]
+    end = season_end(game)
     out = [r for r in rows if r.get("loan_from") == managed and r.get("club") != managed]
     since = {}  # uid -> (date of the earliest file with him on this loan, his CA then, whether it started before the first file)
     pending = {r["uid"]: r["club"] for r in out}
-    ca_then = {}
     for i in range(len(files) - 2, -1, -1):  # newest to oldest: walk back while he's still on the same loan
         if not pending:
             break
@@ -2575,37 +2704,25 @@ def loan_tiles(save_dir, managed, youth):
             verdict = "few minutes"
         else:
             verdict = "check"
+        cend = r.get("contract_end") or None
         tile_rows.append({"name": r["name"], "age": num(r.get("age")), "ca": ca, "pa": pa, "club": r["club"], "div": r.get("div") or "",
                           "mins": mins, "rating": float(r["rating"]) if r.get("rating") else None, "change": change,
-                          "since": f"at least since {start}" if first else f"since {start}" if start != game else "this import", "contract": r.get("contract_end") or None,
+                          "since": f"at least since {start}" if first else f"since {start}" if start != game else "this import", "cend": cend,
+                          "early": bool(cend and cend < end),  # ends before the season does (the world file has no separate loan end: this is the end it holds)
                           "verdict": verdict})
     tile_rows.sort(key=lambda x: -(x["pa"] or 0))
-    cands = []
-    for c in (youth or {}).get("rows", []):
-        if c.get("loan"):
-            continue
-        mins = c.get("mins") or 0
-        if c["verdict"] == "loan":
-            why = f"{mins} minutes this season, behind the {c['slot']} starter" if c.get("slot") else f"{mins} minutes this season, no slot close"
-        elif c["verdict"] == "develop" and c["age"] >= YOUTH_LOAN_MIN_AGE and mins < YOUTH_LOAN_MINUTES:
-            why = f"only {mins} minutes, and PA {c['pa']} says keep developing: games would help" if c.get("pa") else f"only {mins} minutes: games would help"
-        else:
-            continue
-        cands.append({"name": c["name"], "age": c["age"], "ca": c["ca"], "pa": c["pa"], "slot": c.get("slot"), "mins": c.get("mins"), "why": why,
-                      "verdict": c["verdict"]})
-    if not tile_rows and not cands:
+    if not tile_rows:
         return []
-    return [{"kind": "loans", "pos": "Out on loan" if tile_rows else "Could go on loan", "n": len(tile_rows), "rows": tile_rows,
-             "cands": cands[:15], "nCands": len(cands),
+    return [{"kind": "loans", "pos": "Out on loan", "n": len(tile_rows), "rows": tile_rows, "seasonEnd": end,
              "sub": "your players on loan elsewhere, from the latest save: minutes and rating this season, and how his current ability (CA) has changed since the loan began "
-                    "(working: 450+ minutes or CA up 2+; few minutes: under 270; check: in between)",
-             "candSub": "young players the youth pathway marks for a loan, or 18+ and still developing with under 450 minutes this season"}]
+                    "(working: 450+ minutes or CA up 2+; few minutes: under 270; check: in between)"}]
 
 
 TREND_WINDOWS = (90, 365)  # days: the trend tile compares the latest world file with the one nearest each of these before it
 TREND_RISERS = 8  # risers shown (by best-score change over the longest window, then CA change)
 TREND_FALLERS = 5  # fallers shown
-TREND_CHANGES = 6  # attributes named in a row's Changes text, biggest moves first
+TREND_CHANGES = 3  # attributes named in a row's Changes text, biggest moves first (the history overlay has the full list)
+TREND_MIN_SPAN = 180  # days: when even the longest window reaches back less than this, the windows would repeat each other: only the longest shows
 DECLINE_AGE = 29  # decline watch: players this old or older...
 DECLINE_CA = -2  # ...whose CA changed by this much or more (down) over the longest window...
 DECLINE_SCORE = -0.2  # ...or whose best score did
@@ -2648,6 +2765,10 @@ def _trend_rows(save_dir, w, managed, squad):
         windows.append({"key": refs[ref], "date": when(ref).isoformat(), "days": span, "caDate": when(ca_ref).isoformat() if ca_ref else None,
                         "short": f"{span}d" if span < 60 else f"{span / 30.4375:.0f}mo" if span < 700 else f"{span / 365.25:.1f}y",
                         "label": f"since {when(ref).isoformat()} ({span} days" + ("" if span >= days else f"; no import {days} days back yet") + ")"})
+    if len(windows) > 1 and windows[-1]["days"] < TREND_MIN_SPAN:  # e.g. 95 and 143 days: near-identical columns, so just the longest
+        windows = windows[-1:]
+        refs = {p: k for p, k in refs.items() if k == windows[0]["key"]}
+        ca_refs = {k: v for k, v in ca_refs.items() if k == windows[0]["key"]}
     attrs_now, latest = read_world(files[-1])
     names = {r["name"] for r in squad}
     mine = [r for r in latest if (r["club"] == managed and (not names or r["name"] in names)) or r.get("loan_from") == managed]
@@ -2717,7 +2838,11 @@ def trend_tiles(save_dir, w, managed, squad):
     has = [o for o in rows if o.get(long)]
     ranked = sorted(has, key=_trend_key(long), reverse=True)
     risers = [o for o in ranked if _trend_key(long)(o) > (0, 0)][:TREND_RISERS]
-    fallers = [o for o in reversed(ranked) if _trend_key(long)(o) < (0, 0) and o not in risers][:TREND_FALLERS]
+
+    def fell(o):  # an actual drop: CA down 1+, or best score down 0.2+ with CA not up (a teenager whose CA rose isn't falling)
+        d = o[long]
+        return (d["ca"] is not None and d["ca"] <= -1) or (d["score"] is not None and d["score"] <= -0.2 and not (d["ca"] or 0) > 0)
+    fallers = [o for o in reversed(ranked) if fell(o) and o not in risers][:TREND_FALLERS]
     ca_note = [f"CA change since {x['caDate']} (the {x['date']} import has no CA)" if x["caDate"] else f"no CA in the {x['date']} import"
                for x in windows if x["caDate"] != x["date"]]
     return [{"kind": "trends", "pos": "Risers and fallers", "windows": windows, "risers": risers, "fallers": fallers, "n": len(has),
@@ -2744,18 +2869,34 @@ def decline_tiles(save_dir, w, managed, squad):
         hint = ("let contract run down" if months is not None and months <= DECLINE_SELL_MONTHS
                 else "sell while value holds" if o["value"] and months is not None else None)
         out.append({**o, "dca": d["ca"], "dscore": d["score"], "hint": hint})
-    if not out:
-        return []
     out.sort(key=lambda o: (o["dscore"] or 0, o["dca"] or 0))
     return [{"kind": "decline", "pos": "Decline watch", "rows": out, "window": win,
+             "empty": f"No one {DECLINE_AGE}+ declining since {win['date']}",
              "sub": f"aged {DECLINE_AGE}+, CA {DECLINE_CA} or worse or best score {DECLINE_SCORE} or worse, {win['label']}"}]
+
+
+def decision_strip(tiles):
+    """The development page's top strip: how many of the youth pathway are ready to promote, close, or for a loan, how many loans are
+    working, how many players are declining, each linking to its tile. [] without a youth tile (no XI): the other tiles then stand alone."""
+    youth = next((t for t in tiles if t.get("youth")), None)
+    if youth is None:
+        return []
+    loans = next((t for t in tiles if t.get("kind") == "loans"), None)
+    decline = next((t for t in tiles if t.get("kind") == "decline"), None)
+    c = youth.get("counts") or {}
+    items = [{"n": c.get("ready", 0), "text": "ready to promote", "to": "youth"}, {"n": c.get("close", 0), "text": "close", "to": "youth"},
+             {"n": c.get("loan", 0), "text": "to loan out", "to": "youth"},
+             {"n": sum(r["verdict"] == "working" for r in loans["rows"]) if loans else 0, "text": "loans working", "to": "loans" if loans else None},
+             {"n": len(decline["rows"]) if decline else 0, "text": "declining", "to": "decline" if decline else None}]
+    return [{"kind": "decision", "items": items}]
 
 
 def development_page(save_dir, w, cfg, managed, xi, squad=()):
     """The development page's tiles: the youth pathway tile (from xi_page's output `xi`), then loans, trends, declines.
     `squad` = the managed club's rows (build()'s signed_up). (build() runs the loans and the trends as separate stages.)"""
     youth = next((t for t in xi if t.get("youth")), None)
-    return [*([youth] if youth else []), *_dev_loans(save_dir, managed, xi), *_dev_trends(save_dir, w, managed, squad)]
+    tiles = [*([youth] if youth else []), *_dev_loans(save_dir, managed, xi), *_dev_trends(save_dir, w, managed, squad)]
+    return [*decision_strip(tiles), *tiles]
 
 
 # --- the finance page: the managed club's money against its division, from finance/<date>/ ---
@@ -3063,10 +3204,9 @@ def _dev_prep(save_dir, managed):
 
 
 def _dev_loans(save_dir, managed, xi):
-    """The development page's loan tiles (they need the youth tile from xi_page)."""
-    youth = next((t for t in xi if t.get("youth")), None)
+    """The development page's loan tile (`xi` is unused: it keeps the stage's signature)."""
     _dev_prep(save_dir, managed)
-    return loan_tiles(save_dir, managed, youth)
+    return loan_tiles(save_dir, managed)
 
 
 def _dev_trends(save_dir, w, managed, squad):
@@ -3162,6 +3302,7 @@ def _build(save, stages):
     club_dates = [f[:10] for p in staff.values() for f in p["files"]
                   if not f[11:].startswith("search-") and p["dates"][f[:10]]["club"] == managed]
     club_staff = [r for r in staff_rows if r["club"] == managed and r["history"][-1]["date"] >= max(club_dates, default="")]
+    staff_extras(save_dir, staff_rows, roles, managed)  # merged coach columns, job score, wage / contract / CA / PA
     job_ss = stages.submit(staff_signings, save_dir, cfg, w, club_staff, managed)
 
     chart = job_chart.result() or charts(rows, signed_up, w, cfg)  # from the save, else searches
@@ -3191,7 +3332,7 @@ def _build(save, stages):
         # who'd improve the XI, then young talents
         "targets": ([], [*([{"section": "Players who'd improve your XI", "xi": True}, *(t for t in xi if t.get("xiCands")), *(t for t in xi if t.get("young"))]
                            if any(t.get("xiCands") for t in xi) else [{"note": "No signings yet: they need the save file (import) and an `xi` list in save.toml."}])]),
-        "development": ([], [*([t for t in xi if t.get("youth")][:1]), *loans, *job_trends.result()]
+        "development": ([], (lambda tiles: [*decision_strip(tiles), *tiles])([*([t for t in xi if t.get("youth")][:1]), *loans, *job_trends.result()])
                         or [{"note": "Nothing to show yet: this page needs the save file (import) and an `xi` list in save.toml."}]),
         "tactics": ([], tactics),  # the team and starters against the league, from the match data
         "finance": ([], job_fin.result()),  # the club's money against its division, from finance/<date>/
@@ -3204,7 +3345,7 @@ def _build(save, stages):
         "players": {"bottom": [{"section": "FM search helpers", "collapsed": True}, *filter(None, [division_medians(chart)]),
                                *filters(signed_up, w)]},
         # staff who'd beat the club's, then staff search minimums per role
-        "staff": {"top": [{"kind": "staffBeat", "pos": "Staff who'd beat yours", "roles": ss}] if ss else [],
+        "staff": {"top": [*staff_coverage(club_staff, ss, roles, w.get("staff_names", {})), *([{"kind": "staffBeat", "pos": "Staff who'd beat yours", "roles": ss}] if ss else [])],
                   "bottom": [{"section": "FM staff search minimums", "collapsed": True},
                              *staff_filters(club_staff, roles, w.get("staff_words", {}), w.get("staff_names", {}))]},
     }
