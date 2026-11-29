@@ -94,7 +94,8 @@
     "tactics:Tackles/90⁎": "Tackles per 90, per 50% of the opponents' possession", "tactics:Int/90⁎": "Interceptions per 90, per 50% of the opponents' possession",
     "tactics:Left": "League matches still to play in the save", "tactics:Proj pts": "Mean final points over the simulated rest of the season",
     "tactics:Range": "10th to 90th percentile of the simulated final points", "tactics:Title": "Chance of finishing 1st",
-    "tactics:Top 3": "Chance of finishing in the top 3", "tactics:Bottom 2": "Chance of finishing in the bottom 2",
+    "tactics:Top 6": "Chance of finishing the regular season in the top 6, the championship group of a split league",
+    "tactics:Top 3": "Chance of finishing in the top 3", "tactics:Europe": "Chance of a European place: a direct place or the one-match European playoff (the cup winner is not modelled)", "tactics:Bottom 2": "Chance of finishing in the bottom 2",
     "tactics:#": "Position in the league table", "tactics:P": "Matches played", "tactics:W": "Wins", "tactics:D": "Draws", "tactics:L": "Defeats",
     "tactics:GF": "Goals for", "tactics:GA": "Goals against", "tactics:GD": "Goal difference",
     // charts

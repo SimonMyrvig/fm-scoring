@@ -90,7 +90,7 @@ function render() {
     ${leagueTile(S)}
     <div class="grid">
       <div class="tile"><div class="ttitle">Chances for and against</div><div class="sub">xG for per match (right = more) against xG against (up = fewer). Top right is best.</div><div id="scatter"></div></div>
-      <div class="tile"><div class="ttitle">Recent matches</div><div class="sub">League and cup, newest first. xG, Pts and xPts (points the chances deserved) for league matches whose stats were kept.</div>${recent()}</div>
+      <div class="tile"><div class="ttitle">Recent matches</div><div class="sub">League, cup and playoff, newest first. xG, Pts and xPts (points the chances deserved) for league matches whose stats were kept.</div>${recent()}</div>
     </div>
     <div class="tile"><div class="ttitle">Where ${esc(T.managed)} stand · ${esc(S.label)}</div>${standTile(S)}</div>
     <div class="tile"><div class="ttitle">Over- and under-performers · ${esc(S.label)}</div>${perf(S)}</div>
@@ -203,8 +203,8 @@ function oppTile() {
   const pos = c => S.table.findIndex(t => t.uid === c.uid) + 1, tr = c => S.table.find(t => t.uid === c.uid);
   const gdf = t => t.gf - t.ga, nm = esc(op.name);
   const isDef = op.uid === O.default;
-  const nextTxt = nx ? `${nx.date}, ${nx.home ? "home" : "away"}${nx.cup ? ", cup" : ""}` : "no fixture in the match data";
-  const opts = cands.map(c => { const n = O.next[c.uid]; return `<option value="${esc(c.uid)}"${c.uid === op.uid ? " selected" : ""}>${pos(c)}. ${esc(c.name)}${n ? ` · next ${n.date} ${n.home ? "H" : "A"}${n.cup ? " (cup)" : ""}` : ""}</option>`; }).join("");
+  const nextTxt = nx ? `${nx.date}, ${nx.home ? "home" : "away"}${nx.cup ? ", " + (nx.kind || "cup") : ""}` : "no fixture in the match data";
+  const opts = cands.map(c => { const n = O.next[c.uid]; return `<option value="${esc(c.uid)}"${c.uid === op.uid ? " selected" : ""}>${pos(c)}. ${esc(c.name)}${n ? ` · next ${n.date} ${n.home ? "H" : "A"}${n.cup ? " (" + (n.kind || "cup") + ")" : ""}` : ""}</option>`; }).join("");
   // form
   const fm = d => d.last5.map(m => { const r = m.gf > m.ga ? ["W", "bw"] : m.gf < m.ga ? ["L", "bl"] : ["D", "bd"];
     return `<span class="badge ${r[1]}" title="${esc(m.date)} ${esc(m.opp)} ${m.home ? "home" : "away"} ${m.gf}–${m.ga}${m.xgf == null ? "" : `, xG ${m.xgf.toFixed(1)}–${m.xga.toFixed(1)}`}">${r[0]}</span> <span class="sub">${m.gf}–${m.ga}</span>`; }).join(" ");
@@ -257,9 +257,9 @@ function oppTile() {
     <div class="sub">Numbers and sd as in “Where ${esc(T.managed)} stand” (standard deviations from the league average; the managed club's own number beside for contrast).</div>
     <div class="ttitle" style="margin-top:10px">Style (neither good nor bad)</div>${sty}
     <div class="sub">Defenders of ${nm} with ${O.minutes}+ ${esc(S.label)} league minutes: tackles + interceptions per 90, per 50% of the opponents' possession (⁎, as on the starters tile).</div>`;
-  return `<div class="tile"><div class="ttitle">Next opponent · ${esc(S.label)}</div>
+  return `<div class="tile"><div class="ttitle">${esc(O.head || "Next opponent")} · ${esc(S.label)}</div>
     <div style="display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin:4px 0 8px"><label>Opponent <select id="oppsel" style="font:inherit;color:var(--fg);background:var(--desk);border:1px solid var(--line);border-radius:6px;padding:2px 6px">${opts}</select></label>
-      <span class="sub">${isDef ? `Default: ${esc(O.rule)}.` : `Default is ${esc(S.clubs.find(c => c.uid === O.default)?.name || "")} (${esc(O.rule)}).`} Selected: ${esc(nextTxt)}.</span></div>
+      <span class="sub">${isDef ? `Default: ${esc(O.rule)}.` : `Default is ${esc(S.clubs.find(c => c.uid === O.default)?.name || "")} (${esc(O.rule)}).`}${isDef && O.mode !== "fixture" ? "" : ` Selected: ${esc(nextTxt)}.`}</span></div>
     <ul class="notes">${lines.map(n => `<li>${esc(n)}</li>`).join("")}</ul>
     <div class="grid" style="margin-top:8px"><div>${cmp}</div><div>${thr}<div class="sub" style="margin-top:4px">Players of ${nm} with ${O.minutes}+ ${esc(S.label)} league minutes, by xG + xA per 90.</div></div></div>
     <details class="tile collapse inner" data-d="opp-more"${openD.has("opp-more") ? " open" : ""}><summary><span class="ttitle">More on ${nm}</span> <span class="sub">· home and away, strengths and weaknesses, style, defenders</span></summary>${more}</details></div>`;
@@ -271,34 +271,36 @@ function projOf(S) {
   return P && P.label === S.label ? P : null;
 }
 function leagueTile(S) {
-  const P = projOf(S), pm = {};
+  const P = projOf(S), pm = {}, top6 = !!(P && P.split && P.split.phase === "pre"), eu = !!(P && P.playoff);
   if (P) for (const c of P.clubs) pm[c.uid] = c;
   const sum = (c, a, b) => c.pos.slice(a, b).reduce((x, y) => x + y, 0), pc = x => 100 * x / P.sims;
   const pct = x => x === 0 ? "" : x < 0.5 ? "<1%" : Math.round(x) + "%";
   const pcell = (x, cls) => `<td class="${cls}" data-sort="${x.toFixed(2)}">${pct(x)}</td>`;
   const body = S.table.map((t, i) => {
     const c = S.clubs.find(c => c.uid === t.uid), x = c?.vals.xgd, q = pm[t.uid], n = P ? P.clubs.length : 0;
-    return `<tr class="${t.me ? "me" : ""}"><td>${i + 1}</td><td class="l">${esc(t.name)}</td><td>${t.p}</td><td>${t.w}</td><td>${t.d}</td><td>${t.l}</td><td>${t.gf}</td><td>${t.ga}</td><td>${t.gf - t.ga >= 0 ? "+" : ""}${t.gf - t.ga}</td><td><b>${t.pts}</b></td><td>${x == null ? "–" : (x >= 0 ? "+" : "") + x.toFixed(2)}</td>${c ? `<td>${c.tot.xpts.toFixed(1)}</td><td><span class="z ${zc((c.tot.pts - c.tot.xpts) / 3)}"${c.n < t.p ? ` title="over ${c.n} of ${t.p} matches (the rest have no stats)"` : ""}>${sg(c.tot.pts - c.tot.xpts, 1)}</span></td>` : "<td>–</td><td>–</td>"}${P ? (q ? `<td data-sort="${q.mean}"><b>${q.mean.toFixed(1)}</b></td>${pcell(pc(sum(q, 0, 3)), "")}${pcell(pc(sum(q, n - 2, n)), "")}` : "<td>–</td><td>–</td><td>–</td>") : ""}</tr>`; }).join("");
-  const tab = `<table><thead><tr><th>#</th><th class="l">Club</th><th>P</th><th>W</th><th>D</th><th>L</th><th>GF</th><th>GA</th><th>GD</th><th>Pts</th><th title="xG difference per match">xGD</th><th title="expected points: each match replayed from both teams' xG (Poisson), over the matches with stats">xPts</th><th title="points minus xPts over the matches with stats: positive = more points than the chances deserved">Pts−xPts</th>${P ? `<th title="mean final points over the simulated rest of the season">Proj pts</th><th title="chance of finishing in the top 3 (stands in for the European places)">Top 3</th><th title="chance of finishing in the bottom 2 (stands in for relegation)">Bottom 2</th>` : ""}</tr></thead><tbody>${body}</tbody></table>`;
-  return `<div class="tile"><div class="ttitle">Table · ${esc(S.label)}</div>${tab}${P ? projDetails(P) : ""}</div>`;
+    return `<tr class="${t.me ? "me" : ""}"${S.split && i > 0 && t.grp !== S.table[i - 1].grp ? ' style="border-top:2px solid var(--fg, currentColor)"' : ""}><td>${i + 1}</td><td class="l">${esc(t.name)}</td><td>${t.p}</td><td>${t.w}</td><td>${t.d}</td><td>${t.l}</td><td>${t.gf}</td><td>${t.ga}</td><td>${t.gf - t.ga >= 0 ? "+" : ""}${t.gf - t.ga}</td><td><b>${t.pts}</b></td><td>${x == null ? "–" : (x >= 0 ? "+" : "") + x.toFixed(2)}</td>${c ? `<td>${c.tot.xpts.toFixed(1)}</td><td><span class="z ${zc((c.tot.pts - c.tot.xpts) / 3)}"${c.n < t.p ? ` title="over ${c.n} of ${t.p} matches (the rest have no stats)"` : ""}>${sg(c.tot.pts - c.tot.xpts, 1)}</span></td>` : "<td>–</td><td>–</td>"}${P ? (q ? `<td data-sort="${q.mean}"><b>${q.mean.toFixed(1)}</b></td>${top6 ? pcell(pc(q.champ), "") : ""}${pcell(eu ? pc(q.europe) : pc(sum(q, 0, 3)), "")}${pcell(pc(sum(q, n - 2, n)), "")}` : `<td>–</td>${top6 ? "<td>–</td>" : ""}<td>–</td><td>–</td>`) : ""}</tr>`; }).join("");
+  const tab = `<table><thead><tr><th>#</th><th class="l">Club</th><th>P</th><th>W</th><th>D</th><th>L</th><th>GF</th><th>GA</th><th>GD</th><th>Pts</th><th title="xG difference per match">xGD</th><th title="expected points: each match replayed from both teams' xG (Poisson), over the matches with stats">xPts</th><th title="points minus xPts over the matches with stats: positive = more points than the chances deserved">Pts−xPts</th>${P ? `<th title="mean final points over the simulated rest of the season">Proj pts</th>${top6 ? `<th title="chance of finishing the regular season in the top ${P.split.groups[0]}, the championship group">Top ${P.split.groups[0]}</th>` : ""}${eu ? `<th title="chance of a European place: finishing in the top ${P.playoff.direct} (direct places) or winning the one-match European playoff. The cup winner's place is not modelled.">Europe</th>` : `<th title="chance of finishing in the top 3 (stands in for the European places)">Top 3</th>`}<th title="chance of finishing in the bottom 2 (${eu ? "relegated" : "stands in for relegation"})">Bottom 2</th>` : ""}</tr></thead><tbody>${body}</tbody></table>`;
+  return `<div class="tile"><div class="ttitle">Table · ${esc(S.label)}</div>${S.split ? `<div class="sub">Shown by group, as after the split: the top ${S.split.groups[0]} (title group) first, then the other ${S.split.groups[1]}; points carried over from the ${S.split.after} regular rounds.</div>` : ""}${tab}${S.playoff ? `<div class="sub" style="margin-top:6px"><b>${esc(S.playoff.line)}</b></div>` : ""}${S.outcome ? `<div class="sub" style="margin-top:4px">${esc(S.label)} is over. ${esc(S.outcome)}</div>` : ""}${P ? projDetails(P) : ""}</div>`;
 }
 function projDetails(P) {
   const N = P.clubs.length, nm = esc(T.managed);
   const pc = c => 100 * c / P.sims, pt = x => x === 0 ? "" : x < 0.5 ? "<1" : String(Math.round(x));
   const lefts = P.clubs.map(c => c.left), lo = Math.min(...lefts), hi = Math.max(...lefts);
   const perClub = lo === hi ? `${lo} per club` : `${lo}–${hi} per club`;
+  const sp = P.split, g0 = sp ? sp.groups[0] : 0;
   const rows = P.clubs.map(c => `<tr class="${c.me ? "me" : ""}"><td class="l">${esc(c.name)}</td>
     <td data-sort="${c.mean}"><b>${c.mean.toFixed(1)}</b></td><td data-sort="${c.lo}">${c.lo}–${c.hi}</td>
-    ${c.pos.map((k, i) => `<td data-sort="${pc(k).toFixed(2)}" title="${esc(c.name)}: ${pc(k).toFixed(1)}% to finish ${ord(i + 1)}" style="background:color-mix(in srgb, var(--${i < 3 ? "green" : i >= N - 2 ? "red" : "cyan"}) ${Math.round(pc(k) * 0.85)}%, transparent)">${k ? pt(pc(k)) : ""}</td>`).join("")}</tr>`).join("");
-  const split = P.split
-    ? `The real Superliga splits into championship and relegation rounds after 22 matches. The save holds only the ${P.perClub[1]} regular-season matches per club, so this projection covers those; the later split rounds are not in the data.`
-    : `The projection covers the ${P.perClub[0] === P.perClub[1] ? P.perClub[0] : P.perClub[0] + "–" + P.perClub[1]} league matches per club in the save; any later rounds the real competition adds are not in the data.`;
-  return `<div class="sub" style="margin-top:6px">Proj pts, Top 3 and Bottom 2: ${P.left} league fixtures left (${perClub}) from ${esc(P.date)}, simulated ${P.sims.toLocaleString("en")} times.</div>
+    ${c.pos.map((k, i) => `<td data-sort="${pc(k).toFixed(2)}" title="${esc(c.name)}: ${pc(k).toFixed(1)}% to finish ${ord(i + 1)}" style="background:color-mix(in srgb, var(--${i < (P.playoff ? P.playoff.direct : 3) ? "green" : i >= N - 2 ? "red" : "cyan"}) ${Math.round(pc(k) * 0.85)}%, transparent)${sp && i === g0 ? ";border-left:2px solid var(--fg, currentColor)" : ""}">${k ? pt(pc(k)) : ""}</td>`).join("")}</tr>`).join("");
+  const split = sp
+    ? `Modelled as the real league: ${sp.after} regular rounds, then the top ${sp.groups[0]} play for the title and the other ${sp.groups[1]} below them, each club meeting the other ${g0 - 1} in its group ${sp.legs === 1 ? "once" : sp.legs === 2 ? "twice (home and away)" : sp.legs + " times"}, points and goal difference carried over. ${sp.phase === "pre" ? "The groups come from the simulated table after round " + sp.after + ", so the group matches are simulated too." : "The split has happened: the groups are fixed by the fixtures, and any group matches missing from the data are filled in."} Places 1–${g0} are always the title group, so a club below cannot overtake one above.${sp.legs === 1 ? " With one meeting per pair the real home / away split is not in the data: home goes to the club with fewer regular-season home matches (approximation)." : ""}`
+    : P.caveat || `The projection covers the ${P.perClub[0] === P.perClub[1] ? P.perClub[0] : P.perClub[0] + "–" + P.perClub[1]} league matches per club in the save; any later rounds the real competition adds are not in the data.`;
+  const eu = P.playoff ? ` Europe = places 1–${P.playoff.direct} plus the winner of the one-match European playoff (${P.playoff.fixed ? "pairing from the fixture in the data" : "the best title-group club outside the direct places hosts the other group's top club, simulated like any match, a draw going 50/50"}); the cup winner's place is not modelled and the number of direct places (${P.playoff.direct}) is what the save shows, it depends on Denmark's UEFA coefficient.` : "";
+  return `<div class="sub" style="margin-top:6px">Proj pts, ${sp && sp.phase === "pre" ? "Top " + g0 + ", " : ""}${P.playoff ? "Europe" : "Top 3"} and Bottom 2: ${P.left} league fixtures left (${perClub}) from ${esc(P.date)}, simulated ${P.sims.toLocaleString("en")} times.</div>
     <details class="tile collapse inner" data-d="proj"${openD.has("proj") ? " open" : ""}><summary><span class="ttitle">Projection by final place</span> <span class="sub">· ${esc(P.note || "")}</span></summary>
-    <div class="sub">Each club's attack and defence = its xG for and against per match against the league's mean, pulled toward average (${P.k} matches' worth of average: a club with 5 matches is mostly average); home advantage = the league's home against away xG; goals Poisson. Table order: points, goal difference, goals for. Range = 10th–90th percentile of the final points. ${esc(split)}</div>
+    <div class="sub">Each club's attack and defence = its xG for and against per match against the league's mean, pulled toward average (${P.k} matches' worth of average: a club with 5 matches is mostly average); home advantage = the league's home against away xG; goals Poisson. Table order: points, goal difference, goals for. Range = 10th–90th percentile of the final points. ${esc(split)}${esc(eu)}</div>
     <table><thead><tr><th class="l">Club</th><th title="mean final points over the simulations">Proj pts</th><th title="10th to 90th percentile of the final points">Range</th>
-      ${P.clubs.map((_, i) => `<th>${ord(i + 1)}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table>
-    <div class="sub">Clubs by mean projected points. The ${ord(1)}–${N} columns: chance of each final place, %, darker = likelier (green = top 3, red = bottom 2); blank = never in the simulations; &lt;1 = under 0.5%.</div></details>`;
+      ${P.clubs.map((_, i) => `<th${sp && i === g0 ? ' style="border-left:2px solid var(--fg, currentColor)"' : ""}>${ord(i + 1)}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table>
+    <div class="sub">Clubs by expected final place. The ${ord(1)}–${N} columns: chance of each final place, %, darker = likelier (green = ${P.playoff ? "direct European places" : "top 3"}, red = bottom 2); blank = never in the simulations; &lt;1 = under 0.5%.</div></details>`;
 }
 
 function splitsTile(S) {
@@ -333,7 +335,7 @@ function recent() {
   if (!T.recent.length) return `<div class="sub">No matches yet.</div>`;
   return `<table><thead><tr><th class="l">Date</th><th class="l">Opponent</th><th>Score</th><th title="expected goals for – against">xG</th><th title="possession">Poss</th><th>Pts</th><th>xPts</th></tr></thead><tbody>${T.recent.map(m => {
     const r = m.gf > m.ga ? ["W", "bw"] : m.gf < m.ga ? ["L", "bl"] : ["D", "bd"];
-    return `<tr><td class="l">${esc(m.date)}</td><td class="l">${esc(m.opp)} <span class="sub">${m.home ? "home" : "away"}${m.cup ? " · cup" : ""}</span></td><td><span class="badge ${r[1]}">${r[0]}</span> ${m.gf}–${m.ga}</td>
+    return `<tr><td class="l">${esc(m.date)}</td><td class="l">${esc(m.opp)} <span class="sub">${m.home ? "home" : "away"}${m.cup ? " · " + (m.kind || "cup") : ""}</span></td><td><span class="badge ${r[1]}">${r[0]}</span> ${m.gf}–${m.ga}</td>
       <td>${m.xgf == null ? "–" : `${m.xgf.toFixed(1)}–${m.xga.toFixed(1)}`}</td><td>${m.poss == null ? "–" : Math.round(m.poss) + "%"}</td>${m.cup ? `<td class="dim">–</td><td class="dim">–</td>` : `<td>${m.pts}</td><td>${m.xpts == null ? "–" : m.xpts.toFixed(1)}</td>`}</tr>`; }).join("")}</tbody></table>`;
 }
 

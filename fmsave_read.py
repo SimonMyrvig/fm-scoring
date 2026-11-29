@@ -89,7 +89,7 @@ def task_finance(save, out):
         wr.writerows(rows)
 
 
-def task_leagues(save, out, match):
+def task_leagues(save, out, match, cur):
     """League tables (competition -> its clubs' first teams; cups and youth leagues are told apart in score.py) and, for
     match data, fixtures of this season and last in competitions with a table (score.py cuts them to coded leagues)."""
     with open_save(save) as s:
@@ -99,10 +99,10 @@ def task_leagues(save, out, match):
         if match:
             comps = {t["competition_id"] for t in rows}
             fixtures = s.fixtures()
-            cur = max((f.season_start_year for f in fixtures if f.played and f.season_start_year is not None), default=None)
-            if cur is not None:
-                fixtures.filter(lambda f: f.season_start_year is not None and f.season_start_year >= cur - 1 and f.competition_id in comps) \
-                    .write_csv(out / "match" / "fixtures.csv")
+            # cur = the game's season (from the game date), not the latest season of any played fixture: a few played fixtures
+            # labelled with next season (2032 in the Danish save) pushed the cut past the league's own season and emptied the output.
+            fixtures.filter(lambda f: f.season_start_year is not None and f.season_start_year >= cur - 1 and f.competition_id in comps) \
+                .write_csv(out / "match" / "fixtures.csv")
 
 
 def task_team_stats(save, out):
@@ -168,7 +168,7 @@ def main(save, out, *flags):
     with ProcessPoolExecutor(max_workers=8) as ex:
         jobs = [ex.submit(timed, task_players, save, out), ex.submit(timed, task_stats, save, out),
                 ex.submit(timed, task_staff, save, out, ("staff", "clubs", "nations", "competitions")),
-                ex.submit(timed, task_staff, save, out, ("staff_candidates",)), ex.submit(timed, task_leagues, save, out, match)]
+                ex.submit(timed, task_staff, save, out, ("staff_candidates",)), ex.submit(timed, task_leagues, save, out, match, cur)]
         if finance:
             jobs.append(ex.submit(timed, task_finance, save, out))
         if match:
