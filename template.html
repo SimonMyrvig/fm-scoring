@@ -230,10 +230,11 @@ const FMT = {
   delta: v => Math.abs(v) < 0.05 ? "0.0" : (v > 0 ? "+" : "−") + Math.abs(v).toFixed(1),
   win: v => Math.abs(v) < 0.05 ? "0.0" : (v > 0 ? "+" : "−") + Math.abs(v).toFixed(1),  // %win: win-rate points vs an all-12 team
   pts: v => Math.abs(v) < 0.05 ? "0.0" : (v > 0 ? "+" : "−") + Math.abs(v).toFixed(1),  // keeper pts: league points a season vs a level-12 keeper
+  gain: v => Math.abs(v) < 0.05 ? "0.0" : (v > 0 ? "+" : "−") + Math.abs(v).toFixed(1),  // the Gain column (players page): score minus your weakest starter's
   score: v => v.toFixed(1),  // the Score column (the best position's score): not "f1", which marks the per-position columns
 };
 // Colour bands: value range mapped to red → green in five steps (t0–t4)
-const RANGE = { delta: [-1, 1], f1: [6, 13], f2: [6.5, 7.1], pct: [0.6, 1.0], attr: [5, 15], win: [-90, -10], pts: [-4, 5], score: [6, 13] };  // f2: average match rating
+const RANGE = { delta: [-1, 1], f1: [6, 13], f2: [6.5, 7.1], pct: [0.6, 1.0], attr: [5, 15], win: [-90, -10], pts: [-4, 5], score: [6, 13], gain: [-3, 0.5] };  // f2: average match rating
 const COLS = __COLS__;
 const WEIGHTS = __WEIGHTS__;  // { position or staff role: { attribute: weight } }
 const WIN = __WIN__;  // { attribute: %win at levels 1–18 }, biggest effect first
@@ -359,19 +360,36 @@ class WorldRow {
     this.clubRep = clubRep ?? null;
     this.uid = uid; this.name = name; this.pos = pos; this.loan = loanFrom ? "in" : null; this.loanFrom = typeof loanFrom === "string" ? loanFrom : null;
     this.club = club; this.div = div; this.nat = nat; this.age = age; this.foot = foot; this.wage = wage; this.value = value; this.valueLo = value; this.rep = rep;
+    this.maybe = pers == null ? null : Math.round(pers * 100); this.maybeSort = club === "Free agent" ? 101 : this.maybe;  // the Maybe column: percent; free agents sort above everyone
     this.keeper = keeper; this.minutes = minutes; this.rating = rating; this.s = s; this.pers = pers; this.left = foot == null ? null : foot >= 12 ? "yes" : "no";
     this.cdays = cdays ?? null; this.contract = cdays == null ? null : Math.round(cdays / 30.4375 * 10) / 10;  // days / months from the game date to the contract's end
     this.ca = ca ?? null; this.pa = pa ?? null; this.potGap = ca != null && pa != null ? pa - ca : null;
     this.sc = null;
   }
 }
-const ensure = r => {  // score a world row (once): r.sc = { positions, best, score, vsAge, win, pts, posText, posHtml }
+// Gain (players page, with a best XI): his Score at the position he can play where he beats your weakest XI starter by most (WORLD.bars: score.py xi_bars,
+// the starter's plain position score), his score there including position familiarity. null: no XI, or no scored position that has a slot in the XI
+const gainOf = (r, o) => {
+  const bars = WORLD.bars;
+  if (!bars) return null;
+  let g = null;
+  for (const k of r.keeper ? SCORE.gk : SCORE.outfield) {
+    if (bars[k] == null || o[k] == null) continue;
+    const f = r.keeper ? 1 : famFactor(posBand(k, r.pos));
+    if (f == null) continue;
+    const x = o[k] * f - bars[k];
+    if (g == null || x > g) g = x;
+  }
+  return g;
+};
+const ensure = r => {  // score a world row (once): r.sc = { positions, best, score, vsAge, win, pts, gain, posText, posHtml }
   if (r.sc) return r;
   r.sc = scoreString(r.s, r.keeper, r.age, r.pos);
+  r.sc.gain = gainOf(r, r.sc);
   if (r.pos) posInfo(r, r.sc);
   return r;
 };
-if (WORLD) for (const k of [...POSITIONS, "best", "bestOff", "score", "vsAge", "win", "pts", "posText", "posHtml"])
+if (WORLD) for (const k of [...POSITIONS, "best", "bestOff", "score", "vsAge", "win", "pts", "gain", "posText", "posHtml"])
   Object.defineProperty(WorldRow.prototype, k, { configurable: true, get() { return (this.sc || ensure(this).sc)[k]; } });
 const ROWS = !WORLD ? DATA : WORLD.rows.map(([uid, name, ci, di, nat, age, foot, wage, value, rep, keeper, minutes, rating, s, pers, pos, loanFrom, cdays, ca, pa, clubRep]) =>
   new WorldRow(uid, name, pos, loanFrom, WORLD.clubs[ci] || "Free agent", WORLD.divs[di] || null, nat, age, foot, wage, value, rep, !!keeper, minutes, rating, s, pers == null ? null : pers / 100, cdays, ca, pa, clubRep));
@@ -389,10 +407,11 @@ const tierOf = d => { const m = /^[A-Z]{3}(\d+)/.exec(d || ""); return m ? +m[1]
 const MY_TIER = WORLD && tierOf(WORLD.myDiv);
 const PERSUADABLE = 0.7;  // the maybe toggle: Pers at least this (score.py persuadable(): the model)
 const YOUNG_PA_ABOVE = 15, YOUNG_CA_BELOW = 30;  // good enough, 21 and under: PA at least this far above the weakest starter's CA, and CA no further below it
-const UNKNOWN_CLUB_RATIO = 0.7;  // maybe, unknown chance: the player's club reputation at most this × yours (a clearly smaller club)
+const UNKNOWN_CLUB_RATIO = 0.7;  // maybe, unknown chance: the player's club reputation at most this × yours (a clearly smaller club)...
+const UNKNOWN_CLUB_MIN_RATIO = 0.25;  // ...and at least this × yours: academy, college and amateur sides (reputation ~1) aren't a realistic step to you
 const TOGGLES = !WORLD ? [] : [
-  { key: "pers", hint: "m", label: "<u>m</u>aybe", title: `maybe: likely to consider joining you (≥ 70% chance of considering a transfer to ${WORLD.managed}; where the chance is unknown (clubs abroad) only players at a club clearly smaller than yours (≤ 70% of its reputation); free agents: reputation up to 1.2× the club's; model fitted on English and Scottish clubs: an estimate elsewhere)`,
-    test: r => r.pers != null ? r.pers >= PERSUADABLE : WORLD.myRep == null || (r.club === "Free agent" ? r.rep <= WORLD.cap : r.clubRep == null || r.clubRep <= UNKNOWN_CLUB_RATIO * WORLD.myRep) },
+  { key: "pers", hint: "m", label: "<u>m</u>aybe", title: `maybe: likely to consider joining you (≥ 70% chance of considering a transfer to ${WORLD.managed}; where the chance is unknown (clubs abroad) only players at a club clearly smaller than yours (between 25% and 70% of its reputation: not academy or amateur sides); free agents: reputation up to 1.2× the club's; model fitted on English and Scottish clubs: an estimate elsewhere)`,
+    test: r => r.pers != null ? r.pers >= PERSUADABLE : WORLD.myRep == null || (r.club === "Free agent" ? r.rep <= WORLD.cap : r.clubRep == null || (r.clubRep <= UNKNOWN_CLUB_RATIO * WORLD.myRep && r.clubRep >= UNKNOWN_CLUB_MIN_RATIO * WORLD.myRep)) },
   // good enough: over 21 must at least match the weakest starter's CA; 21 and under need the potential to clear it comfortably
   ...(WORLD.bar == null ? [] : [{ key: "good", hint: "g", label: "<u>g</u>ood enough", title: `good enough: CA at least your weakest starter's, or (21 and under) PA ${YOUNG_PA_ABOVE}+ above it and CA within ${YOUNG_CA_BELOW} of it`,
     test: r => r.ca == null || (r.age <= 21 ? r.pa != null && r.pa >= WORLD.bar + YOUNG_PA_ABOVE && r.ca >= WORLD.bar - YOUNG_CA_BELOW : r.ca >= WORLD.bar) }]),
@@ -419,14 +438,14 @@ try {
   const s = JSON.parse(localStorage.getItem(STORE) || "{}");
   if (s.sortKey && COLS.some(c => c.key === s.sortKey)) ({ sortKey, dir } = s);
   input.value = s.q || "";
-  if (s.toggles && s.tv === 4) toggles = { ...toggles, ...s.toggles };
+  if (s.toggles && s.tv === 5) toggles = { ...toggles, ...s.toggles };
   if (HAS_POS && s.posSel) posSel = s.posSel;
   if (s.allCols) allCols = true;
   if (TEAMS.some(t => t.slot === s.team)) teamSel = s.team;
 } catch (e) {}
 setVis();
 function save() {
-  try { localStorage.setItem(STORE, JSON.stringify({ sortKey: sortKey === POS_COL.key ? null : sortKey, dir, q: input.value, toggles, tv: 4, posSel, allCols, team: teamSel })); } catch (e) {}
+  try { localStorage.setItem(STORE, JSON.stringify({ sortKey: sortKey === POS_COL.key ? null : sortKey, dir, q: input.value, toggles, tv: 5, posSel, allCols, team: teamSel })); } catch (e) {}
 }
 
 function tier(v, [lo, hi]) {
@@ -528,6 +547,9 @@ function render(again = true) {
     `<th data-key="${c.key}" class="${c.num ? "num" : ""} ${c.key === sortKey ? "sorted " + (dir > 0 ? "asc" : "desc") : ""} ${ci === cur.c ? "curcol" : ""}"${c.title ? ` title="${esc(c.title)}"` : ""}${c.key === sortKey ? ` aria-sort="${dir > 0 ? "ascending" : "descending"}"` : ""}>${c.label}</th>`).join("");
   document.getElementById("body").innerHTML = !shown.length ? `<tr id="loading"><td colspan="${VIS.length}">No rows match${input.value ? " this filter" : ""}.</td></tr>` : shown.map((r, i) => { const ri = pageStart + i; return `<tr class="${ri === cur.r ? "currow" : ""}">` + VIS.map((c, ci) => {
     const v = r[c.key], at = ri === cur.r && ci === cur.c ? " cur" : "";
+    if (c.fmt === "maybe") return r.club === "Free agent" ? `<td class="num t4${at}" title="a free agent: no club to persuade">free</td>`
+      : v == null ? `<td class="num dim${at}" title="unknown: no club reputation, or the club's nation is outside the model">–</td>`
+      : `<td class="num ${v >= 70 ? "t4" : v >= 30 ? "t2" : "t0"}${at}" title="${esc(c.title)}">${v}%</td>`;
     if (v == null) return `<td class="${c.num ? "num " : ""}dim${at}">–</td>`;
     if (c.fmt === "money") return `<td class="num${at}">${FMT.wage(v)}</td>`;
     if (c.fmt === "range") return `<td class="num${at}">${r.valueLo === v ? FMT.value(v) : FMT.value(r.valueLo) + "–" + FMT.value(v)}</td>`;
