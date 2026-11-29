@@ -2640,7 +2640,7 @@ def team_form(my_matches, standings, acc, me):
     return {"form": my_matches, "lg": lg, "splits": [x for x in splits if x]}
 
 
-def opponent_report(top, me, mine, comp, played, pool, groups, poss_map, minutes, game_date=None, kind_of=None, off_season=False, numbers_from=None):
+def opponent_report(top, me, mine, comp, played, pool, groups, poss_map, minutes, game_date=None, kind_of=None, off_season=False, numbers_from=None, new_clubs=None):
     """The next-opponent tile's data for the latest season shown (`top`): per club of that season its last 5 league results, its home and away
     lines (`team_form`, the same code as the managed club's), the earlier meetings with the managed club, its 3 main threats (xG + xA per 90) and 2 best
     defenders (possession-adjusted tackles + interceptions per 90) among players with `minutes`+ (TACTICS_POOL) whose most-played club it is.
@@ -2648,9 +2648,13 @@ def opponent_report(top, me, mine, comp, played, pool, groups, poss_map, minutes
     (from `game_date`) against a club of this league's table (`mode` 'fixture'). Otherwise the club above in the table, said to be a comparison and not a
     fixture: `mode` 'other' when the next match is against a club with no data here, 'none' when nothing is scheduled (season over; `off_season`: it is
     past 1 July, so the next season's fixtures are not out yet). `numbers_from` = the label of `top` when the fixtures are of a later season (the
-    numbers shown are still `top`'s). `head` = the tile's title."""
+    numbers shown are still `top`'s). `new_clubs` = {uid: name} of the later season's league clubs, given with `numbers_from` (that season has no table yet):
+    the dropdown (`list`) then holds those clubs, not `top`'s: relegated ones are gone; a club with `top` numbers shows them (`prev` = its place in `top`),
+    a promoted one (no row in `top`, `prev` None) has only its next fixture and earlier meetings with the managed club (`clubs[uid].promoted`). `head` = the tile's title."""
     by_club, played_by, acc, standings = top["_by_club"], top["_played"], top["_acc"], top["table"]
     in_league = {c["uid"] for c in top["clubs"] if c["now"]}
+    if new_clubs:
+        in_league = set(new_clubs) - {me}
     kind_of = kind_of or (lambda f: "cup" if f["competition_id"] != comp else "league")
     upcoming = sorted((f for f in mine if not played(f) and (not game_date or f["date"][:10] >= game_date)), key=lambda f: (f["date"], f["home_club_uid"]))
     nxt = {}
@@ -2692,7 +2696,21 @@ def opponent_report(top, me, mine, comp, played, pool, groups, poss_map, minutes
             rule = ("No fixtures scheduled — season over" + (" (next season's fixtures not released yet)" if off_season else "")) + f"; {cmp_}"
     if numbers_from and mode in ("fixture", "other"):
         rule += f"; the numbers below are {numbers_from}'s, the latest season with a table"
+    uid_in = lambda f, u: u in (f["home_club_uid"], f["away_club_uid"])
     clubs = {}
+    listing = None
+    if new_clubs:  # this season's clubs: last season's table order first, then the promoted ones by name
+        place = {t["uid"]: i for i, t in enumerate(standings, 1)}
+        have = {c["uid"] for c in top["clubs"]}
+        listing = sorted(({"uid": u, "name": n, "prev": place.get(u) if u in have else None} for u, n in new_clubs.items() if u != me),
+                         key=lambda x: (x["prev"] is None, x["prev"] or 0, x["name"]))
+        for x in listing:
+            if x["prev"] is None:
+                meet = sorted((f for f in mine if played(f) and uid_in(f, x["uid"])), key=lambda f: f["date"])
+                clubs[x["uid"]] = {"promoted": True, "last5": [], "home": None, "away": None, "threats": [], "defs": [], "poss": None,
+                                   "h2h": [{"date": f["date"][:10], "home": f["home_club_uid"] == me, "opp": x["name"], "kind": kind_of(f),
+                                            "gf": int(f["home_goals"] if f["home_club_uid"] == me else f["away_goals"]),
+                                            "ga": int(f["away_goals"] if f["home_club_uid"] == me else f["home_goals"]), "xgf": None, "xga": None} for f in meet]}
     for c in top["clubs"]:
         uid = c["uid"]
         sp = {x["label"]: x for x in team_form(by_club.get(uid, []), standings, acc, uid)["splits"] if x["label"] in ("Home", "Away")}
@@ -2718,7 +2736,8 @@ def opponent_report(top, me, mine, comp, played, pool, groups, poss_map, minutes
                       "h2h": [{k: v for k, v in m.items() if k != "opp_uid"} for m in played_by.get(me, []) if m["opp_uid"] == uid] if uid != me else [],
                       "threats": [{k: v for k, v in x.items() if k != "s"} for x in threats[:3]],
                       "defs": [{k: v for k, v in x.items() if k != "s"} for x in defs[:2]], "poss": None if poss is None else round(poss, 1)}
-    return {"label": top["label"], "default": default, "rule": rule, "mode": mode, "head": head, "next": nxt, "minutes": minutes, "clubs": clubs}
+    return {"label": top["label"], "default": default, "rule": rule, "mode": mode, "head": head, "next": nxt, "minutes": minutes, "clubs": clubs,
+            **({"list": listing} if listing is not None else {})}
 
 
 PROJ_SIMS = 10000      # season projection: simulated rest-of-season runs
@@ -3447,10 +3466,14 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
         perf[s["year"]] = rows
 
     top = seasons[0]
+    last_year = max(int(f["season_start_year"]) for f in league)
+    new_clubs = ({u: names.get(u, u) for f in league if int(f["season_start_year"]) == last_year for u in (f["home_club_uid"], f["away_club_uid"])}
+                 if last_year > top["year"] else None)
     opponents = opponent_report(top, me, mine, comp, played, pools.get(top["year"], {}), groups, poss_by_year.get(top["year"], {}),
                                 TACTICS_POOL["now" if top["year"] == cur_year else "last"], game_date, kind_of,
                                 off_season=game_date >= f"{top['year'] + 1}-07-01",
-                                numbers_from=top["label"] if max(int(f["season_start_year"]) for f in league) > top["year"] else None)
+                                numbers_from=top["label"] if max(int(f["season_start_year"]) for f in league) > top["year"] else None,
+                                new_clubs=new_clubs)
     # Season projection: the rest of this season's league fixtures, simulated (see season_projection). None once the season is over
     # (no league fixture left and the playoff, if the league has one, played): the table then carries the outcome line instead.
     proj = None
