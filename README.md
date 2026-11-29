@@ -187,19 +187,18 @@ now and then, because a misread number is the most likely mistake.
 
 ### The pages
 
-Press the number keys to move between pages, and **?** on any page for its keyboard shortcuts.
+The menu groups the pages in three areas: Squad (1-2), Market (3-4) and Club (5-8). Press the number keys to move between pages, and **?** on any page for its keyboard shortcuts.
 
 | Key | Page | What's on it |
 |---|---|---|
 | 1 | Your squad | Every player at your club, scored for each position, with their CA and PA, and contracts running out |
-| 2 | Best XI | Your best team for your tactic, who covers each spot, and players you could sell |
-| 3 | Tactics | How your team is playing, from your save's match data: form over the season, chances created and conceded, home and away, results against the top, middle and bottom of the table, points against expected points, where you rank in the league, and who is over- or under-performing |
-| 4 | Development | Your young players' pathway, players out on loan, who is improving and who is declining |
-| 5 | Signings | Players who would improve each spot in your team, and young talents. Press **a** for free agents only, **e** for free agents and players on their last six months of contract, **w** to rank by value for money (gain per 1M of two-year cost: fee plus two years of wages) |
-| 6 | Players | Every player in the game, from your save file (or every other player you've screenshotted). Toggles narrow it to likely signings. At the bottom: minimum attributes to put into FM's player search |
+| 2 | Plan | Your best team for your tactic and who covers each spot, then your young players' pathway, players out on loan, who is improving and who is declining, and last the players you could sell |
+| 3 | Signings | Players who would improve each spot in your team, and young talents. Press **a** for free agents only, **e** for free agents and players on their last six months of contract, **w** to rank by value for money (gain per 1M of two-year cost: fee plus two years of wages) |
+| 4 | Players | Every player in the game, from your save file (or every other player you've screenshotted). Toggles narrow it to likely signings. At the bottom: minimum attributes to put into FM's player search |
+| 5 | Tactics | How your team is playing, from your save's match data: form over the season, chances created and conceded, home and away, results against the top, middle and bottom of the table, points against expected points, where you rank in the league, and who is over- or under-performing |
+| 6 | Finance | Your club's money from your save: income against spending, balance, wages as a share of income against your league, budgets, sponsorships, and what to watch |
 | 7 | Staff | Every staff member, scored for each job, staff who would beat yours, and minimums for FM's staff search |
 | 8 | Charts | Your squad against a whole league: scores, key attributes and ratings |
-| 9 | Finance | Your club's money from your save: income against spending, balance, wages as a share of income against your league, budgets, sponsorships, and what to watch |
 
 If you've added screenshots, **Latest** and **Latest staff** links appear at the end of the menu: just the players and staff from your latest screenshots.
 

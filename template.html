@@ -194,7 +194,7 @@ __THEME__
 <div id="help" role="dialog" aria-modal="true" aria-label="keyboard shortcuts"><div class="tile">
   <div class="ttitle">keyboard shortcuts</div>
   <table>
-    <tr><td><b>1</b> … <b>9</b></td><td>__PAGELIST__ (latest / latest staff: your latest screenshots, linked at the end when there are some)</td></tr>
+    <tr><td><b>1</b> … <b>8</b></td><td>__PAGELIST__ (latest / latest staff: your latest screenshots, linked at the end when there are some)</td></tr>
     <tr><td><b>← ↑ ↓ →</b></td><td>move the cell cursor</td></tr>
     <tr><td><b>enter</b></td><td>player (or staff) history over time (or double-click a row; <b>esc</b> closes)</td></tr>
     <tr><td><b>s</b> (in history)</td><td>%win (or GKpts) table: outline in orange the player's levels when first observed (where they started); again to hide</td></tr>
@@ -206,8 +206,8 @@ __THEME__
     <tr><td><b>esc</b></td><td>clear the filter</td></tr>
     <tr><td><b>n</b> / <b>p</b></td><td>next / previous page of 100 rows</td></tr>
     <tr><td><b>m</b> <b>h</b> <b>a</b> <b>e</b> <b>l</b></td><td>players page from the save (your own players are on the squad page): maybe, i.e. likely persuadable (≥ 70%) · home: clubs in your club's nation (and its free agents) · free agents only (off at first) · <b>e</b>xpiring: contract ends within 12 months of the game date (off at first; or filter <b>contract&lt;=6</b>, in months left; also <b>ca</b> <b>pa</b> <b>potgap</b>) · divisions below yours. Targets page: <b>a</b> shows only free agents as XI signings, <b>e</b> only free agents and contracts ending within 6 months (pre-contract)</td></tr>
-    <tr><td><b>f</b></td><td>targets page: funded by sales. Adds the sell list's total value to the transfer budget and its wages to the wage room, so each group lists who you could afford after selling it; a player who only fits that way says <i>needs sales: A (€X), B (€Y)</i>, the fewest sell-list players (highest value first) that pay for him. Remembered between visits</td></tr>
-    <tr><td><b>w</b></td><td>targets page: value for money. Ranks every signings group by <b>gain per 1M</b> of two-year cost (fee, none for free agents and pre-contracts, plus two years of the wage he'd ask, the larger of his wage and the estimate; cost floor 50K) instead of by gain. Remembered between visits. The <b>2y cost</b> and <b>Gain/M</b> columns are always shown and sort by click</td></tr>
+    <tr><td><b>f</b></td><td>signings page: funded by sales. Adds the sell list's total value to the transfer budget and its wages to the wage room, so each group lists who you could afford after selling it; a player who only fits that way says <i>needs sales: A (€X), B (€Y)</i>, the fewest sell-list players (highest value first) that pay for him. Remembered between visits</td></tr>
+    <tr><td><b>w</b></td><td>signings page: value for money. Ranks every signings group by <b>gain per 1M</b> of two-year cost (fee, none for free agents and pre-contracts, plus two years of the wage he'd ask, the larger of his wage and the estimate; cost floor 50K) instead of by gain. Remembered between visits. The <b>2y cost</b> and <b>Gain/M</b> columns are always shown and sort by click</td></tr>
     <tr><td><b>t</b></td><td>squad and staff pages: show everyone, then one team at a time (First team, the youth sides, out on loan on the squad page); or click a team above the table</td></tr>
     <tr><td><b>a</b> <b>w</b></td><td>staff page: filter the candidate lists (Vacancies and "Staff who'd beat yours"), which stay ranked by role score. two independent ticks: <b>a</b> free agents (no club, no compensation); <b>w</b> likely: marked <i>likely</i>, an estimate (he is at a club in your nation below yours: a lower division, or the same one with less reputation; the save holds no staff interest or applicant data). Neither = all candidates, one = that kind only, both = free or likely. Each list keeps its top 5 under the filter; again to turn off. Remembered between visits</td></tr>
     <tr><td><b>v</b></td><td>players and squad pages: show all columns (players: %win, vs Age, Left, the score at each position, GKpts, Pot gap, and Maybe where its model isn't fitted; squad: Value, Left, the score at each position, %win, GKpts) or just the main ones; the filter box finds hidden columns too (e.g. <b>pot gap&gt;=20</b>, <b>cb&gt;=12</b>; the positions are <b>gk fb wb cb dm cm w am st</b>)</td></tr>
@@ -698,9 +698,9 @@ document.addEventListener("keydown", e => {
     return;
   }
   if (PAGES[e.key] && PAGES[e.key] !== PAGE) { location.href = PAGES[e.key] + ".html"; return; }
-  if (PAGE === "targets" && e.key === "f") { setFund(!xiFund); renderTiles(); e.preventDefault(); return; }
-  if (PAGE === "targets" && e.key === "w") { setVfm(!xiVfm); renderTiles(); e.preventDefault(); return; }
-  if (PAGE === "targets" && (e.key === "a" || e.key === "e")) { xiMode = xiMode === e.key ? "" : e.key; renderTiles(); e.preventDefault(); return; }
+  if (PAGE === "signings" && e.key === "f") { setFund(!xiFund); renderTiles(); e.preventDefault(); return; }
+  if (PAGE === "signings" && e.key === "w") { setVfm(!xiVfm); renderTiles(); e.preventDefault(); return; }
+  if (PAGE === "signings" && (e.key === "a" || e.key === "e")) { xiMode = xiMode === e.key ? "" : e.key; renderTiles(); e.preventDefault(); return; }
   if (SF_ON && (e.key === "a" || e.key === "w")) { setStaffFilter(e.key); e.preventDefault(); return; }
   if (!TABLE) return;
   const move = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
@@ -1075,7 +1075,7 @@ function winBreakdown(r, last, key) {
       <tbody>${rows}</tbody></table></details>`;
 }
 
-// Tile pages: DATA is a list of tiles and section headings (xi_page(), development_page(), filters() and staff_filters() in score.py); staff values come with FM's words as labels.
+// Tile pages: DATA is a list of tiles and section headings (xi_page(), plan page, filters() and staff_filters() in score.py); staff values come with FM's words as labels.
 // Table pages show EXTRAS.top / EXTRAS.bottom the same way, in #above / #below. A tile with `kind` is drawn by TILE_RENDER[kind] (f => html), registered in the block that owns it;
 // else the flag chain in tileHtml. A section with `collapsed: true` becomes a closed <details> holding the tiles up to the next section.
 const TILE_RENDER = {};
@@ -1118,7 +1118,7 @@ TILE_RENDER.loans = f => {
       <th class="num" title="current ability now against when the loan began">CA change</th><th title="how the loan is going">Verdict</th></tr></thead>
     <tbody>${f.rows.map(loanRow).join("")}</tbody></table></div>`;
 };
-// The development page's decision strip (decision_strip() in score.py): counts, each linking to its tile
+// The plan page's decision strip (decision_strip() in score.py): counts, each linking to its tile
 TILE_RENDER.decision = f => `<div class="tile xi strip">${f.items.map(i => {
   const n = `<b class="${!i.n ? "dim" : i.text === "ready to promote" ? "t4" : i.text === "declining" ? "t0" : i.text === "to loan out" ? "t1" : ""}">${i.n}</b> ${esc(i.text)}`;
   return i.to ? `<a href="#t-${i.to}">${n}</a>` : n;
@@ -1205,7 +1205,7 @@ const moneyS = v => (v < 0 ? "−" : "") + FMT.money(Math.abs(v));  // FMT.money
 function setVfm(on) { xiVfm = on; try { localStorage.setItem("fm:__SAVE__:vfm", on ? "1" : "0"); } catch (e) {} }
 const costCell = c => `<td class="num dim" data-sort="${c.cost}" title="${c.pre || c.club === "Free agent" ? "no fee" : "fee " + FMT.money(c.value)} + two years of his wage or the estimate if larger">${FMT.money(c.cost)}</td>`;
 document.addEventListener("click", e => {
-  const b = PAGE === "targets" && e.target.closest("#xifree, #xipre, #xivfm, #xifund");
+  const b = PAGE === "signings" && e.target.closest("#xifree, #xipre, #xivfm, #xifund");
   if (b && b.id === "xivfm") { setVfm(!xiVfm); renderTiles(); }
   else if (b && b.id === "xifund") { setFund(!xiFund); renderTiles(); }
   else if (b) { const k = b.id === "xifree" ? "a" : "e"; xiMode = xiMode === k ? "" : k; renderTiles(); }
@@ -1260,7 +1260,7 @@ const wkCell = c => {
 const candWho = c => `${esc(c.name)}<span class="sub"> ${c.age ?? ""}</span>${natTag(c)}${trnTag(c)}${caTag(c)}${warnTags(c)}${c.also && c.also.length ? ` <span class="also" title="he also beats the weakest starter of ${esc(c.also.join(" and "))}; listed here where his gain is highest">also ${esc(c.also.join(", "))}</span>` : ""}`;
 const xiOpen = new Set();  // slot groups showing all their rows ("show 10")
 document.addEventListener("click", e => {
-  const m = PAGE === "targets" && e.target.closest("[data-more]");
+  const m = PAGE === "signings" && e.target.closest("[data-more]");
   if (m) { const k = m.dataset.more; xiOpen.has(k) ? xiOpen.delete(k) : xiOpen.add(k); renderTiles(); }
 });
 const signSum = () => DATA.find(t => t.kind === "signsum");
@@ -1317,7 +1317,7 @@ function youthTile(f) {
   const legend = Object.entries(f.why).map(([k, v]) => `<span class="${YOUTH_CLASS[k]}">${k}</span>: ${esc(v)}`).join(" · ");
   const head = `<tr><th>Player <span class="sub">CA/PA</span></th><th class="num">Age</th><th>Where</th><th>Best slot</th><th class="num" title="his score at that slot">Score</th><th title="the starter of that slot; hover for his score">Starter</th>
       <th class="num" title="starter minus him">Gap</th><th class="num" title="this season">Mins</th><th class="num" title="this season's average rating">Rating</th></tr>`;
-  const row = c => `<tr><td>${esc(c.name)}${abilTag(c)}${c.backup ? ` <span class="sub" title="he's the cover for that slot on the best XI page (the second XI)">cover at ${esc(c.backup)}</span>` : ""}</td><td class="num">${c.age}</td><td class="wrap${c.loan ? " t2" : ""}">${esc(c.where)}</td>
+  const row = c => `<tr><td>${esc(c.name)}${abilTag(c)}${c.backup ? ` <span class="sub" title="he's the cover for that slot on the plan page (the second XI)">cover at ${esc(c.backup)}</span>` : ""}</td><td class="num">${c.age}</td><td class="wrap${c.loan ? " t2" : ""}">${esc(c.where)}</td>
       <td>${c.slot ? esc(c.slot) + (c.playable ? trnTag(c) : ` <span class="t1" title="FM rates him awkward or worse (under 5) in every position of this slot">not yet playable</span>`) : `<span class="dim">–</span>`}</td>
       <td class="num ${c.score != null ? tier(c.score, RANGE.f1) : "dim"}">${c.score != null ? c.score.toFixed(1) : "–"}</td>
       <td${c.starter ? ` title="${esc(c.starter.name)}: score ${c.starter.score.toFixed(1)}"` : ""}>${c.starter ? esc(c.starter.name) : `<span class="dim">–</span>`}</td>

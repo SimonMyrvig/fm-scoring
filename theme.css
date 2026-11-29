@@ -12,9 +12,11 @@
   .tile { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 18px; }
   .ttitle { color: var(--cyan); font-weight: 700; font-size: 14px; letter-spacing: .01em; }
   .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: -10px -10px 12px; padding: 10px; position: sticky; top: 0; z-index: 6; background: var(--desk); }
-  .pages { white-space: nowrap; overflow-x: auto; max-width: 100%; display: flex; gap: 4px; scrollbar-width: none; }
-  .pages::-webkit-scrollbar { display: none; }
-  .pages a { color: var(--dim); text-decoration: none; padding: 3px 12px; border-radius: 999px; white-space: nowrap; display: inline-block; transition: background .12s, color .12s; }
+  .pages { white-space: nowrap; max-width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+  .ngrp { display: inline-flex; align-items: center; gap: 2px; }  /* one area of the nav: its small label, then its pages */
+  .nlab { color: var(--dim); font-size: 10px; text-transform: uppercase; letter-spacing: .08em; margin-right: 4px; opacity: .8; }
+  .ngrp + .ngrp { padding-left: 14px; border-left: 1px solid var(--line); }
+  .pages a { color: var(--dim); text-decoration: none; padding: 3px 10px; border-radius: 999px; white-space: nowrap; display: inline-block; transition: background .12s, color .12s; }
   .pages a:hover { color: var(--fg); background: var(--hover); }
   a:focus-visible, button:focus-visible, th:focus-visible, select:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
   #hint { display: none; align-items: center; gap: 10px; color: var(--dim); padding: 2px 4px 8px; }
@@ -25,7 +27,7 @@
   table:not([data-nosort]) th[data-sorted] { color: var(--cyan); }
   table:not([data-nosort]) th[data-sorted="asc"]::after { content: " \25B2"; font-size: .7em; }
   table:not([data-nosort]) th[data-sorted="desc"]::after { content: " \25BC"; font-size: .7em; }
-  @media (max-width: 700px) { .bar { margin: -6px -6px 10px; padding: 6px; } .tile { padding: 10px; } }
+  @media (max-width: 700px) { .bar { margin: -6px -6px 10px; padding: 6px; } .tile { padding: 10px; } .pages { gap: 4px 8px; } .ngrp + .ngrp { padding-left: 0; border-left: 0; } .pages a { padding: 3px 7px; } }
   /* one vertical scroll: the page (or an open overlay, which locks the page behind it). The gutter stays reserved so classic scrollbars (Windows) don't shift the layout */
   html { scrollbar-gutter: stable; scroll-padding-top: var(--barh, 0px); background: var(--desk); }
   body:has(#detail.show, #help.show) { overflow: hidden; }

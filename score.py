@@ -40,10 +40,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).parent
 CONFIG = ROOT / "config.toml"
-PAGES = ["squad", "xi", "tactics", "development", "targets", "players", "staff", "charts", "finance"]  # keys 1-9, in this order
+PAGES = ["squad", "plan", "signings", "players", "tactics", "finance", "staff", "charts"]  # keys 1-8, in this order
+PAGE_AREAS = (("Squad", ("squad", "plan")), ("Market", ("signings", "players")), ("Club", ("tactics", "finance", "staff", "charts")))  # the nav's three groups
+PAGE_ALIASES = {"xi": "plan", "development": "plan", "targets": "signings"}  # old page names: --open accepts them, out/ gets a redirect page for each
 EXTRA_PAGES = ["last", "last_staff"]  # unnumbered: linked at the end of the nav only when there are screenshot batches
-PAGE_LABELS = {"xi": "best XI", "targets": "signings", "last": "latest", "last_staff": "latest staff"}  # nav labels that differ from the page's name (squad: save.toml's short_name)
-TILE_PAGES = ("xi", "targets", "development")  # pages of tiles (template.html renderTileList), no table
+PAGE_LABELS = {"last": "latest", "last_staff": "latest staff"}  # nav labels that differ from the page's name (squad: save.toml's short_name)
+TILE_PAGES = ("plan", "signings")  # pages of tiles (template.html renderTileList), no table
 CHANGES_DAYS = 28  # page 3 without screenshots: the squad's changes against their observation at least this many days before the latest
 META = {"Name", "Club", "Age", "Left Foot", "Wage", "Transfer Value", "Loan", "Minutes", "Rating", "Division"}  # every other column is an attribute
 STAFF_META = {"Name", "Club", "Age", "Job", "Personality", "Team Slot"}
@@ -635,7 +637,7 @@ def read_world_uids(path, uids):
 
 
 _UID_ROWS = {}  # world file -> (name, size, mtime) key, the uids read, the rows read (file order): older files are read once per build
-_UID_HINT = set()  # uids the development page will ask older files about (the club's players, its loans out): read together with the first ask
+_UID_HINT = set()  # uids the plan page will ask older files about (the club's players, its loans out): read together with the first ask
 
 
 def read_world_uids_shared(path, uids):
@@ -1028,7 +1030,7 @@ def youth_verdict(age, gap, pa, starter_ca, weakest_ca, mins, playable):
 
 
 def youth_tile(rows, mine, slots, sc, pick, xi, managed, score, trainable=lambda r, sl: None):
-    """The best XI page's youth pathway: the club's players up to YOUTH_MAX_AGE (loaned-out ones too; loan-ins aren't ours), each with the
+    """The plan page's youth pathway: the club's players up to YOUTH_MAX_AGE (loaned-out ones too; loan-ins aren't ours), each with the
     slot he fits best (only those he can play; else the one he's rated highest for, flagged), the starter there and the gap, and a verdict."""
     ca = lambda r: int(r["ca"]) if r.get("ca") else None
     group = lambda sl: (sl["score"], tuple(sl.get("fm", [])))
@@ -1339,7 +1341,7 @@ def xi_page(save_dir, w, cfg, managed, core=False):
         return out
     # Signings: per group of like slots (the same position, FM positions and roles), anyone beating its weakest starter
     # The sell list: squad players in no slot's XI nor in the second XI (the cover; loan-ins aren't yours to sell), by wage (the saving), then value.
-    # Young ones with the potential to reach the XI's level (its median CA) are kept: not listed (the development page's youth pathway has them)
+    # Young ones with the potential to reach the XI's level (its median CA) are kept: not listed (the plan page's youth pathway has them)
     xi_ca = sorted(int(mine[j]["ca"]) for j in used if mine[j].get("ca"))
     bar = xi_ca[len(xi_ca) // 2] if xi_ca else None
     sell, kept = [], 0
@@ -1363,7 +1365,7 @@ def xi_page(save_dir, w, cfg, managed, core=False):
     out.append({"sell": True, "pos": "Sell list", "n": len(sell), "bar": bar, "rows": sell[:SELL_LIST], "kept": kept,
                 "totValue": sum(c["value"] or 0 for c in sell), "totWage": sum(c["wage"] or 0 for c in sell),
                 "sub": "in neither the XI nor the cover (the second XI), by weekly wage, then value"
-                       + (f" · {kept} young players whose PA reaches {bar} (the XI's median CA) are left out: see the youth pathway on the development page" if kept else "")})
+                       + (f" · {kept} young players whose PA reaches {bar} (the XI's median CA) are left out: see the youth pathway on the plan page" if kept else "")})
     pool = signing_pool(rows, managed, game, fit, my_rep)  # everyone who could be signed (no budget caps: the views below apply them), outfield and keepers
     sell_v, sell_w = sum(c["value"] or 0 for c in sell), sum(c["wage"] or 0 for c in sell)
     inf = float("inf")
@@ -3680,7 +3682,7 @@ def season_end(game):
 
 
 def loan_tiles(save_dir, managed):
-    """Development page: a tile of the club's players out on loan (how they're doing). [] with none."""
+    """Plan page: a tile of the club's players out on loan (how they're doing). [] with none."""
     files = world_files(save_dir)
     if not files:
         return []
@@ -3837,7 +3839,7 @@ def _trend_key(win):
 
 
 def trend_tiles(save_dir, w, managed, squad):
-    """Development page: risers and fallers among the managed club's players (squad + own out on loan), CA and best-score change
+    """Plan page: risers and fallers among the managed club's players (squad + own out on loan), CA and best-score change
     against the world files nearest TREND_WINDOWS days before the latest, ranked over the longest window. [tile]"""
     res = _trend_rows(save_dir, w, managed, squad)
     if res is None:
@@ -3861,7 +3863,7 @@ def trend_tiles(save_dir, w, managed, squad):
 
 
 def decline_tiles(save_dir, w, managed, squad):
-    """Development page: own players aged DECLINE_AGE+ whose CA or best score fell (DECLINE_CA / DECLINE_SCORE) over the longest
+    """Plan page: own players aged DECLINE_AGE+ whose CA or best score fell (DECLINE_CA / DECLINE_SCORE) over the longest
     window, with contract and a hint. [] if none."""
     res = _trend_rows(save_dir, w, managed, squad)
     if res is None:
@@ -3886,7 +3888,7 @@ def decline_tiles(save_dir, w, managed, squad):
 
 
 def decision_strip(tiles):
-    """The development page's top strip: how many of the youth pathway are ready to promote, close, or for a loan, how many loans are
+    """The plan page's top strip: how many of the youth pathway are ready to promote, close, or for a loan, how many loans are
     working, how many players are declining, each linking to its tile. [] without a youth tile (no XI): the other tiles then stand alone."""
     youth = next((t for t in tiles if t.get("youth")), None)
     if youth is None:
@@ -3902,7 +3904,7 @@ def decision_strip(tiles):
 
 
 def development_page(save_dir, w, cfg, managed, xi, squad=()):
-    """The development page's tiles: the youth pathway tile (from xi_page's output `xi`), then loans, trends, declines.
+    """The plan page's tiles: the youth pathway tile (from xi_page's output `xi`), then loans, trends, declines.
     `squad` = the managed club's rows (build()'s signed_up). (build() runs the loans and the trends as separate stages.)"""
     youth = next((t for t in xi if t.get("youth")), None)
     tiles = [*([youth] if youth else []), *_dev_loans(save_dir, managed, xi), *_dev_trends(save_dir, w, managed, squad)]
@@ -4223,7 +4225,7 @@ class _Stages:
 
 
 def _dev_prep(save_dir, managed):
-    """The uids the development page's older-file reads are asked about (the club's players and its loans out): the first read of an older
+    """The uids the plan page's older-file reads are asked about (the club's players and its loans out): the first read of an older
     file takes them all, so each file is read once for the loan walk and the trends together. Sets them (and drops the rows held for others)."""
     files = world_files(save_dir)
     hint = {r["uid"] for r in read_world(files[-1])[1] if r["club"] == managed or r.get("loan_from") == managed} if files else set()
@@ -4234,13 +4236,13 @@ def _dev_prep(save_dir, managed):
 
 
 def _dev_loans(save_dir, managed, xi):
-    """The development page's loan tile (`xi` is unused: it keeps the stage's signature)."""
+    """The plan page's loan tile (`xi` is unused: it keeps the stage's signature)."""
     _dev_prep(save_dir, managed)
     return loan_tiles(save_dir, managed)
 
 
 def _dev_trends(save_dir, w, managed, squad):
-    """The development page's risers and fallers, then the decline watch."""
+    """The plan page's risers and fallers, then the decline watch."""
     _dev_prep(save_dir, managed)
     return [*trend_tiles(save_dir, w, managed, squad), *decline_tiles(save_dir, w, managed, squad)]
 
@@ -4316,7 +4318,7 @@ def _build(save, stages):
     kept = set(cfg.get("intake_kept", []))
     signed_up = [r for r in squad if r["name"] not in intake - kept]
     jobs_sim = [stages.submit(similar_players, save_dir, w, cfg, managed, signed_up, (i, SIMILAR_PARTS)) for i in range(SIMILAR_PARTS)]  # not a page: write_pages puts it in history/similar.js
-    job_trends = stages.submit(_dev_trends, save_dir, w, managed, signed_up)  # the development page's risers, fallers and decline watch
+    job_trends = stages.submit(_dev_trends, save_dir, w, managed, signed_up)  # the plan page's risers, fallers and decline watch
 
     roles = w.get("staff", {})
     staff = load_staff(save_dir / "staff", w.get("staff_words", {}))
@@ -4350,7 +4352,7 @@ def _build(save, stages):
         # every player in the save (world/, from `import`), else every other player observed
         "players": world or (player_cols(w, True), [r for r in rows if r["club"] != managed]),
         # a screenshot of just names (e.g. a shortlist) picks players already observed; otherwise the batch's files
-        # with no screenshot batch: just a note (squad_changes is for the development page's trends)
+        # with no screenshot batch: just a note (squad_changes is for the plan page's trends)
         "last": (player_cols(w, True, with_rating=False), *batched(rows, last_batches,
                                                 lambda r, files, names: r["name"] in names if names
                                                 else bool(players[r["name"]]["files"] & files)))
@@ -4361,14 +4363,13 @@ def _build(save, stages):
                                                    lambda r, files, names: bool(staff[r["name"]]["files"] & files) or r["name"] in names))
                       if staff_batches else (staff_cols(roles, w.get("staff_names", {})), [], ["No screenshots yet: this page shows your latest set of FM staff screenshots."]),
         "charts": ([], chart),
-        # the best XI and the sell list (the youth pathway tile is on development)
-        "xi": ([], [t for t in xi if t.get("xi") or t.get("sell")]
-               or [{"note": "No best XI yet: it needs the save file (import) and an `xi` list in save.toml (the tactic's slots)."}]),
+        # plan: the best XI, then the development tiles (decision strip, youth pathway, loans, risers / fallers, decline watch), then the sell list last
+        "plan": ([], (lambda dev: [*[t for t in xi if t.get("xi")], *dev, *[t for t in xi if t.get("sell")]])(
+                      (lambda tiles: [*decision_strip(tiles), *tiles])([*([t for t in xi if t.get("youth")][:1]), *loans, *job_trends.result()]))
+                 or [{"note": "No plan yet: it needs the save file (import) and an `xi` list in save.toml (the tactic's slots)."}]),
         # who'd improve the XI, then young talents
-        "targets": ([], [*([{"section": "Players who'd improve your XI", "xi": True}, *(t for t in xi if t.get("kind") == "signsum"), *(t for t in xi if t.get("xiCands")), *(t for t in xi if t.get("young"))]
-                           if any(t.get("xiCands") for t in xi) else [{"note": "No signings yet: they need the save file (import) and an `xi` list in save.toml."}])]),
-        "development": ([], (lambda tiles: [*decision_strip(tiles), *tiles])([*([t for t in xi if t.get("youth")][:1]), *loans, *job_trends.result()])
-                        or [{"note": "Nothing to show yet: this page needs the save file (import) and an `xi` list in save.toml."}]),
+        "signings": ([], [*([{"section": "Players who'd improve your XI", "xi": True}, *(t for t in xi if t.get("kind") == "signsum"), *(t for t in xi if t.get("xiCands")), *(t for t in xi if t.get("young"))]
+                            if any(t.get("xiCands") for t in xi) else [{"note": "No signings yet: they need the save file (import) and an `xi` list in save.toml."}])]),
         "tactics": ([], tactics),  # the team and starters against the league, from the match data
         "finance": ([], job_fin.result()),  # the club's money against its division, from finance/<date>/
     }
@@ -4566,11 +4567,14 @@ def write_pages(save, config, cfg, pages, extras=None, history=None):
     home = html.escape(cfg["short_name"])
     extras = extras or {}
     labels = {p: home if p == "squad" else PAGE_LABELS.get(p, p) for p in (*PAGES, *EXTRA_PAGES)}
-    keys = {p: str(i) for i, p in enumerate(PAGES, 1)}  # 1-9; the extra pages have no key
-    pagelist = " · ".join(f"{keys[p]} {labels[p]}" for p in PAGES)
+    keys = {p: str(i) for i, p in enumerate(PAGES, 1)}  # 1-8; the extra pages have no key
+    pagelist = " | ".join(f"{area}: " + " · ".join(f"{keys[p]} {labels[p]}" for p in ps) for area, ps in PAGE_AREAS)
     shown = [p for p in EXTRA_PAGES if len(pages[p]) > 2 and pages[p][2] and pages[p][1]]  # extra pages with screenshot batches
     for old in ("filters", "search"):  # pages since split or renamed: no stale copy left in out/
         (out / f"{old}.html").unlink(missing_ok=True)
+    for old, new in PAGE_ALIASES.items():  # merged or renamed pages: a tiny redirect so old bookmarks work
+        (out / f"{old}.html").write_text(f'<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0; url={new}.html">'
+                                          f'<title>moved to {new}</title></head><body><p>This page is now <a href="{new}.html">{new}</a>.</p></body></html>\n', encoding="utf-8")
     dates = [f.name[:10] for d in ("obs", "staff") for f in (ROOT / "saves" / save / d).glob("*.csv")]
     site = dumps({"pages": {keys[p]: p for p in PAGES}, "tiles": list(TILE_PAGES), "currency": config.get("currency", "£"),
                   "gameDate": max(dates, default=None), "shards": WORLD_SHARDS})  # the latest game date: the history overlay's "years ago"
@@ -4584,7 +4588,8 @@ def write_pages(save, config, cfg, pages, extras=None, history=None):
                       for a, v in w.get("gk_pts", {}).items()})
     for page, (columns, data, *batches) in pages.items():  # last pages: + their recent batches' labels
         on = ' class="on"'  # a backslash inside an f-string's braces needs Python 3.12
-        nav = "".join(f'<a href="{p}.html"{on if p == page else ""}>{keys[p]} {labels[p]}</a>' for p in PAGES)
+        nav = "".join(f'<span class="ngrp"><span class="nlab">{area}</span>' + "".join(f'<a href="{p}.html"{on if p == page else ""}>{keys[p]} {labels[p]}</a>' for p in ps) + '</span>'
+                      for area, ps in PAGE_AREAS)
         nav += "".join(f'<a class="extra" href="{p}.html"{on if p == page else ""}>{labels[p]}</a>' for p in EXTRA_PAGES if p in shown or p == page)
         data = dumps(round_chart(data) if page == "charts" else data).replace("</", "<\\/")  # a "</script>" in a name can't end the script
         template = (ROOT / {"charts": "charts.html", "tactics": "tactics.html", "finance": "finance.html"}.get(page, "template.html")).read_text(encoding="utf-8")
@@ -5169,8 +5174,8 @@ def screenshots(minutes):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--save", help="score this save instead of config.toml's active_save")
-    ap.add_argument("--open", nargs="?", const="last", choices=[*PAGES, *EXTRA_PAGES], metavar="PAGE",
-                    help=f"open a page afterwards (default: last): {', '.join([*PAGES, *EXTRA_PAGES])}")
+    ap.add_argument("--open", nargs="?", const="last", type=lambda p: PAGE_ALIASES.get(p, p), choices=[*PAGES, *EXTRA_PAGES], metavar="PAGE",
+                    help=f"open a page afterwards (default: last): {', '.join([*PAGES, *EXTRA_PAGES])} (old names xi, development, targets also work)")
     sub = ap.add_subparsers(dest="command")
     sub.add_parser("init", help="first-time setup: config.toml and a save")
     sp = sub.add_parser("screenshots", help="list the newest screenshots in screenshots_dir")
