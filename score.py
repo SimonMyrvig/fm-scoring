@@ -1945,6 +1945,24 @@ def staff_cand_row(header, row, wage, score, game, interest, role=None, gain=Non
     return out
 
 
+def staff_filtered(found, interest, make):
+    """The lists a staff tile's filters switch between, from `found` (best first): `rows` the top STAFF_SIGNINGS overall, `free` the top ones with no
+    club, `willing` the top free agents or "likely" ones (`staff_interest`), so a filter shows real candidates, not the subset of the top 5; `nFree` /
+    `nWilling` count them all. `interest(t)` is a candidate's interest, `make(t)` his row."""
+    top, free, willing, nf, nw = [], [], [], 0, 0
+    for t in found:
+        it = interest(t)
+        nf += it == "free"
+        nw += bool(it)
+        if len(top) < STAFF_SIGNINGS:
+            top.append(t)
+        if it == "free" and len(free) < STAFF_SIGNINGS:
+            free.append(t)
+        if it and len(willing) < STAFF_SIGNINGS:
+            willing.append(t)
+    return {"rows": [make(t) for t in top], "free": [make(t) for t in free], "willing": [make(t) for t in willing], "nFree": nf, "nWilling": nw}
+
+
 def staff_signings(save_dir, cfg, w, club_staff, managed):
     """Per staff role (not the manager's): the best staff in the game's latest staff world file (`staff_pool`) who'd beat the person who holds
     that job at the club now (`staff_bar`): top STAFF_SIGNINGS, each tagged `interest` (free agent / likely: `staff_interest`). [] without the file."""
@@ -1973,7 +1991,8 @@ def staff_signings(save_dir, cfg, w, club_staff, managed):
                     "holder": {"name": best[1], "job": best[2], "score": best[0]} if best else None,
                     "sub": sub + f" · {len(found)} in the game",
                     "n": len(found), "best": best[0] if best else None,
-                    "rows": [staff_cand_row(header, row, wage, score, game, staff_interest(row, i_club, reps, my_rep)) for score, row, wage in found[:STAFF_SIGNINGS]]})
+                    **staff_filtered(found, lambda t: staff_interest(t[1], i_club, reps, my_rep),
+                                     lambda t: staff_cand_row(header, t[1], t[2], t[0], game, staff_interest(t[1], i_club, reps, my_rep)))})
     return [o for o in out if o["rows"]]
 
 
@@ -2033,12 +2052,14 @@ def staff_vacancies(save_dir, cfg, w, club_staff, managed):
         def cand(t):
             score, role, row, wage = t
             return staff_cand_row(header, row, wage, score, game, staff_interest(row, i_club, reps, my_rep), role, score - bars[role][0] if bars[role] else None)
-        rows = [cand(t) for t in found[:STAFF_SIGNINGS]]
-        likely = next((cand(t) for t in found if staff_interest(t[2], i_club, reps, my_rep)), None)
+        lists = staff_filtered(found, lambda t: staff_interest(t[2], i_club, reps, my_rep), cand)
+        rows = lists["rows"]
+        likely = lists["willing"][0] if lists["willing"] else None
         standin = max((b for b in bars.values() if b), default=None, key=lambda b: b[0])
         out.append({"job": job, "team": team, "roles": [{"role": r, "title": names.get(r)} for r in rs], "n": len(found),
                     "standin": {"name": standin[1], "job": standin[2], "score": standin[0]} if standin else None,
-                    "rows": rows, "likely": likely if likely and likely["name"] not in {r["name"] for r in rows} else None})
+                    "rows": rows, "free": lists["free"], "willing": lists["willing"], "nFree": lists["nFree"], "nWilling": lists["nWilling"],
+                    "likely": likely if likely and likely["name"] not in {r["name"] for r in rows} else None})
     return [{"kind": "vacancies", "pos": "Vacancies", "rows": out, "sub": note}]
 
 
