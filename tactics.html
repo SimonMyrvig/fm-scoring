@@ -57,7 +57,7 @@ __THEME__
 <div id="help" role="dialog" aria-modal="true" aria-label="keyboard shortcuts"><div class="tile">
   <div class="ttitle">keyboard shortcuts</div>
   <table>
-    <tr><td><b>1</b> … <b>9</b></td><td>__PAGELIST__</td></tr>
+    <tr><td><b>1</b> … <b>8</b></td><td>__PAGELIST__</td></tr>
     <tr><td><b>?</b> / <b>esc</b></td><td>show / hide this</td></tr>
   </table>
   <div class="sub" style="margin-top:8px">Click a column of any table to sort it. Sections with an arrow open on a click. Hover a number for what it means.</div>
@@ -409,7 +409,7 @@ function startersSum() {
   return `${T.starters.length} starters; ${hi} numbers well above their position's average, ${lo} well below (${esc(T.curLabel)})`;
 }
 function starters() {
-  if (!T.starters.length) return `<div class="sub">No best XI: add an <b>xi</b> list to save.toml (see the best XI page).</div>`;
+  if (!T.starters.length) return `<div class="sub">No best XI: add an <b>xi</b> list to save.toml (see the plan page).</div>`;
   return T.starters.map(s => {
     const stats = T.groups[s.group].stats;
     const few = when => s[when].min < T.reliable ? " few" : "";
