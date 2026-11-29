@@ -874,7 +874,8 @@ def warnings(r):
 
 # A slot takes players by their familiarity (BANDS) with its FM positions (and FM_NEIGH's, one band lower): accomplished or natural
 # at full score, competent / unconvincing at FAMILIARITY's factor (tagged "trainable"), awkward or worse not at all
-XI_CANDIDATES = 10  # signings listed per slot group
+XI_CANDIDATES = 10  # signings kept per slot group (the pool the page shows from)
+XI_SHOW = 5  # ... shown at first: "show 10" on the page opens the rest
 XI_MIN_GAIN = 0.2  # a signing must beat the slot's weakest starter by this much (score points)
 VFM_YEARS = 2  # value for money: a signing's cost is his fee plus this many years of the wage he'd ask
 VFM_MIN_COST = 50_000  # ... and gain per 1M divides by at least this (config currency), so a free agent on a tiny wage doesn't explode the ratio
@@ -1130,6 +1131,9 @@ def xi_page(save_dir, w, cfg, managed, core=False):
             out["fam"] = t
         return out
 
+    def xi_player(r, s, slot):  # a starter or cover: the player plus contract end, minutes and rating this season
+        return {**player(r, s, slot), **abil(r), "mins": int(r["minutes"]) if r["minutes"] else None, "rating": float(r["rating"]) if r["rating"] else None}
+
     def abil(r):  # contract end (days from the game date), CA and PA
         return {"cdays": days_left(r, game), "cend": r.get("contract_end") or None, "ca": int(r["ca"]) if r.get("ca") else None, "pa": int(r["pa"]) if r.get("pa") else None}
 
@@ -1141,50 +1145,60 @@ def xi_page(save_dir, w, cfg, managed, core=False):
         cost = [[-s if s is not None else NO_FIT for s in row] + [NO_FIT] * (cols - len(mine)) for row in sc]
         pick = [j if j < len(mine) and sc[i][j] is not None else None for i, j in enumerate(assign(cost))]
     used = {j for j in pick if j is not None}
-    backups = set()  # the first reserve of each slot
+    # The cover (the "backup" key): the same assignment run again on the players not in the XI, so one player covers one slot
+    rest = [k for k in range(len(mine)) if k not in used]
+    cover = [None] * len(slots)
+    if rest:
+        cols = max(len(rest), len(slots))
+        cost2 = [[-sc[i][k] if sc[i][k] is not None else NO_FIT for k in rest] + [NO_FIT] * (cols - len(rest)) for i in range(len(slots))]
+        cover = [rest[j] if j < len(rest) and sc[i][rest[j]] is not None else None for i, j in enumerate(assign(cost2))]
+    backups = {k for k in cover if k is not None}  # the second XI: each slot's first reserve
     xi = []
     for i, slot in enumerate(slots):
-        j = pick[i]
-        backup = max(((t, k) for k, t in enumerate(sc[i]) if t is not None and k not in used), default=None)  # the best not in the XI
-        if backup:
-            backups.add(backup[1])
+        j, k = pick[i], cover[i]
         xi.append({"slot": slot["slot"], "pos": slot["score"], "roles": slot.get("roles", []),
-                   "player": player(mine[j], sc[i][j], slot) if j is not None else None,
-                   "backup": player(mine[backup[1]], backup[0], slot) if backup else None})
+                   "player": xi_player(mine[j], sc[i][j], slot) if j is not None else None,
+                   "backup": xi_player(mine[k], sc[i][k], slot) if k is not None else None})
 
     budget, wages = cfg.get("transfer_budget"), cfg.get("wage_budget")
-    out = [{"xi": True, "pos": "Best XI", "name": cfg.get("xi_name"), "n": len(mine), "slots": xi, "budget": budget, "wages": wages,
+    out = [{"xi": True, "pos": "Best XI", "name": cfg.get("xi_name"), "n": len(mine), "slots": xi, "budget": budget, "wages": wages, "reliable": TACTICS_RELIABLE,
             "fit": {"r2": round(fit["r2"], 3), "n": fit["n"], "rmse": round(fit["rmse"], 2)} if fit else None}]
     out.append(youth_tile(rows, mine, slots, sc, pick, xi, managed, score, trainable))
     if core:
         return out
     # Signings: per group of like slots (the same position, FM positions and roles), anyone beating its weakest starter
-    # The sell list: squad players in no slot's XI nor first reserve (loan-ins aren't yours to sell), by value; young ones with the
-    # potential to reach the XI's level (its median CA) are kept
+    # The sell list: squad players in no slot's XI nor in the second XI (the cover; loan-ins aren't yours to sell), by wage (the saving), then value.
+    # Young ones with the potential to reach the XI's level (its median CA) are kept: not listed (the development page's youth pathway has them)
     xi_ca = sorted(int(mine[j]["ca"]) for j in used if mine[j].get("ca"))
     bar = xi_ca[len(xi_ca) // 2] if xi_ca else None
-    sell = []
+    sell, kept = [], 0
     for k, r in enumerate(mine):
         if k in used or k in backups or r.get("loan"):
             continue
         age = int(r["age"]) if r["age"] else None
         ab = abil(r)
         if age is not None and age <= YOUNG_AGE:
-            keep = bar is not None and ab["pa"] is not None and ab["pa"] >= bar
-            note, kind = (f"keep: young, PA {ab['pa']} reaches the XI's CA {bar}", "keep") if keep else ("young, but PA stays under the XI's level: sell", "sell")
+            if bar is not None and ab["pa"] is not None and ab["pa"] >= bar:
+                kept += 1
+                continue
+            note, kind = (f"young, PA stays under the XI's level ({bar})" if bar else "young"), "young"
         elif age is not None and age >= 29:
-            note, kind = "sell: older surplus", "sell"
+            note, kind = "older surplus", "older"
         else:
-            note, kind = "surplus", ""
+            note, kind = "surplus", "surplus"
         sell.append({"name": r["name"], "age": age, "value": int(r["value"]) if r["value"] else None, "wage": int(r["wage"]) if r["wage"] else None,
-                     **ab, "note": note, "kind": kind, "warn": []})
-    sell.sort(key=lambda c: -(c["value"] or 0))
-    out.append({"sell": True, "pos": "Sell list", "n": len(sell), "bar": bar, "rows": sell[:SELL_LIST],
-                "sub": f"in no slot's XI nor its first reserve, by value · young players whose PA reaches {bar} (the XI's median CA) are kept" if bar else "by value"})
+                     "mins": int(r["minutes"]) if r["minutes"] else None, **ab, "note": note, "kind": kind, "warn": []})
+    sell.sort(key=lambda c: (-(c["wage"] or 0), -(c["value"] or 0)))
+    out.append({"sell": True, "pos": "Sell list", "n": len(sell), "bar": bar, "rows": sell[:SELL_LIST], "kept": kept,
+                "totValue": sum(c["value"] or 0 for c in sell), "totWage": sum(c["wage"] or 0 for c in sell),
+                "sub": "in neither the XI nor the cover (the second XI), by weekly wage, then value"
+                       + (f" · {kept} young players whose PA reaches {bar} (the XI's median CA) are left out: see the youth pathway on the development page" if kept else "")})
     pool = signing_pool(rows, managed, game, fit, my_rep, budget, wages)  # everyone who could be signed, outfield and keepers
     seen = {}
     for i, slot in enumerate(slots):
         seen.setdefault((slot["score"], tuple(slot.get("fm", [])), tuple(slot.get("roles", []))), []).append(i)
+    # Per slot group: everyone who'd beat its weakest starter
+    found = []  # per group: [pos, fm, roles, idx, weakest, cands (best score first)]
     for (pos, fm, rls), idx in seen.items():
         starters = [xi[i]["player"]["score"] for i in idx if xi[i]["player"]]  # slots with no eligible player don't count
         weakest = min(starters) if starters else None
@@ -1207,24 +1221,47 @@ def xi_page(save_dir, w, cfg, managed, core=False):
                     cost = signing_cost(value, wage, est, pre, not r["club"])
                     gain = s - (weakest or 0)
                     cands.append({**player(r, s, slot), **abil(r), "gain": gain, "cost": cost, "vfm": gain / (max(cost, VFM_MIN_COST) / 1e6),
-                                  "club": r["club"] or "Free agent", "div": r["div"],
+                                  "club": r["club"] or "Free agent", "div": r["div"], "nat": r["nat"],
                                   "wage": wage or None, "est": est, "value": value, "pers": None if p is None else round(p * 100), "uid": int(r["uid"]),
-                                  "pre": pre, "warn": warnings(r)})
+                                  "pre": pre, "warn": warnings(r), "also": []})
         cands.sort(key=lambda c: -c["score"])
+        found.append([pos, fm, rls, idx, weakest, cands])
+    # Each player once: in the slot group where his gain is highest (the first on a tie), tagged with the other groups he'd qualify in
+    label = lambda idx: " · ".join(xi[i]["slot"] for i in idx)
+    # a group's short name for the "also" tag: "WCB" for the pair "WCB (L) · WCB (R)", "AWB (L)" for a single slot
+    short = lambda idx: xi[idx[0]]["slot"] if len(idx) == 1 else " · ".join(dict.fromkeys(re.sub(r"\s*\([^)]*\)$", "", xi[i]["slot"]) for i in idx))
+    best_at = {}  # uid -> (gain, group index)
+    for g, (_, _, _, idx, _, cands) in enumerate(found):
+        for c in cands:
+            if c["uid"] not in best_at or c["gain"] > best_at[c["uid"]][0]:
+                best_at[c["uid"]] = (c["gain"], g)
+    dupes = 0
+    uids = [{c["uid"] for c in grp[5]} for grp in found]
+    for g, grp in enumerate(found):
+        for c in grp[5]:
+            if best_at[c["uid"]][1] == g:
+                c["also"] = [short(o[3]) for h, o in enumerate(found) if h != g and c["uid"] in uids[h]]
+        before = len(grp[5][:XI_CANDIDATES])
+        grp[5] = [c for c in grp[5] if best_at[c["uid"]][1] == g]
+        dupes += before - len(grp[5][:XI_CANDIDATES])
+    bests = []
+    for pos, fm, rls, idx, weakest, cands in found:
         byv = sorted(cands, key=lambda c: -c["vfm"])  # the same lists by gain per 1M (the page's w key)
         free = [c for c in cands if c["club"] == "Free agent"]
         nofee = [c for c in cands if c["pre"] or c["club"] == "Free agent"]  # no fee: free agents and contracts with 6 months or less
         freev = [c for c in byv if c["club"] == "Free agent"]
         nofeev = [c for c in byv if c["pre"] or c["club"] == "Free agent"]
-        names = " · ".join(xi[i]["slot"] for i in idx)
-        out.append({"xiCands": True, "pos": names, "title": " / ".join(rls) or pos,
+        if byv:
+            bests.append({"pos": label(idx), "title": " / ".join(rls) or pos, "name": byv[0]["name"], "vfm": byv[0]["vfm"], "gain": byv[0]["gain"], "club": byv[0]["club"],
+                          "cost": byv[0]["cost"]})
+        out.append({"xiCands": True, "pos": label(idx), "title": " / ".join(rls) or pos, "weakest": weakest,
                     "sub": f"{pos} weights + roles, " + (f"beating {weakest:.1f}" if weakest is not None else "no one of yours fits")
-                           + (f" · FM {'/'.join(p.upper() for p in fm)} {ACCOMPLISHED}+, or {BANDS[3]}+ at a discount" if fm else ""),
+                           + (f" · FM {'/'.join(p.upper() for p in fm)} {ACCOMPLISHED}+, or unconvincing there (trainable, ×{FAMILIARITY[2]})" if fm else ""),
                     "n": len(cands), "nFree": len(free), "nPre": len(nofee), "rows": cands[:XI_CANDIDATES], "free": free[:XI_CANDIDATES], "pre": nofee[:XI_CANDIDATES],
-                    "rowsV": byv[:XI_CANDIDATES], "freeV": freev[:XI_CANDIDATES], "preV": nofeev[:XI_CANDIDATES]})
-    # Young talents: players up to YOUNG_AGE in the pool (so within budget: pre-contracts at any value) whose PA reaches the XI's median CA,
-    # highest PA first, with the slot group they score best in
-    groups_ = [(" · ".join(xi[i]["slot"] for i in idx), slots[idx[0]]) for idx in seen.values()]
+                    "rowsV": byv[:XI_CANDIDATES], "freeV": freev[:XI_CANDIDATES], "preV": nofeev[:XI_CANDIDATES], "show": XI_SHOW})
+    out.append({"kind": "signsum", "budget": budget, "wages": wages, "best": bests, "dupes": dupes,
+                "fit": {"r2": round(fit["r2"], 3), "n": fit["n"], "rmse": round(fit["rmse"], 2)} if fit else None})
+    groups_ = [(label(idx), slots[idx[0]]) for idx in seen.values()]
     young = []
     for keeper in (False, True):
         for r, value, wage, rating, pre, est in pool[keeper]:
@@ -1251,7 +1288,7 @@ def xi_page(save_dir, w, cfg, managed, core=False):
     rows_ = []
     for pa, ca, r, value, wage, pre, est, (t, label, slot) in young[:YOUNG_LIST]:
         p = persuadable(r, my_rep, home)
-        rows_.append({**player(r, t, slot), **abil(r), "slot": label, "club": r["club"] or "Free agent", "div": r["div"], "wage": wage or None, "est": est,
+        rows_.append({**player(r, t, slot), **abil(r), "slot": label, "club": r["club"] or "Free agent", "div": r["div"], "nat": r["nat"], "wage": wage or None, "est": est,
                       "value": value, "pre": pre, "pers": None if p is None else round(p * 100), "warn": warnings(r),
                       "cost": signing_cost(value, wage, est, pre, not r["club"])})
     out.insert(2, {"young": True, "pos": "Young talents", "n": len(young), "rows": rows_,
@@ -3189,7 +3226,7 @@ def _build(save, stages):
         "xi": ([], [t for t in xi if t.get("xi") or t.get("sell")]
                or [{"note": "No best XI yet: it needs the save file (import) and an `xi` list in save.toml (the tactic's slots)."}]),
         # who'd improve the XI, then young talents
-        "targets": ([], [*([{"section": "Players who'd improve your XI", "xi": True}, *(t for t in xi if t.get("xiCands")), *(t for t in xi if t.get("young"))]
+        "targets": ([], [*([{"section": "Players who'd improve your XI", "xi": True}, *(t for t in xi if t.get("kind") == "signsum"), *(t for t in xi if t.get("xiCands")), *(t for t in xi if t.get("young"))]
                            if any(t.get("xiCands") for t in xi) else [{"note": "No signings yet: they need the save file (import) and an `xi` list in save.toml."}])]),
         "development": ([], [*([t for t in xi if t.get("youth")][:1]), *loans, *job_trends.result()]
                         or [{"note": "Nothing to show yet: this page needs the save file (import) and an `xi` list in save.toml."}]),
