@@ -5935,6 +5935,8 @@ def auto_league_codes(cand, clubs, nations, coded, div):
     taken = {u for u, d in div.items() if re.search(r"\d$", d)}  # already in a coded league
     live = {}
     for db, c in cand.items():
+        if not str(db).isdigit():  # a competition fmsave gives no database id (seen in a real save): it couldn't be pinned in divisions.toml
+            continue
         uids = {u for u in c["uids"] if u in clubs and clubs[u].get("gender") != "women" and u not in taken}
         if len(uids) >= 8 and len({clubs[u]["nation_id"] for u in uids}) == 1:
             live[db] = {"uids": uids, "per": c["per"]}
@@ -6009,7 +6011,8 @@ def club_divisions(tmp, clubs):
         if db is not None and db not in codes["divisions"] and years:
             per = {str(u): n for u, n in years[max(years, key=int)]["per"].items()}
             cand[db] = {"uids": set(per), "per": per}
-    auto = auto_league_codes(cand, clubs, nations, codes["divisions"], div)
+    skip = {str(i) for i in codes.get("not_leagues", {}).get("ids", [])}  # league-shaped but not a national tier (Brazil's state championships)
+    auto = auto_league_codes({db: c for db, c in cand.items() if db not in skip}, clubs, nations, codes["divisions"], div)
     for db, (code, uids) in auto.items():
         div.update({u: code for u in uids})
     unnamed = [(db, code, [clubs[u]["short_name"] for u in uids[:4]]) for db, (code, uids) in sorted(auto.items(), key=lambda x: x[1][0])]

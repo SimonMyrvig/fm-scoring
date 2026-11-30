@@ -33,6 +33,40 @@
 50 = "SWE1"        # Allsvenskan
 52 = "SWE2"        # Superettan
 463479 = "TUR2"    # 1. Lig
+# Pinned from the auto-coding of a Danish FM27 save (import prints them; checked by the club names it lists)
+30 = "NED2"        # Eerste Divisie
+16 = "FRA1"        # Ligue 1
+22 = "GER1"        # Bundesliga
+130286 = "TUR1"    # Süper Lig
+67 = "ESP1"        # La Liga
+68 = "ESP2"        # Segunda División
+32 = "ITA1"        # Serie A
+33 = "ITA2"        # Serie B
+129650 = "GRE1"    # Super League
+129651 = "GRE2"    # Super League 2
+74 = "ARG1"        # Liga Profesional
+75 = "ARG1"        # Liga Profesional (its other competition id: the same clubs)
+102422 = "ARG2"    # Primera Nacional
+102423 = "BRA1"    # Série A
+107191 = "BRA2"    # Série B
+84 = "MEX1"        # Liga MX
+2000017075 = "MEX2" # Liga de Expansión
+40 = "USA1"        # MLS
+5512770 = "URU1"   # Primera División
+5512771 = "URU2"   # Segunda División
+102428 = "JPN1"    # J1 League
+115424 = "JPN2"    # J2 League
+791180 = "JPN3"    # J3 League
+136407 = "KOR1"    # K League 1
+66029602 = "KOR2"  # K League 2
+7920263 = "KSA1"   # Saudi Pro League
+215363 = "AUS1"    # A-League
+
+# [not_leagues]: competitions that look like a league (one nation, 8+ first teams) but aren't a national tier, so import never codes them:
+# Brazil's state championships (run beside Série A / B; each is one state's clubs).
+[not_leagues]
+ids = [102424, 107186, 302205, 302207, 309678, 309680, 309682, 309688, 313192, 313194, 313196, 313198, 313200, 313202, 313204, 313206,
+       313208, 313210, 313214, 313216, 313218, 313220]
 
 # [nations]: a nation's database id -> its FIFA code (clubs' and players' nations)
 [nations]
