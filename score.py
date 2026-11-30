@@ -5315,13 +5315,43 @@ STAGE_TIMES = []  # (stage, seconds) of this process's build stages, for the tim
 PHASES = []  # (phase, seconds) of this run, for the timing line at the end (`phase` below)
 
 
+_STATUS = {}  # what status.js says now: {"save", "state", "started", "step", ...} (empty: not writing one)
+
+
+def write_status(save, **fields):
+    """out/<save>/status.js: `window.FM_STATUS = {...}`, which every page polls (a <script> reload every few seconds, so it works from
+    file://) to show "updating... (started 22:15, reading the save)" while an import runs, then "updated 22:17 · reload" once new pages
+    are there. Fields given are merged into the last ones written by this run; written through a temp file so a page never reads half."""
+    _STATUS.update(fields)
+    out = ROOT / "out" / save
+    try:
+        out.mkdir(parents=True, exist_ok=True)
+        tmp = out / "status.js.tmp"
+        tmp.write_text("window.FM_STATUS=" + json.dumps(_STATUS) + ";", encoding="utf-8")
+        os.replace(tmp, out / "status.js")
+    except OSError:  # a page that can't read it just shows nothing
+        pass
+
+
+def status_begin(save):
+    """An update starts: the pages show it. Keeps the last build id and update time, so a page of that build isn't told to reload."""
+    _STATUS.update({"save": save, "state": "updating", "started": time.strftime("%H:%M"), "step": "starting", "msg": ""})
+    write_status(save)
+
+
+def status_error(save, msg):
+    write_status(save, state="error", msg=str(msg)[:300])
+
+
 class phase:
-    """`with phase("name"):` adds (name, seconds) to PHASES."""
+    """`with phase("name"):` adds (name, seconds) to PHASES, and (while an update runs) the step the pages show."""
     def __init__(self, name):
         self.name = name
 
     def __enter__(self):
         self.t0 = time.perf_counter()
+        if _STATUS.get("state") == "updating":
+            write_status(_STATUS["save"], step=self.name)
 
     def __exit__(self, *exc):
         PHASES.append((self.name, time.perf_counter() - self.t0))
@@ -5771,8 +5801,19 @@ def split_chart(data, out):
             "shared": sorted({p["division"] for p in players if p.get("ref") and p.get("division")}), "axis": axis}
 
 
+STATUS_SNIPPET = """<!--status--><div id="fmstatus" hidden></div><style>#fmstatus{position:fixed;right:12px;bottom:10px;z-index:50;font:12px system-ui,sans-serif;color:var(--fg2);background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:4px 12px}#fmstatus a{color:var(--accent);cursor:pointer;text-decoration:underline}#fmstatus.err{color:var(--red)}</style><script>(function(){var B="__BUILD__",el=document.getElementById("fmstatus");
+function show(){var st=window.FM_STATUS;if(!st)return;el.className="";
+if(st.state==="updating"){el.hidden=false;el.textContent="updating\u2026 (started "+st.started+(st.step?", "+st.step:"")+")"}
+else if(st.state==="error"){el.hidden=false;el.className="err";el.textContent="update failed: "+(st.msg||"see the console window")}
+else if(st.build&&st.build!==B){el.hidden=false;el.innerHTML="updated "+st.updated+" \u00b7 <a>reload</a>";el.querySelector("a").onclick=function(){location.reload()}}
+else el.hidden=true}
+function poll(){if(document.hidden)return;var o=document.getElementById("fmst");if(o)o.remove();var s=document.createElement("script");s.id="fmst";s.src="status.js?"+Date.now();s.onload=show;document.head.appendChild(s)}
+setInterval(poll,4000);poll()})()</script><!--/status-->"""
+
+
 def write_pages(save, config, cfg, pages, extras=None, history=None):
     out = ROOT / "out" / save
+    build_id = str(int(time.time()))  # this set of pages: the status line tells an open page when a newer one is there
     out.mkdir(parents=True, exist_ok=True)
     home = html.escape(cfg["short_name"])
     extras = extras or {}
@@ -5815,13 +5856,14 @@ def write_pages(save, config, cfg, pages, extras=None, history=None):
                      .replace("__PAGELIST__", pagelist)  # labels are escaped already
                      .replace("__EXTRAS__", dumps(extras.get(page, {})).replace("</", "<\\/"))
                      .replace("__COLS__", dumps(columns)).replace("__WEIGHTS__", weights).replace("__WIN__", win).replace("__PTS__", pts).replace("__DATA__", data))
-        (out / f"{page}.html").write_text(page_html, encoding="utf-8")
+        (out / f"{page}.html").write_text(page_html.replace("</body>", STATUS_SNIPPET.replace("__BUILD__", build_id) + "</body>"), encoding="utf-8")
     if history is not None:  # started by build_and_write, in a worker process
         history.result()
     else:
         write_world_history(save, out)
     write_player_stats(save, out)
     write_similar(out, extras.get("similar"))
+    write_status(save, state="idle", build=build_id, updated=time.strftime("%H:%M"), step="", msg="")  # last: pages and history are all there now
     print(f"[{save}] out/{save}/: " + ", ".join(f"{p} ({world_count(d) if isinstance(d, dict) and 'total' in d else len(d['rows']) if isinstance(d, dict) else sum(0 in r.get('batches', [0]) for r in d)})" for p, (_, d, *_) in pages.items()
                                                  if p not in (*TILE_PAGES, "charts", "tactics", "finance")))
     return out
@@ -6462,8 +6504,12 @@ def import_save(save, config, save_file=None, match=True, finance=True, full=Fal
         tmp_dir.cleanup()
 
 
+WATCH_POLL, WATCH_STABLE = 1.0, 3.0  # seconds: how often the save file is looked at, and how long it must stay unchanged before it is read
+
+
 def watch(save, config, args):
-    """Poll the save file every 10 s; when it changes and then stays the same for 10 s (FM has finished saving), import and rebuild."""
+    """Look at the save file every WATCH_POLL s; when it changes and then stays the same for WATCH_STABLE s (FM has finished saving), import and
+    rebuild. A save read half-written fails in fmsave (or changes while it is copied), so it is simply tried again at the next change."""
     sys.stdout.reconfigure(line_buffering=True)  # show each message as it happens, even into a pipe
     cfg = load_save_toml(ROOT / "saves" / save / "save.toml")
     path = Path(args.file or cfg.get("save_file") or "").expanduser()
@@ -6474,27 +6520,36 @@ def watch(save, config, args):
     print(f"Watching {path.name} for [{save}]: save in Football Manager and the pages update by themselves. Ctrl+C to stop.")
     try:
         while True:
-            time.sleep(10)
+            time.sleep(WATCH_POLL)
             try:
                 now = stamp()
             except OSError:
                 continue  # FM is replacing the file
             if now == last or now == failed:
                 continue
-            time.sleep(10)
-            try:
-                if stamp() != now:
-                    continue  # still being written: look again in 10 s
-            except OSError:
-                continue
-            print(f"{time.strftime('%H:%M:%S')}  {path.name} changed: updating…")
+            quiet = time.time()  # changed: wait until it has stayed the same for WATCH_STABLE s
+            while time.time() - quiet < WATCH_STABLE:
+                time.sleep(WATCH_POLL)
+                try:
+                    cur = stamp()
+                except OSError:
+                    quiet = time.time()
+                    continue
+                if cur != now:
+                    now, quiet = cur, time.time()
+            print(f"{time.strftime('%H:%M:%S')}  {path.name} changed: updating\u2026")
+            status_begin(save)
             try:
                 import_save(save, config, args.file, not args.no_match, not args.no_finance, args.full)
                 out = build_and_write(save, config)
+                print_timing()
                 print(f"{time.strftime('%H:%M:%S')}  Done: {out}. Watching again.")
                 last = now
-            except SystemExit as e:  # a message for people (wrong save, FM still writing…): keep watching
+            except SystemExit as e:  # a message for people (wrong save, FM still writing\u2026): keep watching
                 print(f"{time.strftime('%H:%M:%S')}  Not updated: {e}\nWatching again.")
+                status_error(save, e)
+                PHASES.clear()
+                STAGE_TIMES.clear()
                 failed = now
     except KeyboardInterrupt:
         print("Stopped.")
@@ -6552,7 +6607,12 @@ def main():
     if args.command == "watch":
         return watch(save, config, args)
     if args.command == "import":
-        import_save(save, config, args.file, not args.no_match, not args.no_finance, args.full)
+        status_begin(save)
+        try:
+            import_save(save, config, args.file, not args.no_match, not args.no_finance, args.full)
+        except SystemExit as e:
+            status_error(save, e)
+            raise
     out = build_and_write(save, config)
     print_timing()
     if args.open:
