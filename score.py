@@ -1342,6 +1342,8 @@ def xi_page(save_dir, w, cfg, managed, core=False):
     out.append(youth_tile(rows, mine, slots, sc, pick, xi, managed, score, trainable))
     if core:
         return out
+    if rot := rotation_tile(save_dir, managed, game, files, xi, mine, pick):
+        out.append(rot)
     # Signings: per group of like slots (the same position, FM positions and roles), anyone beating its weakest starter
     # The sell list: squad players in no slot's XI nor in the second XI (the cover; loan-ins aren't yours to sell), by wage (the saving), then value.
     # Young ones with the potential to reach the XI's level (its median CA) are kept: not listed (the plan page's youth pathway has them)
@@ -4401,6 +4403,112 @@ def development_page(save_dir, w, cfg, managed, xi, squad=()):
     return [*decision_strip(tiles), *tiles]
 
 
+# --- fixture congestion & rotation (plan page, after the best XI): the first team's coming matches, each starter's recent load, who can be rested ---
+
+ROT_WEEKS = 6            # the schedule shows the next 6 weeks of matches
+ROT_CONGEST_REST = 3     # fewer days of rest than this is congested
+ROT_CONGEST_SPAN = 8     # 3 matches within this many days is congested
+ROT_BREAK_DAYS = 14      # a gap this long after the last match shown is a break: the next match is named
+ROT_FREE_GAP, ROT_CARE_GAP = 0.5, 1.5  # cover within 0.5 of the starter: rotate freely; up to 1.5: with care; beyond (or no cover): don't
+ROT_HEAVY = 0.85         # a starter who played this share of the possible minutes since the previous import is flagged heavy
+ROT_COMP_NAMES = {"645": "Danish cup", "8203": "Friendly", **{str(k): v for k, v in EURO_NAMES.items()}}  # competitions fixtures.csv.gz names only by FM database id
+
+
+def first_team_fixtures(save_dir, managed):
+    """The first team's fixtures [{date, comp, home, opp, round, played}] sorted by date, from the latest match/<date>/fixtures.csv.gz; None
+    without it. The first team is the club's team id with the most fixtures (as tactics_page), so a reserve team's competitions (e.g. the
+    second-team cup) don't count."""
+    dirs = sorted(d for d in (save_dir / "match").glob("*") if (d / "fixtures.csv.gz").exists()) if (save_dir / "match").is_dir() else []
+    if not dirs:
+        return None
+    fx = list(read_gz_rows(dirs[-1] / "fixtures.csv.gz", ["competition_id", "date", "home_team_id", "away_team_id", "home_club_uid", "away_club_uid",
+                                                          "home_club_short_name", "away_club_short_name", "round", "played", "home_goals"]))
+    me = next((f["home_club_uid"] for f in fx if f["home_club_short_name"] == managed), None) or next((f["away_club_uid"] for f in fx if f["away_club_short_name"] == managed), None)
+    if not me:
+        return None
+    mine = [f for f in fx if me in (f["home_club_uid"], f["away_club_uid"])]
+    n = Counter(f["home_team_id"] if f["home_club_uid"] == me else f["away_team_id"] for f in mine)
+    team = min(n, key=lambda t: (-n[t], int(t) if t.isdigit() else 0))
+    mine = [f for f in mine if team in (f["home_team_id"], f["away_team_id"]) and f["date"]]
+    league = Counter(f["competition_id"] for f in mine).most_common(1)[0][0]
+    out = [{"date": f["date"], "comp": "League" if f["competition_id"] == league else ROT_COMP_NAMES.get(f["competition_id"], "Cup"),
+            "home": f["home_club_uid"] == me, "opp": f["away_club_short_name"] if f["home_club_uid"] == me else f["home_club_short_name"],
+            "round": f["round"].replace("_", " "), "played": f["played"] == "true" and f["home_goals"] != ""} for f in mine]
+    out.sort(key=lambda f: (f["date"], f["comp"], f["opp"]))
+    return out
+
+
+def rotation_schedule(fixtures, game):
+    """The next ROT_WEEKS weeks of unplayed matches from the game date (rows: date, comp, round, opp, home, rest days since the previous match, why),
+    congested ones flagged (rest under ROT_CONGEST_REST days, or 3 matches within ROT_CONGEST_SPAN days, counting the last matches played), and a
+    plain `note` (the next match when none is in the window; a break after the last one shown). {rows, note, congested}."""
+    g = datetime.date.fromisoformat(game)
+    d = datetime.date.fromisoformat
+    allf = sorted((f for f in fixtures if f["played"] or d(f["date"]) >= g), key=lambda f: f["date"])
+    flags = []
+    for i, f in enumerate(allf):
+        rest = (d(f["date"]) - d(allf[i - 1]["date"])).days if i else None
+        why = []
+        if rest is not None and rest < ROT_CONGEST_REST:
+            why.append("same day" if not rest else f"{rest} {'day' if rest == 1 else 'days'} rest")
+        if i >= 2 and (span := (d(f["date"]) - d(allf[i - 2]["date"])).days + 1) <= ROT_CONGEST_SPAN:
+            why.append(f"3 matches in {span} days")
+        flags.append((rest, why))
+    end = g + datetime.timedelta(weeks=ROT_WEEKS)
+    rows = [{"date": f["date"], "comp": f["comp"], "round": f["round"], "opp": f["opp"], "home": f["home"], "rest": flags[i][0], "why": flags[i][1]}
+            for i, f in enumerate(allf) if not f["played"] and g <= d(f["date"]) <= end]
+    later = [f for f in allf if not f["played"] and d(f["date"]) > end]
+    note = None
+    if not rows and later:
+        note = f"No match for {(d(later[0]['date']) - g).days} days: the next is {later[0]['date']} ({later[0]['comp']}, {'home' if later[0]['home'] else 'away'} v {later[0]['opp']})."
+    elif not rows:
+        note = "No match left on the calendar."
+    elif (nxt := next((f for f in allf if not f["played"] and d(f["date"]) > d(rows[-1]["date"])), None)) and (d(nxt["date"]) - d(rows[-1]["date"])).days >= ROT_BREAK_DAYS:
+        note = f"Then a break: after {rows[-1]['date']} the next match is {nxt['date']}, {(d(nxt['date']) - d(rows[-1]['date'])).days} days later."
+    return {"rows": rows, "note": note, "congested": sum(1 for r in rows if r["why"])}
+
+
+def rotation_tile(save_dir, managed, game, files, xi, mine, picks):
+    """The plan page's fixture congestion and rotation tile: the schedule (rotation_schedule), per XI slot the starter's load, the cover, the score
+    gap and a verdict (rotate freely / with care / don't). Load = minutes since the previous world file (the import before the latest) against the
+    90-minute matches the first team played in that span: fmsave gives no per-match player minutes, so this is the difference of two season totals,
+    an average over the span and not the last few matches; None when the season rolled over between the files or there is no earlier file.
+    `xi`: xi_page's slots, `mine` the squad's world rows, `picks` the starter's index in `mine` per slot. None without fixtures."""
+    fixtures = first_team_fixtures(save_dir, managed)
+    if not fixtures:
+        return None
+    since = possible = days = prev = None
+    if len(files) > 1:
+        prev = files[-2]
+        names = {r["name"] for r in mine}
+        old = read_world_named(prev, names)
+        if old is None:
+            old = [r for r in read_world(prev)[1] if r["name"] in names]
+        was = {r["uid"]: (int(r["minutes"]) if r.get("minutes") else 0) for r in old if r["club"] == managed}  # a player who joined since has the minutes of his old club there
+        now = {r["uid"]: (int(r["minutes"]) if r.get("minutes") else 0) for r in mine}
+        if all(now[u] >= was[u] for u in now if u in was):  # a total that fell: a new season began in between
+            since = {u: now[u] - was[u] for u in now if u in was}
+            p, g = datetime.date.fromisoformat(prev.name[:10]), datetime.date.fromisoformat(game)
+            days = (g - p).days
+            possible = 90 * sum(1 for f in fixtures if f["played"] and p <= datetime.date.fromisoformat(f["date"]) < g)  # an import is taken before that day's match
+    slots, free, thin = [], 0, []
+    for s, j in zip(xi, picks):
+        pl, bk = s["player"], s["backup"]
+        gap = round(pl["score"] - bk["score"], 2) if pl and bk else None
+        verdict = None if not pl else "don't rotate" if gap is None or gap > ROT_CARE_GAP else "rotate with care" if gap > ROT_FREE_GAP else "rotate freely"
+        if verdict == "rotate freely":
+            free += 1
+        elif verdict == "don't rotate":
+            thin.append(s["slot"])
+        mn = since.get(mine[j]["uid"]) if since is not None and j is not None else None
+        slots.append({"slot": s["slot"], "starter": pl["name"] if pl else None, "since": mn, "share": round(min(1.0, mn / possible), 3) if mn is not None and possible else None,
+                      "mins": pl["mins"] if pl else None, "cover": bk["name"] if bk else None, "coverMins": bk["mins"] if bk else None, "gap": gap, "verdict": verdict})
+    n = sum(1 for s in slots if s["verdict"])
+    summary = f"{free} of {n} slots can rotate freely" + (f"; thin at {', '.join(thin)}" if thin else "") if n else "No best XI to rotate."
+    return {"kind": "rotation", "pos": "Fixture congestion & rotation", "schedule": rotation_schedule(fixtures, game), "slots": slots, "summary": summary,
+            "free": free, "n": n, "heavy": ROT_HEAVY, "load": {"from": prev.name[:10], "days": days, "possible": possible} if since is not None else None}
+
+
 # --- the finance page: the managed club's money against its division, from finance/<date>/ ---
 
 FIN_WAGE_PCT = 70  # note: wages above this share of income (excluding transfers), over the last FIN_WAGE_MONTHS
@@ -4865,7 +4973,7 @@ def _build(save, stages):
                       if staff_batches else (staff_cols(roles, w.get("staff_names", {})), [], ["No screenshots yet: this page shows your latest set of FM staff screenshots."]),
         "charts": ([], chart),
         # plan: the best XI, then the development tiles (decision strip, youth pathway, loans, risers / fallers, decline watch), then the sell list last
-        "plan": ([], (lambda dev: [*[t for t in xi if t.get("xi")], *dev, *[t for t in xi if t.get("sell")]])(
+        "plan": ([], (lambda dev: [*[t for t in xi if t.get("xi")], *[t for t in xi if t.get("kind") == "rotation"], *dev, *[t for t in xi if t.get("sell")]])(
                       (lambda tiles: [*decision_strip(tiles), *tiles])([*([t for t in xi if t.get("youth")][:1]), *loans, *trends]))
                  or [{"note": "No plan yet: it needs the save file (import) and an `xi` list in save.toml (the tactic's slots)."}]),
         # who'd improve the XI, then young talents
