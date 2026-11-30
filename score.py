@@ -1447,8 +1447,11 @@ def youth_tile(rows, mine, slots, sc, pick, xi, managed, score, trainable=lambda
     for i, sl in enumerate(slots):
         if pick[i] is not None and (c := ca(mine[pick[i]])) is not None:
             weakest[group(sl)] = min(c, weakest.get(group(sl), c))
+    # academy players only (the user: "only suggest promotion for academy players"): registered to another team than the first (team_slot > 0),
+    # or out on loan; a player already in the first team is not "promoted". Without team_slot (older world files) the squad status decides.
+    academy = lambda r: (r.get("team_slot") or "") != "0" if (r.get("team_slot") or "") != "" else STATUS_GROUP.get(r.get("status"), "") == "young"
     kids = [r for r in rows if r["age"] and int(r["age"]) <= YOUTH_MAX_AGE
-            and ((r["club"] == managed and not r.get("loan")) or r.get("loan_from") == managed)]
+            and ((r["club"] == managed and not r.get("loan") and academy(r)) or r.get("loan_from") == managed)]
     starting = {sl["player"]["name"]: sl["slot"] for sl in xi if sl["player"]}  # in the XI: listed in a note, not as rows
     backup_at = {}  # first reserve of a slot: name -> slots
     for sl in xi:
@@ -1477,7 +1480,7 @@ def youth_tile(rows, mine, slots, sc, pick, xi, managed, score, trainable=lambda
         mins = int(r["minutes"]) if r["minutes"] else None
         on_loan = r["club"] != managed
         row = {"name": r["name"], "age": age, "ca": ca(r), "pa": pa, "mins": mins, "rating": float(r["rating"]) if r["rating"] else None,
-               "where": f"on loan at {r['club']}" if on_loan else "youth / reserves" if STATUS_GROUP.get(r.get("status"), "") == "young" else "first team",
+               "where": f"on loan at {r['club']}" if on_loan else "academy",
                "loan": on_loan, "slot": None, "playable": False, "score": None, "starter": None, "gap": None}
         row["backup"] = None
         kid = {m: project_ca(grow_input(r, gm), gm, m) for m in (12, 24)} if gm else {}
@@ -1518,7 +1521,7 @@ def youth_tile(rows, mine, slots, sc, pick, xi, managed, score, trainable=lambda
     kv = sorted(ks.values())
     kt = (f". Projected score = score now + CA gain x k, k = the score a CA point carries at the position (fitted on the world file's players: 1 CA ≈ {kv[len(kv) // 2]:.3f} score,"
           f" {kv[0]:.3f} to {kv[-1]:.3f} by slot group)." if kv else "")
-    return {"youth": True, "pos": "Youth pathway", "n": len(out), "rows": out[:YOUTH_LIST], "why": YOUTH_WHY, "already": already, "counts": counts,
+    return {"youth": True, "pos": "Youth pathway (academy)", "n": len(out), "rows": out[:YOUTH_LIST], "why": YOUTH_WHY, "already": already, "counts": counts,
             "k": ks and {f"{a}|{','.join(map(str, b))}": v for (a, b), v in ks.items()}, "sub": base + how + kt}
 
 

@@ -1602,15 +1602,10 @@ document.addEventListener("click", e => {
 });
 const signSum = () => DATA.find(t => t.kind === "signsum");
 const stepName = (st, i) => st === 0 ? "free" : FMT.money(st);
-function wageOut(c) {  // weekly wages that have to go before he fits, when the wage room is used up (the lists then don't filter on wages); 0 otherwise
-  const sm = signSum(); if (!sm || sm.bud.room == null) return 0;
-  const room = sm.bud.room + (xiFund ? sm.sell.wage : 0);
-  return Math.max(0, Math.max(c.wage || 0, c.est || 0) - room);
-}
+// The wage room is not repeated per candidate (the summary tile says once when you are over the wage budget); only the funded view's sales
 const salesLine = c => {
-  const out = wageOut(c), sales = xiFund && c.sales && c.sales.length ? c.sales : null;
-  if (!sales && !out) return "";
-  return `<div class="sub t2">${sales ? `needs sales: ${sales.map(x => `${esc(x[0])} (${FMT.money(x[1])})`).join(", ")}` : ""}${sales && out ? " · " : ""}${out ? `${moneyS(out)}/wk of wages out first` : ""}</div>`;
+  const sales = xiFund && c.sales && c.sales.length ? c.sales : null;
+  return sales ? `<div class="sub t2">needs sales: ${sales.map(x => `${esc(x[0])} (${FMT.money(x[1])})`).join(", ")}</div>` : "";
 };
 // A candidate's chance of joining as text: [text, class, hover]
 const maybeOf = c => c.club === "Free agent" ? ["free", "t4", "a free agent: no club to persuade"]
@@ -1653,7 +1648,7 @@ TILE_RENDER.signsum = f => {
   const tb = b.transfer, room = b.room;
   const dateTxt = d => { const [y, m, dd] = d.split("-"); return +dd + " " + MONTHS[+m - 1] + " " + y; };
   const win = f.window ? `<div class="sub ${f.window.open ? "" : "t2"}"><b>${f.window.open ? `Transfer window open until ${dateTxt(f.window.date)}` : `Transfer window shut until ${dateTxt(f.window.date)}: only free agents can join now`}</b>${f.window.open ? "" : " (press <b>a</b> for free agents only; a pre-contract signed now starts when his contract ends)"}${f.window.approx ? ` · dates approximate (real-world ${esc(f.window.nation)} dates, not read from the save; check FM)` : " · dates from save.toml"}</div>` : "";
-  const over = room != null && room <= 0 ? `<div class="sub t1"><b>You are ${FMT.money(-room)}/wk over the wage budget${b.payroll != null ? ` (payroll ${FMT.money(b.payroll)} against ${FMT.money(b.wageBudget)})` : ""}: every signing needs wages out first.</b> Wages never filter the lists; each row says how much has to go (${FMT.money(f.sell.wage)}/wk is on the sell list${f.sell.wage + room > 0 ? ", enough for some" : ", which does not cover it: starters or cover have to go too"}).</div>` : "";
+  const over = room != null && room <= 0 ? `<div class="sub t1"><b>You are ${FMT.money(-room)}/wk over the wage budget${b.payroll != null ? ` (payroll ${FMT.money(b.payroll)} against ${FMT.money(b.wageBudget)})` : ""}: every signing needs wages out first.</b> Wages never filter the lists (${FMT.money(f.sell.wage)}/wk is on the sell list${f.sell.wage + room > 0 ? ", enough for some" : ", which does not cover it: starters or cover have to go too"}).</div>` : "";
   const fundTxt = `<div class="sub">${xiFund ? `<b class="t4">Funded by sales (f)</b>: ` : `Funded by sales (<b>f</b>): `}the sell list (${f.sell.n} players) would add ${FMT.money(f.sell.value)} to the budget and ${FMT.money(f.sell.wage)}/wk to the wage room${tb != null ? `, a budget of ${FMT.money(tb + f.sell.value)}` : ""}${room != null ? ` and wage room ${moneyS(room + f.sell.wage)}/wk` : ""}.</div>`;
   const best = xiFund ? f.bestF : f.best, dupes = xiFund ? f.dupesF : f.dupes;
   const steps = f.stepRows.length ? `<table><thead><tr><th>Best gain by budget</th>${f.stepAt.map(st => `<th class="num" title="fees up to ${st ? FMT.money(st) : "nothing"}${st ? "" : ": free agents and pre-contracts"}">${stepName(st)}</th>`).join("")}</tr></thead>
