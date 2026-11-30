@@ -103,20 +103,44 @@ __HEAD__
   <div class="tsub" style="margin-top:8px">Hover a dot for the player. Click a club's row in the tables to highlight it.</div>
 </div></div>
 <script>
-const { positions: POSITIONS, players: DATA, managed: MANAGED, division: HOME_DIVISION } = __DATA__;
+const { positions: POSITIONS, players: DATA, managed: MANAGED, division: HOME_DIVISION, divisions: perDivision, files: DIV_FILES, shared: SHARED_DIVS, axis: AXIS } = __DATA__;
+// DATA holds the squad; a division's players load from charts/<n>.js when it is picked (script tag: works from file://)
+const LOADED = {};
+function loadDivision(code, done) {
+  if (LOADED[code] === true || !(code in DIV_FILES)) return done();
+  if (LOADED[code]) return LOADED[code].push(done);
+  LOADED[code] = [done];
+  const s = document.createElement("script"); s.src = `charts/${DIV_FILES[code]}.js`;
+  s.onerror = () => { const q = LOADED[code]; LOADED[code] = true; document.getElementById("take").textContent = "Could not load " + code + "'s players (charts/" + DIV_FILES[code] + ".js)."; q.forEach(f => f()); };
+  document.head.appendChild(s);
+}
+function CHARTDIV(n, ps) {
+  const code = Object.keys(DIV_FILES).find(d => DIV_FILES[d] === n), q = LOADED[code] || [];
+  LOADED[code] = true;
+  for (const p of ps) DATA.push(p);
+  q.forEach(f => f());
+}
 // Divisions with a league-wide search: a few stray players from other searches don't make one
-const MIN_DIVISION = 20, perDivision = {};
-for (const p of DATA) if (p.division) perDivision[p.division] = (perDivision[p.division] || 0) + 1;
+const MIN_DIVISION = 20;
 const DIVISIONS = Object.keys(perDivision).filter(d => perDivision[d] >= MIN_DIVISION).sort();
 const short = d => d.replace(/^Sky Bet /, "");
 // Division codes (leagues/divisions.toml) with their league's name; other names (from screenshots) show as they are
 const DIV_NAMES = { ENG1: "Premier League", ENG2: "Championship", ENG3: "League One", ENG4: "League Two", ENG5: "National League", ENG6: "National League North / South",
   DEN1: "Superliga", DEN2: "1st Division", DEN3: "2nd Division", DEN4: "3rd Division", FRA2: "Ligue 2", FRA3: "National", GER2: "2. Bundesliga",
   NED1: "Eredivisie", NOR1: "Eliteserien", NOR2: "OBOS-ligaen", POR1: "Liga Portugal", POR2: "Liga Portugal 2", SCO1: "Premiership", SCO2: "Championship",
-  SCO3: "League One", SCO4: "League Two", SWE1: "Allsvenskan", SWE2: "Superettan", TUR2: "1. Lig" };
+  SCO3: "League One", SCO4: "League Two", SWE1: "Allsvenskan", SWE2: "Superettan", TUR2: "1. Lig",
+  // Leagues coded by score.py import (tier by mean club reputation, or pinned in divisions.toml): the nation's usual name for that tier
+  ESP1: "La Liga", ESP2: "Segunda", ITA1: "Serie A", ITA2: "Serie B", FRA1: "Ligue 1", GER1: "Bundesliga", GER3: "3. Liga", TUR1: "Süper Lig",
+  ARG1: "Liga Profesional", ARG2: "Primera Nacional", BRA1: "Série A", BRA2: "Série B", MEX1: "Liga MX", USA1: "MLS", USA2: "USL Championship",
+  JPN1: "J1 League", JPN2: "J2 League", KOR1: "K League 1", KSA1: "Saudi Pro League", AUS1: "A-League", BEL1: "Pro League", BEL2: "Challenger Pro League",
+  GRE1: "Super League", URU1: "Primera División", CAN1: "Canadian Premier League", IRN1: "Persian Gulf Pro League", IRL1: "Premier Division",
+  SUI1: "Super League", POL1: "Ekstraklasa", COL1: "Categoría Primera A", UZB1: "Super League", NZL1: "NZ Premiership", AUT1: "Bundesliga",
+  CZE1: "First League", CRO1: "HNL", SRB1: "SuperLiga", UKR1: "Premier League", RUS1: "Premier League", ROU1: "Liga I", BUL1: "First League",
+  HUN1: "NB I", CHN1: "Super League", CHI1: "Primera División", ECU1: "LigaPro", PAR1: "Primera División", PER1: "Liga 1", VEN1: "Liga FUTVE",
+  BOL1: "División Profesional", EGY1: "Premier League", MAR1: "Botola Pro", RSA1: "Premiership", QAT1: "Stars League", UAE1: "Pro League" };
 const divName = d => DIV_NAMES[d] ? `${d} ${DIV_NAMES[d]}` : short(d);
 // Divisions from leagues/ (shared searches, names anonymised), not this save's own
-const SHARED = new Set(DATA.filter(p => p.ref).map(p => p.division));
+const SHARED = new Set(SHARED_DIVS);
 const YOUTH = { 15: "15", 16: "16", 17: "17", all: "15–17" };  // the youth %win table's toggle
 const ATTRS = ["Acceleration", "Pace", "Stamina", "Strength", "Jumping Reach", "Anticipation", "Concentration"];
 const STORE = "fm:__SAVE__:charts", SITE = __SITE__;
@@ -131,6 +155,7 @@ const isHl = p => state.club === MANAGED ? p.squad : inLeague(p) && p.club === s
 const clubs = () => [MANAGED, ...[...new Set(DATA.filter(inLeague).map(p => p.club))].filter(c => c !== MANAGED).sort()];
 let VIEW = [];
 // Axes span every division (and the highlighted club), so switching division doesn't move them
+// (the loaded players, plus every division's extremes from AXIS: the page doesn't hold the others)
 const AXIS_POOL = (keep = () => true) => DATA.filter(p => ((!p.squad && DIVISIONS.includes(p.division)) || p.hl) && keep(p));
 const save = () => { try { localStorage.setItem(STORE, JSON.stringify(state)); } catch (e) {} };
 
@@ -139,6 +164,7 @@ const wage = v => { const s = WAGE_STEPS.find(([low]) => v >= low)[1]; v = Math.
   return SITE.currency + (v >= 1e6 ? +(v / 1e6).toFixed(2) + "M" : v >= 1e3 ? +(v / 1e3).toFixed(2) + "K" : v); };
 const ord = n => n + (n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th");
 const sgn = (v, d = 1) => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(d);
+const scoreOf = (p, pos) => p.scores[pos];
 const inGroup = (p, pos) => p.scores[pos] != null && p.best === pos;  // each player in their best role
 const jitter = name => { let h = 0; for (const c of name) h = (h * 31 + c.charCodeAt(0)) | 0; return ((h >>> 0) % 1000) / 1000 - 0.5; };
 const median = vs => { const s = [...vs].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
@@ -210,7 +236,7 @@ function strip(id, value, label, groupFor, step, showMedian, min) {
   const W = box.clientWidth, rowH = 46, L = 64, R = 46, H = POSITIONS.length * rowH + 30;
   const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, height: H }, box);
   const rows = POSITIONS.map(pos => ({ pos, ps: VIEW.filter(p => p.core && groupFor(p, pos) && value(p, pos) != null) }));
-  const all = POSITIONS.flatMap(pos => AXIS_POOL(p => p.core).filter(p => groupFor(p, pos)).map(p => value(p, pos)).filter(v => v != null));
+  const all = POSITIONS.flatMap(pos => AXIS_POOL(p => p.core).filter(p => groupFor(p, pos)).map(p => value(p, pos)).filter(v => v != null)).concat(value === scoreOf && AXIS.score ? AXIS.score : []);
   if (!rows.some(r => r.ps.length)) return;
   const [lo, hi] = extent(all, 0.04), sx = linear([min ?? lo, hi], [L, W - R], step), x = v => sx(Math.max(v, sx.domain[0]));
   axis(svg, sx, true, H - 24, H - 24, label);
@@ -263,7 +289,7 @@ function scatter(spec) {
   const W = box.clientWidth, H = Math.max(240, Math.min(360, W * 0.62)), L = 40, B = 34, T = 14, R = 10;
   const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, height: H }, box);
   const pool = AXIS_POOL().filter(has);
-  const xs = (spec.xLocal ? ps : pool).map(spec.x), ys = pool.map(spec.y);  // xLocal: the x axis from this division's players alone
+  const xs = (spec.xLocal ? ps : pool).map(spec.x), ys = pool.map(spec.y).concat(AXIS[spec.axis] || []);  // xLocal: the x axis from this division's players alone
   const x = linear(spec.xDomain || extent(xs, 0.05), [L, W - R], spec.xStep);
   const y = linear(extent(ys, 0.06), [H - B, T]);
   axis(svg, x, true, H - B, H - B - T, spec.xl); axis(svg, y, false, L, W - L - R, spec.yl);
@@ -376,7 +402,7 @@ function render() {
   document.getElementById("lClub").textContent = state.club;
   document.getElementById("nLeague").textContent = VIEW.filter(p => !p.hl).length;
   document.getElementById("nSquad").textContent = VIEW.filter(p => p.hl).length;
-  strip("strip-score", (p, pos) => p.scores[pos], "role score", inGroup, undefined, true, 9);
+  strip("strip-score", scoreOf, "role score", inGroup, undefined, true, 9);
   const roles = posCompare((p, pos) => p.scores[pos]);
   document.getElementById("take-score").innerHTML = roleTakeaway(roles);
   const attrs = attrTable();
@@ -400,10 +426,10 @@ function renderChecks() {
   const box = document.getElementById("wins"); box.innerHTML = "";
   if (!document.getElementById("checks").open || !VIEW.some(p => p.rating != null)) return;
   const win = p => p.win;
-  scatter({ title: "%win vs minutes (all outfield players)", x: p => p.minutes, y: win, xl: "minutes", yl: "%win", into: "wins", xLocal: true,
+  scatter({ title: "%win vs minutes (all outfield players)", x: p => p.minutes, y: win, axis: "winMinutes", xl: "minutes", yl: "%win", into: "wins", xLocal: true,
     how: "each dot is a player; r near 0 means minutes tell you little about %win",
     above: up => up ? "more %win than their minutes alone suggest" : "less %win than their minutes alone suggest" });
-  scatter({ title: "%win vs average rating (all outfield players)", x: p => p.rating, y: win, xl: "average rating", yl: "%win", into: "wins", xDomain: [5.8, 7.6], xStep: 0.2,
+  scatter({ title: "%win vs average rating (all outfield players)", x: p => p.rating, y: win, axis: "winRating", xl: "average rating", yl: "%win", into: "wins", xDomain: [5.8, 7.6], xStep: 0.2,
     how: "does %win predict match rating? the dashed line is the best fit, r its strength (1 = perfect)",
     above: up => up ? "more %win than their ratings suggest: attributes ahead of results" : "less %win than their ratings suggest: results ahead of attributes" });
 }
@@ -472,7 +498,7 @@ function headline(c, roles, cells) {
   if (pace) bits.push(pace.gap <= -0.5 ? `slowest at ${pace.pos} (Pace ${f1(pace.club)} against ${f1(pace.div)})` : "no slower than the division at any position");
   return `<b>${state.club}</b> in ${divName(state.division)}${bits.length ? ": " + bits.join("; ") : ""}.`;
 }
-function set(k, v) { state[k] = v; save(); render(); }
+function set(k, v) { state[k] = v; save(); k === "division" ? loadDivision(v, render) : render(); }
 
 const help = document.getElementById("help");
 document.getElementById("helphint").addEventListener("click", e => { e.preventDefault(); help.classList.add("show"); });
@@ -485,7 +511,7 @@ document.addEventListener("keydown", e => {
   if (SITE.pages[e.key] && SITE.pages[e.key] !== "charts") location.href = SITE.pages[e.key] + ".html";
 });
 let rt; addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(render, 150); });
-render();
+loadDivision(state.division, render);
 </script>
 __SORT__</body>
 </html>
