@@ -59,6 +59,7 @@
   #toggles button.on u, #posbtn.on u, #posbtn.on .pn, #posbtn.on .pa { color: inherit; }
   .pill .c { opacity: .7; margin-left: 4px; font-weight: 500; }
   .helphint b { color: var(--fg); font-weight: 600; }
+  body.cardmode #hint { display: none !important; }
   #hint { display: none; align-items: center; gap: 10px; color: var(--dim); padding: 10px 2px 0; font-size: 13px; }
   /* click-to-sort headers (sort.js); tables that sort themselves carry data-nosort */
   table:not([data-nosort]) th { cursor: pointer; user-select: none; }

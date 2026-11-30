@@ -648,6 +648,7 @@ function render(again = true) {
   document.getElementById("count").textContent = (view.length > PAGE_ROWS ? `${n(pageStart + 1)}–${n(pageStart + shown.length)} of ${n(view.length)}` : `${n(view.length)} ${view.length === 1 ? "row" : "rows"}`) + (before ? ` (${before})` : "");
   const pager = document.getElementById("pager"), pages = Math.ceil(view.length / PAGE_ROWS), pg = pageStart / PAGE_ROWS + 1;
   pager.style.display = pages > 1 && !cardMode() ? "block" : "none";
+  document.body.classList.toggle("cardmode", cardMode());
   pager.innerHTML = `page <b>${pg}</b> of ${pages}` + (pg < pages ? ` · <a data-step="1"><b>n</b> next</a>` : "") + (pg > 1 ? ` · <a data-step="-1"><b>p</b> previous</a>` : "");
   const tg = document.getElementById("toggles");
   tg.style.display = TOGGLES.length || HAS_MORE || TEAMS.length || SF_ON || CARDS_OK ? "inline-flex" : "none";
