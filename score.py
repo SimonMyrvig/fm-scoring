@@ -5439,7 +5439,9 @@ def _build(save, stages):
                       if staff_batches else (staff_cols(roles, w.get("staff_names", {})), [], ["No screenshots yet: this page shows your latest set of FM staff screenshots."]),
         "charts": ([], chart),
         # plan: the best XI, then the development tiles (decision strip, youth pathway, loans, risers / fallers, decline watch), then the sell list last
-        "plan": ([], (lambda dev: [*[t for t in xi if t.get("xi")], *[t for t in xi if t.get("kind") == "rotation"], *dev, *[t for t in xi if t.get("sell")]])(
+        # (the best XI as a pitch with the decision strip beside it, the youth pathway, then rotation, loans, trends, the sell list)
+        "plan": ([], (lambda dev: [*[t for t in xi if t.get("xi")], *[t for t in dev if t.get("kind") == "decision" or t.get("youth")], *[t for t in xi if t.get("kind") == "rotation"],
+                                   *[t for t in dev if not (t.get("kind") == "decision" or t.get("youth"))], *[t for t in xi if t.get("sell") and t.get("kind") != "signsum"]])(
                       (lambda tiles: [*decision_strip(tiles), *tiles])([*([t for t in xi if t.get("youth")][:1]), *loans, *trends]))
                  or [{"note": "No plan yet: it needs the save file (import) and an `xi` list in save.toml (the tactic's slots)."}]),
         # who'd improve the XI, then young talents
@@ -5452,7 +5454,10 @@ def _build(save, stages):
     wf = world_files(save_dir)
     brief = decision_brief(load_config().get("currency", "£"), wf[-1].name[:10] if wf else None, xi, fin, next((t for t in xi if t.get("youth")), None), trends, vac, tactics)
     extras = {
-        "squad": {"top": [*brief, *contract_alerts(save_dir, managed, signed_up, xi)], "teams": squad_teams(cfg, signed_up)},
+        "squad": {"top": [*brief, *contract_alerts(save_dir, managed, signed_up, xi)], "teams": squad_teams(cfg, signed_up),
+                  # the stat strip's numbers that need Python: the club's money (the rest is counted in the page)
+                  "stats": {**{k: club_budgets(save_dir, cfg, managed)[k] for k in ("transfer", "room", "wageBudget", "payroll")},
+                            "youthReady": ((next((t for t in xi if t.get("youth")), None) or {}).get("counts") or {}).get("ready")}},
         "similar": merge_similar([j.result() for j in jobs_sim]),  # not a page: write_pages puts it in history/similar.js
         # the divisions' medians of the charts page's attributes, then players' search minimums per position
         "players": {"bottom": [{"section": "FM search helpers", "collapsed": True}, *filter(None, [division_medians(chart)]),
