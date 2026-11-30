@@ -40,11 +40,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).parent
 CONFIG = ROOT / "config.toml"
-PAGES = ["squad", "plan", "signings", "players", "tactics", "finance", "staff", "charts"]  # keys 1-8, in this order
-PAGE_AREAS = (("Squad", ("squad", "plan")), ("Market", ("signings", "players")), ("Club", ("tactics", "finance", "staff", "charts")))  # the nav's three groups
+PAGES = ["squad", "plan", "tactics", "signings", "players", "finance", "staff", "charts"]  # keys 1-8, in this order
+PAGE_AREAS = (("Squad", ("squad", "plan", "tactics")), ("Market", ("signings", "players")), ("Club", ("finance", "staff", "charts")))  # the nav's three groups
 PAGE_ALIASES = {"xi": "plan", "development": "plan", "targets": "signings"}  # old page names: --open accepts them, out/ gets a redirect page for each
 EXTRA_PAGES = ["last", "last_staff"]  # unnumbered: linked at the end of the nav only when there are screenshot batches
-PAGE_LABELS = {"last": "latest", "last_staff": "latest staff"}  # nav labels that differ from the page's name (squad: save.toml's short_name)
+MONTHS_EN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+PAGE_LABELS = {"last": "Latest", "last_staff": "Latest staff"}  # nav labels that differ from the page's name (the others: the name, capitalised)
 TILE_PAGES = ("plan", "signings")  # pages of tiles (template.html renderTileList), no table
 CHANGES_DAYS = 28  # page 3 without screenshots: the squad's changes against their observation at least this many days before the latest
 META = {"Name", "Club", "Age", "Left Foot", "Wage", "Transfer Value", "Loan", "Minutes", "Rating", "Division"}  # every other column is an attribute
@@ -1316,7 +1317,7 @@ YOUTH_READY_GAP = 0.3  # ready now: within this many score points of the slot's 
 YOUTH_LOAN_MIN_AGE = 18  # loan: old enough to go out, and no first-team path within YOUTH_HORIZON months even if he develops well
 YOUTH_LOAN_MINUTES = 450  # the loan tile: a player out on loan with this many minutes is "working"
 YOUTH_HORIZON = 24  # months the verdicts look ahead (growth projection: project_ca)
-YOUTH_VERDICTS = ["ready", "likely", "develop", "loan", "unlikely"]  # best first
+YOUTH_VERDICTS = ["ready", "likely", "develop", "cover", "loan", "unlikely"]  # best first
 YOUTH_NEAR_GAP = 1.0  # likely, second route: within this many score points of the starter now...
 YOUTH_CA_SLACK = 3  # ...and his projected CA reaches the starter's projected CA minus this (the attribute mix is already close; CA alone is a blunt bar)
 YOUTH_K_CA = (70, 170)  # the score-per-CA fit uses world players with a CA in this range,
@@ -1326,7 +1327,8 @@ YOUTH_K_FALLBACK = 0.05  # score points per CA point when a slot group has too f
 YOUTH_WHY = {"ready": "within 0.3 of the slot's starter, or better, and can play the slot",
              "likely": "his projected score (median) reaches the starter's projected score within 24 months, or he is within 1.0 of the starter now and his median projected CA gets within 3 of the starter's; the season is when",
              "develop": "only if he develops well: his 90th-percentile projection does what 'likely' asks, the median doesn't",
-             "loan": "18 or older and even a strong development doesn't get there within 24 months: no first-team path for 2 years, so a loan or a sale frees the squad slot and the wages (minutes don't speed up growth: they had no effect in the data)",
+             "cover": "no first-team path within 24 months, but he is the best XI's cover at a slot now: keep him until a better cover is signed, don't loan him out",
+             "loan": "18 or older and even a strong development doesn't get there within 24 months, and he is no XI cover: no first-team path for 2 years, so a loan or a sale frees the squad slot and the wages (minutes don't speed up growth: they had no effect in the data)",
              "unlikely": "PA is below the CA of the weakest starter in that slot group, or he is under 18 and doesn't get there within 24 months"}
 
 
@@ -1459,6 +1461,8 @@ def youth_tile(rows, mine, slots, sc, pick, xi, managed, score, trainable=lambda
         else:
             row["backup"] = backup_at.get(r["name"], [None])[0]
             row["verdict"], when = youth_verdict(age, 99, pa, kid, None, min(weakest.values(), default=None), False, ca(r))
+        if row["verdict"] == "loan" and row["backup"]:  # no path, but he is the best XI's cover at a slot now: not a loan
+            row["verdict"] = "cover"
         row["by"] = growth_by(game, when) if when and game else None  # the season it holds by (likely / develop)
         if row["verdict"] == "ready" and row["gap"] is None and row["starter"] is None and not row["playable"]:
             row["verdict"] = "develop"
@@ -4683,7 +4687,7 @@ def decision_strip(tiles):
     decline = next((t for t in tiles if t.get("kind") == "decline"), None)
     c = youth.get("counts") or {}
     items = [{"n": c.get("ready", 0), "text": "ready to promote", "to": "youth"}, {"n": c.get("likely", 0), "text": "likely within 2 years", "to": "youth"},
-             {"n": c.get("loan", 0), "text": "no first-team path for 2 years", "to": "youth"},
+             {"n": c.get("cover", 0), "text": "cover now (no path)", "to": "youth"}, {"n": c.get("loan", 0), "text": "no first-team path for 2 years", "to": "youth"},
              {"n": sum(r["verdict"] == "working" for r in loans["rows"]) if loans else 0, "text": "loans working", "to": "loans" if loans else None},
              {"n": len(decline["rows"]) if decline else 0, "text": "declining", "to": "decline" if decline else None}]
     return [{"kind": "decision", "items": items}]
@@ -5640,7 +5644,7 @@ def write_pages(save, config, cfg, pages, extras=None, history=None):
     out.mkdir(parents=True, exist_ok=True)
     home = html.escape(cfg["short_name"])
     extras = extras or {}
-    labels = {p: home if p == "squad" else PAGE_LABELS.get(p, p) for p in (*PAGES, *EXTRA_PAGES)}
+    labels = {p: PAGE_LABELS.get(p, p.capitalize()) for p in (*PAGES, *EXTRA_PAGES)}  # nav labels and page titles: "Squad", "Plan", ...
     keys = {p: str(i) for i, p in enumerate(PAGES, 1)}  # 1-8; the extra pages have no key
     pagelist = " | ".join(f"{area}: " + " · ".join(f"{keys[p]} {labels[p]}" for p in ps) for area, ps in PAGE_AREAS)
     shown = [p for p in EXTRA_PAGES if len(pages[p]) > 2 and pages[p][2] and pages[p][1]]  # extra pages with screenshot batches
@@ -5650,6 +5654,10 @@ def write_pages(save, config, cfg, pages, extras=None, history=None):
         (out / f"{old}.html").write_text(f'<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0; url={new}.html">'
                                           f'<title>moved to {new}</title></head><body><p>This page is now <a href="{new}.html">{new}</a>.</p></body></html>\n', encoding="utf-8")
     dates = [f.name[:10] for d in ("obs", "staff") for f in (ROOT / "saves" / save / d).glob("*.csv")]
+    game_date = ""
+    if dates:
+        y, m, d = max(dates).split("-")
+        game_date = f"{int(d)} {MONTHS_EN[int(m) - 1]} {y}"
     site = dumps({"pages": {keys[p]: p for p in PAGES}, "tiles": list(TILE_PAGES), "currency": config.get("currency", "£"),
                   "gameDate": max(dates, default=None), "shards": WORLD_SHARDS})  # the latest game date: the history overlay's "years ago"
     theme = (ROOT / "theme.css").read_text(encoding="utf-8")
@@ -5662,13 +5670,14 @@ def write_pages(save, config, cfg, pages, extras=None, history=None):
                       for a, v in w.get("gk_pts", {}).items()})
     for page, (columns, data, *batches) in pages.items():  # last pages: + their recent batches' labels
         on = ' class="on"'  # a backslash inside an f-string's braces needs Python 3.12
-        nav = "".join(f'<span class="ngrp"><span class="nlab">{area}</span>' + "".join(f'<a href="{p}.html"{on if p == page else ""}>{keys[p]} {labels[p]}</a>' for p in ps) + '</span>'
+        nav = "".join(f'<span class="ngrp" role="group" aria-label="{area}">' + "".join(f'<a href="{p}.html"{on if p == page else ""} title="{labels[p]} (key {keys[p]})"><i>{keys[p]}</i> {labels[p]}</a>' for p in ps) + '</span>'
                       for area, ps in PAGE_AREAS)
         nav += "".join(f'<a class="extra" href="{p}.html"{on if p == page else ""}>{labels[p]}</a>' for p in EXTRA_PAGES if p in shown or p == page)
+        head = f'<div class="head"><h1>{labels[page]}</h1><span class="sub">{home}{" · " + game_date if game_date else ""}</span></div>'  # page title; club · game date
         data = dumps(round_chart(data) if page == "charts" else data).replace("</", "<\\/")  # a "</script>" in a name can't end the script
         template = (ROOT / {"charts": "charts.html", "tactics": "tactics.html", "finance": "finance.html"}.get(page, "template.html")).read_text(encoding="utf-8")
         page_html = (template.replace("__THEME__", theme).replace("__SORT__", sort_js).replace("__NAV__", nav)
-                     .replace("__TITLE__", f"{home} · {labels[page]}").replace("__SAVE__", save)
+                     .replace("__HEAD__", head).replace("__TITLE__", f"{home} · {labels[page]}").replace("__SAVE__", save)
                      .replace("__HOME__", home).replace("__PAGE__", page).replace("__SITE__", site)
                      .replace("__BATCHES__", dumps(batches[0] if batches else []))
                      .replace("__PAGELIST__", pagelist)  # labels are escaped already

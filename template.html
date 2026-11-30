@@ -6,8 +6,8 @@
 <title>__TITLE__</title>
 <style>
 __THEME__
-  #filter { flex: 1 1 220px; min-width: 0; font: inherit; color: var(--fg); background: var(--surface);
-            border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; outline: none; }
+  #filter { flex: 1 1 220px; min-width: 0; font: inherit; font-size: 13px; color: var(--fg); background: var(--surface-2);
+            border: 1px solid transparent; border-radius: 999px; padding: 6px 14px; outline: none; }
   #filter:focus { border-color: var(--accent); }
   #filter.bad { border-color: var(--red); }
   #filter::placeholder { color: var(--dim); }
@@ -22,32 +22,32 @@ __THEME__
   #batch b { color: var(--accent); font-weight: normal; }
   #count.copied { color: var(--green); }
   .tile { overflow-x: auto; }
-  #help .tile, #detail .tile { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }  /* overlays keep their panel on a phone too */
-  #main { overflow: visible; padding-top: 4px; }  /* the page scrolls, not the table: a table wider than the page gets .scrolls (set in render) and scrolls sideways in its own box */
+  #help .tile, #detail .tile { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 18px 22px; box-shadow: var(--shadow-2); }
+  #main { overflow: visible; padding: 4px 8px 8px; }  /* the page scrolls, not the table: a table wider than the page gets .scrolls (set in render) and scrolls sideways in its own box */
   #main.scrolls { overflow-x: auto; }
-  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
-  th, td { padding: 5px 10px; white-space: nowrap; text-align: left; }
+  th, td { text-align: left; }
+  #main > table > tbody td { padding: 10px 12px; }  /* ~42px rows in the big tables */
   @media (max-width: 700px) {
-    th, td { padding: 5px 6px; }
+    th, td { padding: 8px 8px; }
     #filter { flex-basis: 100%; order: 5; }
     #batch { white-space: normal; flex-basis: 100%; }
     .helphint { display: none; }
     #pitch { right: auto; left: 0; }
   }
   th.num, td.num { text-align: right; }
-  th { cursor: pointer; user-select: none; font-weight: 600; font-size: 12px; color: var(--dim); border-bottom: 1px solid var(--line); }
+  th { cursor: pointer; user-select: none; }
   #main > table > thead th { position: sticky; top: var(--barh, 0px); z-index: 2; background: var(--surface); }
   /* A table wider than the page scrolls sideways in #main, which makes #main the sticky container, so the header can't stick to the page. Then syncHead() moves the header with a transform instead */
   #main.scrolls > table > thead { position: relative; z-index: 2; }
   #main.scrolls > table > thead th { position: static; }
   html { scroll-padding-top: calc(var(--barh, 0px) + var(--headh, 0px)); }  /* keyboard moves scroll the cursor cell out from under the bar and the header */
-  tbody td { border-bottom: 1px solid var(--hair); }
   th.sorted { color: var(--accent); }
   th[title] { text-decoration: underline dotted var(--line); text-underline-offset: 4px; }
   th.curcol { text-decoration: underline; text-underline-offset: 4px; }
   th.desc::after { content: " ↓"; } th.asc::after { content: " ↑"; }
-  tr:hover td, tr.currow td { background: var(--hover); }
-  td.cur { outline: 1px solid var(--cyan); outline-offset: -1px; }
+  tr.currow td { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+  tr.currow td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+  td.cur { outline: 1px solid var(--accent); outline-offset: -1px; border-radius: 4px; }
   td.text { color: var(--purple); }
   .loan { font-size: 12px; margin-left: 6px; user-select: none; } .loan.in { color: var(--blue); } .loan.out { color: var(--red); } .loan.trial { color: var(--yellow); }
   .team { font-size: 12px; margin-left: 6px; user-select: none; color: var(--green); }  /* youth team: U18 */
@@ -55,7 +55,7 @@ __THEME__
   ol.brief { margin: 0; padding-left: 22px; line-height: 1.7; } ol.brief a { white-space: nowrap; font-size: 12px; margin-left: 4px; color: var(--dim); } ol.brief a:hover { color: var(--blue); }
   .t0 { color: var(--red); } .t1 { color: var(--orange); } .t2 { color: var(--yellow); }
   .t3 { color: var(--cyan); } .t4 { color: var(--green); }
-  .tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }  /* two columns; sort.js adds .one when a tile's table would scroll sideways in half the width */
+  .tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }  /* two columns; sort.js adds .one when a tile's table would scroll sideways in half the width */
   @media (max-width: 700px) { .tiles { grid-template-columns: minmax(0, 1fr); } }
   .ttitle { margin-bottom: 8px; }
   .tiles th { cursor: default; vertical-align: bottom; }
@@ -94,16 +94,16 @@ __THEME__
   #xifree { margin-left: 10px; } #xipre, #xifund, #xivfm { margin-left: 6px; } .xibtn { margin-left: 8px; padding: 0 8px; }
   .tiles td.wrap { white-space: normal; }
   /* Tiles that sit side by side (not the full-width .xi ones): tighter cells, and the name column and header labels may wrap, so two fit across a laptop screen. Numbers stay on one line. */
-  .tiles .tile:not(.xi) th, .tiles .tile:not(.xi) td { padding: 5px 6px; }
+  .tiles .tile:not(.xi) th, .tiles .tile:not(.xi) td { padding: 8px 8px; }
   @media (max-width: 1400px) { .tiles .tile:not(.xi) { padding: 12px 14px; font-size: 12.5px; } }
   .tiles .tile:not(.xi) th, .tiles .tile:not(.xi) td:first-child { white-space: normal; }
   .tiles .tile:not(.xi) td.num { white-space: nowrap; }
   .tiles .tile:not(.xi) .roles { display: block; font-size: 12px; }  /* CA / PA under the name instead of wrapping beside it */
-  .tiles .section { grid-column: 1 / -1; color: var(--fg); font-weight: 650; font-size: 16px; padding: 14px 2px 2px; border-bottom: 1px solid var(--line); }
+  .tiles .section { grid-column: 1 / -1; color: var(--fg); font-weight: 650; font-size: 18px; letter-spacing: -.01em; padding: 18px 2px 2px; border-bottom: 1px solid var(--hair); display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
   .tiles .section:first-child { padding-top: 0; }
   #above:not(:empty) { margin-bottom: 14px; } #below:not(:empty) { margin-top: 14px; }
   .tiles details.section { padding: 0; border-bottom: 0; }
-  .tiles details.section > summary { cursor: pointer; padding: 14px 2px 2px; border-bottom: 1px solid var(--line); }
+  .tiles details.section > summary { cursor: pointer; padding: 18px 2px 2px; border-bottom: 1px solid var(--hair); }
   .tiles details.section > .tiles { font-weight: normal; font-size: inherit; margin-top: 14px; }
   #toggles { display: none; flex-wrap: wrap; gap: 6px; }
   .warn { color: var(--orange); font-size: 12px; margin-left: 6px; cursor: help; }
@@ -158,6 +158,7 @@ __THEME__
   <span id="batch" title="b: older batch · B: newer"></span>
   <a class="helphint" href="#" id="helphint" title="keyboard shortcuts (?)" aria-label="keyboard shortcuts"><b>?</b></a>
 </div>
+__HEAD__
 <div id="hint"><span>Click a column to sort · Enter or double-click a player for history · <b>?</b> for all keys</span><button id="hintx" aria-label="dismiss hint">got it</button></div>
 <div id="above"></div>
 <div class="tile" id="main">

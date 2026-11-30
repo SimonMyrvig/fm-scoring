@@ -6,19 +6,14 @@
 <title>__TITLE__</title>
 <style>
 __THEME__
-  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 14px; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: 16px; }
   @media (max-width: 700px) { .grid { grid-template-columns: minmax(0, 1fr); } }  /* sort.js adds .one when a tile would scroll sideways in half the width */
-  .tile { margin-bottom: 14px; overflow-x: auto; }
+  .tile { margin-bottom: 16px; overflow-x: auto; }
   .grid .tile { margin-bottom: 0; }
   /* side-by-side tiles: header labels and the first (name) column may wrap, cells a little tighter on laptops, so two fit across; numbers stay on one line */
   .grid .tile th, .grid .tile td:first-child, .grid .tile td.l { white-space: normal; }
-  @media (max-width: 1400px) { .grid .tile { padding: 12px 14px; font-size: 12.5px; } .grid .tile th, .grid .tile td { padding: 4px 6px; } }
-  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
-  th, td { padding: 4px 8px; white-space: nowrap; text-align: right; }
-  th { color: var(--dim); font-weight: 600; font-size: 12px; border-bottom: 1px solid var(--line); }
-  tbody tr:hover td { background: var(--hover); }
-
-  tbody td { border-bottom: 1px solid var(--hair); }
+  @media (max-width: 1400px) { .grid .tile { padding: 14px 16px; } .grid .tile th, .grid .tile td { padding: 8px 8px; } }
+  th, td { text-align: right; }
   th:first-child, td:first-child, td.l, th.l { text-align: left; }
   tr.me td { background: color-mix(in srgb, var(--orange) 14%, transparent); }
   tr.me td:first-child { color: var(--orange); font-weight: 700; }
@@ -50,6 +45,7 @@ __THEME__
   <span class="pages">__NAV__</span>
   <a class="helphint" href="#" id="helphint"><b>?</b> keys</a>
 </div>
+__HEAD__
 <div id="app"></div>
 <div id="help" role="dialog" aria-modal="true" aria-label="keyboard shortcuts"><div class="tile">
   <div class="ttitle">keyboard shortcuts</div>
