@@ -33,6 +33,7 @@
     "Value": "Transfer value", "Wage": "Wage per week", "Contract": "Contract end",
     "2y cost": "Two-year cost: fee (none for free agents and pre-contracts) plus two years of the wage he'd ask (the larger of his wage and the estimate)",
     "Gain/M": "Gain per 1M of two-year cost (costs under 50K count as 50K); higher = more improvement for the money",
+    "Foot": "Preferred foot: L or R (the stronger), L/R when both feet are Strong (15+). Hover a cell for both feet. Before the right foot is imported only a strong left foot shows",
     "Status": "Squad status in the save: star, important, regular, squad, backup, prospect, surplus (sorts best first)",
     "players:Gain": "Score at the position where he beats your weakest XI starter by most, minus that starter's score there (position scores, no slot roles); the page opens sorted on it",
     "players:Maybe": "Chance he'd consider a transfer to your club (a player on loan: judged by his parent club); free = free agent, – = unknown",
