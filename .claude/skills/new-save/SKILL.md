@@ -23,12 +23,17 @@ words, one step at a time, no jargon, and do the typing for them. `README.md` is
    `save_file` if given, `last_batch = []`, `last_staff_batch = []`), and create its `obs/` and `staff/` folders. If `saves/` isn't a git repo
    yet, `git init saves` (it stays local: their data isn't pushed with the code).
    Check the screenshots folder exists.
+   - **Their tactic** (needed with a save file: the plan and signings pages, the decision brief and the youth pathway are empty
+     without it): ask for the formation and each position's role in and out of possession, as FM's tactics screen shows them
+     (a screenshot of it is easiest). Write `xi_name` and the `xi` list in save.toml as AGENTS.md "XI and signings" describes
+     (per slot: `slot` label, `score` = the weights position, `fm` = FM positions, `roles` = names from the weights file's
+     `[roles]`; check each role name exists there and say which don't).
 3. **FM views:** offer to install the views and filters. Ask them to quit FM first. Find FM's data folder: Mac
    `~/Library/Application Support/Sports Interactive/Football Manager 27`. On Windows, look under `Documents\Sports Interactive`
    and `%LOCALAPPDATA%\Sports Interactive` for the `Football Manager 27` folder that contains `views`;
    if you can't find it, ask. Copy `views/`, `player search filters/`, `staff search filters/` and `schedules/` into the folders of the same
    names there, creating any that are missing. Never overwrite a file of the same name without asking. Then tell them the
-   columns README's step 5 lists for the views that aren't included (whole league).
+   columns README's "Without a save file: screenshots" table lists for the whole-league views.
    The attributes come from the weights file, so if it's not `fm27`, list that file's instead (and the views may need editing).
 4. **First squad:** with a save file, have them save in FM, run `python3 score.py --open squad import` and skip to 5.
    Otherwise, **first screenshots:** their squad screen with the outfield view, scrolling to cover everyone, then the GK view, with FM's
