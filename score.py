@@ -1317,33 +1317,76 @@ YOUTH_LOAN_MIN_AGE = 18  # loan: old enough to go out, and no first-team path wi
 YOUTH_LOAN_MINUTES = 450  # the loan tile: a player out on loan with this many minutes is "working"
 YOUTH_HORIZON = 24  # months the verdicts look ahead (growth projection: project_ca)
 YOUTH_VERDICTS = ["ready", "likely", "develop", "loan", "unlikely"]  # best first
+YOUTH_NEAR_GAP = 1.0  # likely, second route: within this many score points of the starter now...
+YOUTH_CA_SLACK = 3  # ...and his projected CA reaches the starter's projected CA minus this (the attribute mix is already close; CA alone is a blunt bar)
+YOUTH_K_CA = (70, 170)  # the score-per-CA fit uses world players with a CA in this range,
+YOUTH_K_AGES = (16, 33)  # of these ages,
+YOUTH_K_SAMPLE = 4000  # about this many of them (every n-th row of the world file: deterministic)
+YOUTH_K_FALLBACK = 0.05  # score points per CA point when a slot group has too few rows to fit
 YOUTH_WHY = {"ready": "within 0.3 of the slot's starter, or better, and can play the slot",
-             "likely": "his median projected CA reaches the starter's (also projected: older starters decline) within 24 months; the season is when",
-             "develop": "only if he develops well: his 90th-percentile CA reaches the starter's within 24 months, the median doesn't",
-             "loan": "18 or older and even a strong development doesn't reach the starter within 24 months: no first-team path for 2 years, so a loan or a sale frees the squad slot and the wages (minutes don't speed up growth: they had no effect in the data)",
-             "unlikely": "PA is below the CA of the weakest starter in that slot group, or he is under 18 and doesn't reach the starter within 24 months"}
+             "likely": "his projected score (median) reaches the starter's projected score within 24 months, or he is within 1.0 of the starter now and his median projected CA gets within 3 of the starter's; the season is when",
+             "develop": "only if he develops well: his 90th-percentile projection does what 'likely' asks, the median doesn't",
+             "loan": "18 or older and even a strong development doesn't get there within 24 months: no first-team path for 2 years, so a loan or a sale frees the squad slot and the wages (minutes don't speed up growth: they had no effect in the data)",
+             "unlikely": "PA is below the CA of the weakest starter in that slot group, or he is under 18 and doesn't get there within 24 months"}
 
 
-def youth_verdict(age, gap, pa, kid, starter, weakest_ca, playable):
+def youth_slopes(rows, slots, score):
+    """k per slot group: the score change per CA point, the least-squares slope of a slot's raw score on CA over a deterministic sample of the
+    world file's players (YOUTH_K_CA, YOUTH_K_AGES, about YOUTH_K_SAMPLE rows, scored for the slot whether or not they can play it). The
+    score adds up attributes and CA is FM's own summary of them, so how much score a CA point carries depends on the position's weights.
+    {(score position, fm positions): k}; YOUTH_K_FALLBACK where a group has under 30 usable rows or no CA spread."""
+    pool = [r for r in rows if r.get("ca") and r.get("age") and YOUTH_K_CA[0] <= int(r["ca"]) <= YOUTH_K_CA[1] and YOUTH_K_AGES[0] <= int(r["age"]) <= YOUTH_K_AGES[1]]
+    pool = pool[::max(1, len(pool) // YOUTH_K_SAMPLE)]
+    out = {}
+    for sl in slots:
+        g = (sl["score"], tuple(sl.get("fm", [])))
+        if g in out:
+            continue
+        xs, ys = [], []
+        for r in pool:
+            if bool(r["keeper"]) == sl["keeper"] and (t := score(r, sl, check=False)) is not None:
+                xs.append(int(r["ca"]))
+                ys.append(t)
+        if len(xs) >= 30:
+            mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
+            sxx = sum((x - mx) ** 2 for x in xs)
+            out[g] = round(sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / sxx, 3) if sxx else YOUTH_K_FALLBACK
+        else:
+            out[g] = YOUTH_K_FALLBACK
+    return out
+
+
+def youth_verdict(age, gap, pa, kid, starter, weakest_ca, playable, ca=None, k=YOUTH_K_FALLBACK, sca=None):
     """A young player's verdict for the slot he fits best: (one of YOUTH_VERDICTS, months until it holds or None). `gap`: score gap to the
     slot's starter (None: no starter); `kid` / `starter`: {12: (p10, p50, p90), 24: ...} projected CA (project_ca), the starter's as
-    {12: p50, 24: p50} (None: no starter, then `weakest_ca` is the bar); `weakest_ca`: the weakest starter's CA in the slot group.
-    ready (score within YOUTH_READY_GAP and playable) first; likely: his median reaches the starter's within YOUTH_HORIZON months;
-    develop: only his 90th percentile does; else loan (YOUTH_LOAN_MIN_AGE+) or unlikely (PA under the weakest starter, or younger). With no
-    projection (no CA / PA in the save) he is `develop`."""
+    {12: p50, 24: p50} (None: no starter, then `weakest_ca` is the bar); `weakest_ca`: the weakest starter's CA in the slot group; `ca` / `sca`:
+    his and the starter's CA now; `k`: score per CA point (youth_slopes). Projected score = score now + (projected CA - CA now) x k, so the
+    projected gap at m months = gap - (his CA gain - the starter's CA gain) x k. A player reaches the slot at m months when that gap is <= 0
+    (score route), or when he is within YOUTH_NEAR_GAP now and his projected CA is at least the starter's minus YOUTH_CA_SLACK (CA route; with no
+    starter: his CA reaches the weakest starter's CA). ready (score within YOUTH_READY_GAP and playable) first; likely: his median reaches
+    it within YOUTH_HORIZON months; develop: only his 90th percentile does; else loan (YOUTH_LOAN_MIN_AGE+) or unlikely (PA under the weakest
+    starter, or younger). With no projection (no CA / PA in the save) he is `develop`."""
     if playable and (gap is None or gap <= YOUTH_READY_GAP):
         return "ready", 0
     if not kid:
         return "develop", None
-    bar = lambda m: starter[m] if starter else weakest_ca
-    hz = [m for m in (12, 24) if m <= YOUTH_HORIZON and bar(m) is not None]
+    hz = [m for m in (12, 24) if m <= YOUTH_HORIZON]
+
+    def reaches(m, i):  # i: 1 = median, 2 = 90th percentile
+        p = kid[m][i]
+        if starter and gap is not None and ca is not None and sca is not None:
+            if gap - ((p - ca) - (starter[m] - sca)) * k <= 0:
+                return True
+            return gap <= YOUTH_NEAR_GAP and p >= starter[m] - YOUTH_CA_SLACK
+        bar = starter[m] if starter else weakest_ca
+        return bar is not None and p >= bar - (YOUTH_CA_SLACK if gap is not None and gap <= YOUTH_NEAR_GAP else 0)
     for m in hz:
-        if kid[m][1] >= bar(m):
+        if reaches(m, 1):
             return "likely", m
     if pa is not None and weakest_ca is not None and pa < weakest_ca:
         return "unlikely", None
     for m in hz:
-        if kid[m][2] >= bar(m):
+        if reaches(m, 2):
             return "develop", m
     return ("loan", None) if age >= YOUTH_LOAN_MIN_AGE else ("unlikely", None)
 
@@ -1354,6 +1397,7 @@ def youth_tile(rows, mine, slots, sc, pick, xi, managed, score, trainable=lambda
     (youth_verdict: from his projected CA at 12 and 24 months, `gm` the growth model, against the starter's, `game` the latest world file's date)."""
     ca = lambda r: int(r["ca"]) if r.get("ca") else None
     group = lambda sl: (sl["score"], tuple(sl.get("fm", [])))
+    ks = youth_slopes(rows, slots, score) if gm else {}  # score per CA point, per slot group
     weakest = {}  # a slot group's weakest starter's CA
     for i, sl in enumerate(slots):
         if pick[i] is not None and (c := ca(mine[pick[i]])) is not None:
@@ -1409,12 +1453,12 @@ def youth_tile(rows, mine, slots, sc, pick, xi, managed, score, trainable=lambda
                        gap=st["score"] - mine_score if st else None)
             sp = {m: project_ca(grow_input(starter, gm), gm, m) for m in (12, 24)} if gm and starter else {}
             sproj = {m: v[1] for m, v in sp.items()} if sp and all(sp.values()) else None
-            row["verdict"], when = youth_verdict(age, row["gap"], pa, kid, sproj, weakest.get(group(slots[i])), bool(playable))
+            row["verdict"], when = youth_verdict(age, row["gap"], pa, kid, sproj, weakest.get(group(slots[i])), bool(playable), ca(r), ks.get(group(slots[i]), YOUTH_K_FALLBACK), ca(starter) if starter else None)
             if row["starter"]:
                 row["starter"]["proj"] = sproj and {str(m): v for m, v in sproj.items()}
         else:
             row["backup"] = backup_at.get(r["name"], [None])[0]
-            row["verdict"], when = youth_verdict(age, 99, pa, kid, None, min(weakest.values(), default=None), False)
+            row["verdict"], when = youth_verdict(age, 99, pa, kid, None, min(weakest.values(), default=None), False, ca(r))
         row["by"] = growth_by(game, when) if when and game else None  # the season it holds by (likely / develop)
         if row["verdict"] == "ready" and row["gap"] is None and row["starter"] is None and not row["playable"]:
             row["verdict"] = "develop"
@@ -1424,8 +1468,11 @@ def youth_tile(rows, mine, slots, sc, pick, xi, managed, score, trainable=lambda
     base = f"your players aged {YOUTH_MAX_AGE} or under (loaned-out ones too), against the starter of the XI slot each fits best; projected CA at +12 and +24 months"
     how = (f" (median; 10th-90th percentile on hover) from how {gm['n']:,} players' CA moved over a year in this save's own world files; 24 months is an extrapolation"
            if gm and not gm.get("fallback") else " from a rough built-in table (this save has no two world files about a year apart)")
+    kv = sorted(ks.values())
+    kt = (f". Projected score = score now + CA gain x k, k = the score a CA point carries at the position (fitted on the world file's players: 1 CA ≈ {kv[len(kv) // 2]:.3f} score,"
+          f" {kv[0]:.3f} to {kv[-1]:.3f} by slot group)." if kv else "")
     return {"youth": True, "pos": "Youth pathway", "n": len(out), "rows": out[:YOUTH_LIST], "why": YOUTH_WHY, "already": already, "counts": counts,
-            "sub": base + how}
+            "k": ks and {f"{a}|{','.join(map(str, b))}": v for (a, b), v in ks.items()}, "sub": base + how + kt}
 
 
 def gz_rows(path):
