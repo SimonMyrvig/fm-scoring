@@ -242,7 +242,7 @@ function euroRows(E, all) {
     const place = i + 1, zone = place <= E.direct ? "z3" : place <= E.cut ? "" : "z1";
     const line = place === E.direct + 1 || place === E.cut + 1 ? ' style="border-top:2px solid var(--fg, currentColor)"' : "";
     out.push(`<tr class="${r.me ? "me" : ""}"${line}><td><span class="z ${zone}">${place}</span></td><td class="l">${esc(r.name)}</td><td>${r.p}</td><td>${r.w}</td><td>${r.d}</td><td>${r.l}</td><td>${r.gf}</td><td>${r.ga}</td><td>${r.gd >= 0 ? "+" : ""}${r.gd}</td><td><b>${r.pts}</b></td>
-      <td>${r.xgd == null ? "–" : sg(r.xgd, 2)}</td><td${r.est ? ` title="estimated from the club's reputation: too few of its players are in the save"` : ""}>${r.ca == null ? "–" : (r.est ? "~" : "") + r.ca.toFixed(0)}</td>${sims ? `<td data-sort="${r.mean}"><b>${r.mean.toFixed(1)}</b></td>${pc(r.top8)}${pc(r.po)}${pc(r.out)}` : ""}</tr>`);
+      <td>${r.xgd == null ? "–" : sg(r.xgd, 2)}</td><td${r.est ? ` title="too few of its players are in the save: starts at the league phase's average and moves on its own European xG"` : ""}>${r.ca == null ? "–" : (r.est ? "~" : "") + r.ca.toFixed(0)}</td>${sims ? `<td data-sort="${r.mean}"><b>${r.mean.toFixed(1)}</b></td>${pc(r.top8)}${pc(r.po)}${pc(r.out)}` : ""}</tr>`);
   });
   return out.join("");
 }
@@ -279,7 +279,7 @@ function euroTile() {
   const full = `<table>${euroHead(E)}<tbody>${euroRows(E, true)}</tbody></table>`;
   return `<div class="tile" id="europe"><div class="ttitle">Europe · ${esc(E.name)} ${esc(E.label)}</div><div class="sub">League phase: ${E.n} clubs, ${E.matches} matches each, one table. ${esc(cut)} (UEFA's rule; the save has no table or cut lines). Tiebreaks: ${esc(E.tiebreak)}.</div>
     <div style="margin:6px 0">${status}</div>${short}${need}${ko}
-    <div class="sub" style="margin-top:6px">${esc(E.method)} A strength marked ~ is estimated from the club's reputation (too few of its players are in the save).</div>
+    <div class="sub" style="margin-top:6px">${esc(E.method)} A strength marked ~ starts at the league phase's average (too few of its players are in the save) and moves on its own European xG.</div>
     ${det("europe-full", "All " + E.n + " clubs", "the whole league phase table", full)}</div>`;
 }
 function euroScout(E) {
