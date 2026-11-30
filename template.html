@@ -126,6 +126,7 @@ __THEME__
   td.np { color: var(--dim); opacity: .55; }
   /* familiarity below accomplished: a thin underline in FM's colour (competent yellow, unconvincing orange) */
   td.fy { box-shadow: inset 0 -2px 0 var(--yellow); } td.fo { box-shadow: inset 0 -2px 0 var(--orange); }
+  .fpill { font-size: 11px; margin-left: 4px; padding: 0 4px; border: 1px solid var(--line); border-radius: 4px; color: var(--dim); cursor: help; white-space: nowrap; } .fpill.fn { color: var(--orange); border-color: var(--orange); }
   .trn { font-size: 12px; margin-left: 4px; } .trn.fy { color: var(--yellow); } .trn.fo { color: var(--orange); }
   #pitch { display: none; position: absolute; top: calc(100% + 6px); right: 0; z-index: 5; background: var(--bg);
            border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; }
@@ -309,7 +310,7 @@ __HEAD__
     <tr><td><b>t</b></td><td>squad and staff pages: show everyone, then one team at a time (First team, the youth sides, out on loan on the squad page); or click a team above the table</td></tr>
     <tr><td><b>a</b> <b>w</b></td><td>staff page: filter the candidate lists (Vacancies and "Staff who'd beat yours"), which stay ranked by role score. two independent ticks: <b>a</b> free agents (no club, no compensation); <b>w</b> likely: marked <i>likely</i>, an estimate (he is at a club in your nation below yours: a lower division, or the same one with less reputation; the save holds no staff interest or applicant data). Neither = all candidates, one = that kind only, both = free or likely. Each list keeps its top 5 under the filter; again to turn off. Remembered between visits</td></tr>
     <tr><td><b>k</b></td><td>squad page: switch between the player cards (default) and the table. In the card view <b>g</b> cycles the grouping (position, status, none) and <b>s</b> the sort (score, CA, age, contract, wage); the arrows move between cards (up / down jump a row), <b>enter</b> or double-click opens the history. <b>v</b> shows the table with every column</td></tr>
-    <tr><td><b>v</b></td><td>players and squad pages: show all columns (players: %win, vs Age, Left, the score at each position, GKpts, Pot gap, and Maybe where its model isn't fitted; squad: Value, Left, the score at each position, %win, GKpts) or just the main ones; the filter box finds hidden columns too (e.g. <b>pot gap&gt;=20</b>, <b>cb&gt;=12</b>; the positions are <b>gk fb wb cb dm cm w am st</b>)</td></tr>
+    <tr><td><b>v</b></td><td>players and squad pages: show all columns (players: %win, vs Age, the score at each position, GKpts, Pot gap, and Maybe where its model isn't fitted; squad: Value, the score at each position, %win, GKpts) or just the main ones; the filter box finds hidden columns too (e.g. <b>pot gap&gt;=20</b>, <b>cb&gt;=12</b>; the positions are <b>gk fb wb cb dm cm w am st</b>)</td></tr>
     <tr><td>Gain</td><td>players page, with a best XI: his Score at the position he can play where he beats your weakest XI starter by most (his score there, with position familiarity, minus that starter's score at it: position scores only, no slot roles). The page opens sorted on it. <b>Maybe</b>: the chance he'd consider joining you; a player on loan is judged by his parent club</td></tr>
     <tr><td><b>o</b></td><td>positions: a little pitch of all 15 of FM's positions; click one for natural (rating 18+), again for accomplished (13+), again for off. Players must cover every position set; a <b>Pos</b> column shows their naturals (green) and accomplished positions, 13–17 (light green). on the pitch, <b>← ↑ ↓ →</b> move and <b>enter</b> clicks. <b>x</b> (or the <b>clear</b> link) clears, <b>esc</b> closes. From the save (import)</td></tr>
     <tr><td>familiarity</td><td>FM's position ratings (1–20) in the FM positions a score needs, and their neighbours one band lower (FB / WB = DL, DR, WBL, WBR; CB = DC, SW; DM = DM, + MC; CM = MC, + DM, AMC; W = ML, MR, AML, AMR; AM = AMC, + MC; ST = ST, + AMC). Natural (18+) or accomplished (13+): no mark, full score. <span style="box-shadow: inset 0 -2px 0 var(--yellow)">Yellow underline</span>: competent (10–12), ×0.97 for Best. <span style="box-shadow: inset 0 -2px 0 var(--orange)">Orange underline</span>: unconvincing (5–9), can be trained there, ×0.93. <b>Faded</b>: awkward or worse, can't play it. Cells show the raw score; <b>Best</b>, the score and vs Age take the highest score × that factor among the positions he can play (all of them, unfactored, when he can play none). The XI, youth pathway and signings use the same rule on each slot's FM positions, tagging picks below accomplished <span class="trn fy">trainable</span>. From the save (import)</td></tr>
@@ -369,6 +370,11 @@ const ptsValue = (p, x) => {
 };
 const FOOT = [[20, "Very Strong"], [15, "Strong"], [12, "Fairly Strong"], [9, "Reasonable"], [5, "Weak"], [1, "Very Weak"]];
 const footWord = v => v == null ? null : FOOT.find(([lo]) => v >= lo)?.[1] ?? null;
+// Preferred foot (mirrors foot_pref in score.py: keep in step): [code, hover] from the left and right foot (1-20); no right foot: only a strong left shows
+const footPref = (l, r) => l == null ? [null, "foot not known"] : r == null ? [l >= 15 ? "L" : null, `left foot ${footWord(l)}; right foot not imported yet`]
+  : [l >= 15 && r >= 15 ? "L/R" : l > r ? "L" : r > l ? "R" : "L/R", `left foot ${footWord(l)} (${l}), right foot ${footWord(r)} (${r})`];
+const footPill = c => c && c.fcode ? ` <span class="fpill" title="${esc(c.ftip || "")}">${esc(c.fcode)}</span>` : "";
+const footNoteTag = c => c && c.footNote ? ` <span class="fpill fn" title="${esc(c.footNote)}: the foot rule took this off his score at the slot">foot ${esc(c.footNote.split(":")[0].replace("-", "\u2212"))}</span>` : "";
 const decodeAttrs = s => {  // "MKO-…": one letter per attribute, A = 1 … T = 20, - = unknown (the history overlay's object form)
   const a = {};
   for (let i = 0; i < s.length; i++) if (s[i] !== "-") a[WORLD.attrs[i]] = s.charCodeAt(i) - 64;
@@ -469,8 +475,9 @@ const posInfo = (r, o) => {  // into o (the row itself, or a world row's scores)
 // A world row scores lazily: 128k rows, but only those shown, sorted on or filtered by a score need one. Its score fields (and
 // posText / posHtml) are getters on the prototype that score the row on first read (into r.sc), so everything else just reads r.win.
 class WorldRow {
-  constructor(uid, name, pos, loanFrom, club, div, nat, age, foot, wage, value, rep, keeper, minutes, rating, s, pers, cdays, ca, pa, clubRep, prof, amb) {
+  constructor(uid, name, pos, loanFrom, club, div, nat, age, foot, wage, value, rep, keeper, minutes, rating, s, pers, cdays, ca, pa, clubRep, prof, amb, rfoot) {
     this.prof = prof ?? null; this.amb = amb ?? null;
+    [this.fcode, this.ftip] = footPref(foot, rfoot ?? null);
     this.clubRep = clubRep ?? null;
     this.uid = uid; this.name = name; this.pos = pos; this.loan = loanFrom ? "in" : null; this.loanFrom = typeof loanFrom === "string" ? loanFrom : null;
     this.club = club; this.div = div; this.nat = nat; this.age = age; this.foot = foot; this.wage = wage; this.value = value; this.valueLo = value; this.rep = rep;
@@ -531,8 +538,8 @@ const ensure = r => {  // score a world row (once): r.sc = { positions, best, sc
 if (WORLD) Object.defineProperty(WorldRow.prototype, "proj", { configurable: true, get() { return projCA(this)?.[1] ?? null; } });
 if (WORLD) for (const k of [...POSITIONS, "best", "bestOff", "score", "vsAge", "win", "pts", "gain", "posText", "posHtml"])
   Object.defineProperty(WorldRow.prototype, k, { configurable: true, get() { return (this.sc || ensure(this).sc)[k]; } });
-const ROWS = !WORLD ? DATA : WORLD.rows.map(([uid, name, ci, di, nat, age, foot, wage, value, rep, keeper, minutes, rating, s, pers, pos, loanFrom, cdays, ca, pa, clubRep, prof, amb]) =>
-  new WorldRow(uid, name, pos, loanFrom, WORLD.clubs[ci] || "Free agent", WORLD.divs[di] || null, nat, age, foot, wage, value, rep, !!keeper, minutes, rating, s, pers == null ? null : pers / 100, cdays, ca, pa, clubRep, prof, amb));
+const ROWS = !WORLD ? DATA : WORLD.rows.map(([uid, name, ci, di, nat, age, foot, wage, value, rep, keeper, minutes, rating, s, pers, pos, loanFrom, cdays, ca, pa, clubRep, prof, amb, rfoot]) =>
+  new WorldRow(uid, name, pos, loanFrom, WORLD.clubs[ci] || "Free agent", WORLD.divs[di] || null, nat, age, foot, wage, value, rep, !!keeper, minutes, rating, s, pers == null ? null : pers / 100, cdays, ca, pa, clubRep, prof, amb, rfoot));
 // Positions (from the save: score.py FM_POSITIONS): FM's 1–20 rating for each, one letter each (A = 1 … T = 20); POS_CODES is above SCORE
 const PITCH = [[null, "ST", null], ["AML", "AMC", "AMR"], ["ML", "MC", "MR"], ["WBL", "DM", "WBR"], ["DL", "DC", "DR"], [null, "SW", null], [null, "GK", null]];  // the pop-over, top = attack: all 15 of FM's positions
 const NATURAL = BANDS[0], ACCOMPLISHED = BANDS[1];  // FM's natural (18+) and accomplished (13+): BANDS
@@ -703,7 +710,7 @@ function render(again = true) {
     + (WORLD ? `<span class="seg">${WORLD.regionLabels.map(([k, l]) => `<button data-region="${k}" class="${region === k ? "on" : ""}" aria-pressed="${region === k}" title="${k === "home" ? `home (${WORLD.myNat}): clubs and free agents in your country` : k === "all" ? "every region" : `players at clubs in ${l} (free agents: by nationality)`} (key h cycles the regions)"><u>${k === "home" ? "h" : ""}</u>${k === "home" ? `ome (${WORLD.myNat})` : l}</button>`).join("")}</span>` : "")
     + TOGGLES.map(t => `<button data-t="${t.key}" class="${toggles[t.key] ? "on" : ""}" aria-pressed="${!!toggles[t.key]}" title="${t.title} (key ${t.hint})">${t.label}</button>`).join("")
     + (SF_ON ? Object.entries(SF_BTN).map(([k, b]) => `<button data-sf="${k}" class="${sfMode.includes(k) ? "on" : ""}" aria-pressed="${sfMode.includes(k)}" title="${esc(b.title)}">${b.label}</button>`).join("") : "")
-    + (HAS_MORE ? `<button data-t="allcols" class="${allCols ? "on" : ""}" aria-pressed="${allCols}" title="show every column: ${PAGE === "squad" ? "Value, Left, the score at each position, %win, GKpts" : "%win, vs Age, Left, the score at each position, GKpts, Pot gap"} (key v)">all columns (<u>v</u>)</button>` : "");
+    + (HAS_MORE ? `<button data-t="allcols" class="${allCols ? "on" : ""}" aria-pressed="${allCols}" title="show every column: ${PAGE === "squad" ? "Value, the score at each position, %win, GKpts" : "%win, vs Age, the score at each position, GKpts, Pot gap"} (key v)">all columns (<u>v</u>)</button>` : "");
   renderPos();
   if (BATCHES.length) {
     const el = document.getElementById("batch");
@@ -728,6 +735,7 @@ function render(again = true) {
     if (c.fmt === "maybe") return r.club === "Free agent" ? `<td class="num t4${at}" title="a free agent: no club to persuade">free</td>`
       : v == null ? `<td class="num dim${at}" title="unknown: no club reputation, or the club's nation is outside the model">–</td>`
       : `<td class="num ${v >= 70 ? "t4" : v >= 30 ? "t2" : "t0"}${at}" title="${esc(c.title)}">${v}%</td>`;
+    if (c.fmt === "foot") return v ? `<td class="${at}" title="${esc(r.ftip || "")}">${esc(v)}</td>` : `<td class="dim${at}" title="${esc(r.ftip || "")}">–</td>`;
     if (v == null) return `<td class="${c.num ? "num " : ""}dim${at}">–</td>`;
     if (c.fmt === "money") return `<td class="num${at}">${FMT.wage(v)}</td>`;
     if (c.fmt === "range") return `<td class="num${at}">${r.valueLo === v ? FMT.value(v) : FMT.value(r.valueLo) + "–" + FMT.value(v)}</td>`;
@@ -1310,6 +1318,7 @@ function playerCard(r, i) {
   (r.warn || []).forEach(([t, tip]) => tags.push(`<span class="xtag ${t === "injury-prone" ? "red" : "yellow"}" title="${esc(tip)}">${t === "injury-prone" ? "⚠ " : ""}${esc(t)}</span>`));
   if (r.loan) tags.push(`<span class="xtag ${r.loan === "out" ? "orange" : "accent"}" title="${r.loanFrom ? "on loan from " + esc(r.loanFrom) : r.at ? "on loan at " + esc(r.at) : ""}">${loanLabel(r)}${r.at ? " · " + esc(r.at) : ""}</span>`);
   if (r.team) tags.push(`<span class="xtag green">${esc(r.team)}</span>`);
+  if (r.fcode) tags.push(`<span class="xtag" title="${esc(r.ftip || "")}">${esc(r.fcode)} foot</span>`);
   if (r.cdays != null && r.cdays <= 183) tags.push(`<span class="xtag red" title="contract ends ${esc(r.cend || "")}">expiring · ${leftTxt(r.cdays)}</span>`);
   const rel = (r.minutes || 0) >= 450;
   return `<article class="pcard ${r.loan === "out" ? "out" : ""} ${i === cur.r ? "cur" : ""}" data-i="${i}">
@@ -1523,7 +1532,7 @@ document.addEventListener("click", e => {
   else if (b && b.id === "xifund") { setFund(!xiFund); renderTiles(); }
   else if (b) { const k = b.id === "xifree" ? "a" : "e"; xiMode = xiMode === k ? "" : k; renderTiles(); }
 });
-const trnTag = c => c && c.fam ? ` <span class="trn ${c.fam === "competent" ? "fy" : "fo"}" title="${c.fam === "competent" ? "competent here (yellow): scored ×0.97" : "can be trained here (orange, unconvincing): scored ×0.93"}">trainable</span>` : "";
+const trnTag = c => footPill(c) + footNoteTag(c) + (c && c.fam ? ` <span class="trn ${c.fam === "competent" ? "fy" : "fo"}" title="${c.fam === "competent" ? "competent here (yellow): scored ×0.97" : "can be trained here (orange, unconvincing): scored ×0.93"}">trainable</span>` : "");  // (also the preferred foot pill and the foot rule's note)
 const caTag = c => c.ca != null ? ` <span class="sub" title="current / potential ability, FM's 1–200">${c.ca}·${c.pa ?? "?"}</span>` : "";
 const xiWho = p => p ? `${esc(p.name)}<span class="sub"> ${p.age ?? ""}</span>${trnTag(p)}${caTag(p)}` : `<span class="sub">–</span>`;
 const XI_POS = { GK: "goalkeeper", CB: "centre-back", FB: "full-back", WB: "wing-back", DM: "defensive midfielder", CM: "central midfielder",
@@ -1567,7 +1576,7 @@ function slotCard(s) {
   const cover = b ? `<div class="cover" title="${esc("Cover: " + tip(b))}"><span class="cn">Cover <b>${esc(surname(b.name))}</b></span>${ends(b)}<span class="gap" title="the cover is ${Math.abs(g).toFixed(1)} ${g >= 0 ? "behind" : "ahead of"} the starter">${Math.abs(g) < 0.05 ? "0.0" : (g > 0 ? "−" : "+") + Math.abs(g).toFixed(1)}</span></div>`
     : `<div class="cover"><span class="cn">No cover</span><span class="gap">–</span></div>`;
   return `<div class="xislot ${thin ? "thin" : ""}"><div class="top">${scoreBadge(p.score, "sm")}<div class="nm"><b title="${esc(tip(p))}"><span class="fn">${esc(p.name)}</span><span class="sn">${esc(surname(p.name))}</span></b>
-    <span class="role" title="${esc(s.roles.join(" / "))}">${esc(s.slot)} · ${p.age ?? ""}${p.cdays != null && p.cdays <= 183 ? " · ends " + endMon(p.cend) : ""}</span></div></div>${p.ca != null ? caBar(p.ca, p.pa ?? p.ca) : ""}${cover}</div>`;
+    <span class="role" title="${esc(s.roles.join(" / "))}">${esc(s.slot)} · ${p.age ?? ""}${p.cdays != null && p.cdays <= 183 ? " · ends " + endMon(p.cend) : ""}${footPill(p)}${footNoteTag(p)}</span></div></div>${p.ca != null ? caBar(p.ca, p.pa ?? p.ca) : ""}${cover}</div>`;
 }
 function planSide(f) {
   const di = DATA.find(t => t.kind === "decision"), slots = f.slots;
@@ -1634,7 +1643,7 @@ const wkFact = c => {
   return fact("Cost/w", wk ? (isEst ? "~" : "") + FMT.money(wk) : "–", wk && isEst ? "" : "dim", `${c.wage != null ? "current wage " + FMT.money(c.wage) : "no wage on record"}${c.est != null ? "; estimate " + FMT.money(c.est) + " (what a club of your reputation might pay him, not FM's number)" : ""}; counts as the larger`);
 };
 const contractFact = c => fact("Ends", `${cShort(c.cend)}${c.pre ? ` <span class="pre" title="contract ends within 6 months: he can sign a pre-contract with you, no fee">pre</span>` : ""}`, c.cdays != null && c.cdays <= 183 ? "t2" : "", c.cend ? "contract ends " + c.cend : "");
-const candTags = c => [...(c.warn || []).map(([t, tip]) => `<span class="xtag orange" title="${esc(tip)}">⚠ ${esc(t)}</span>`),
+const candTags = c => [...(c.fcode ? [`<span class="xtag" title="${esc(c.ftip || "")}">${esc(c.fcode)} foot</span>`] : []), ...(c.footNote ? [`<span class="xtag orange" title="${esc(c.footNote)}">foot ${esc(c.footNote.split(":")[0])}</span>`] : []), ...(c.warn || []).map(([t, tip]) => `<span class="xtag orange" title="${esc(tip)}">⚠ ${esc(t)}</span>`),
   c.fam ? `<span class="xtag ${c.fam === "competent" ? "yellow" : "orange"}" title="${c.fam === "competent" ? "competent here: scored ×0.97" : "can be trained here (unconvincing): scored ×0.93"}">trainable</span>` : "",
   ...(c.also && c.also.length ? [`<span class="xtag" title="he also beats the weakest starter of ${esc(c.also.join(" and "))}; listed here where his gain is highest">also ${esc(c.also.join(", "))}</span>`] : [])].join("");
 function candCard(c, f) {
@@ -1686,6 +1695,8 @@ function youthTile(f) {
     if (c.loan) tags.push(`<span class="xtag orange">${esc(c.where)}</span>`); else if (c.where !== "first team") tags.push(`<span class="xtag green">${esc(c.where)}</span>`);
     if (c.slot && !c.playable) tags.push(`<span class="xtag red" title="FM rates him awkward or worse (under 5) in every position of this slot">can't play the slot yet</span>`);
     if (c.fam) tags.push(`<span class="xtag ${c.fam === "competent" ? "yellow" : "orange"}" title="${c.fam === "competent" ? "competent here: scored ×0.97" : "can be trained here (unconvincing): scored ×0.93"}">trainable</span>`);
+    if (c.fcode) tags.push(`<span class="xtag" title="${esc(c.ftip || "")}">${esc(c.fcode)} foot</span>`);
+    if (c.footNote) tags.push(`<span class="xtag orange" title="${esc(c.footNote)}">foot ${esc(c.footNote.split(":")[0])}</span>`);
     if (c.backup) tags.push(`<span class="xtag accent" title="he's the cover for that slot in the best XI (the second XI)">cover at ${esc(c.backup)}</span>`);
     if (c.by) tags.push(`<span class="xtag ${c.verdict === "likely" ? "green" : ""}" title="the season his median (likely) or 90th percentile (develop) reaches the starter's projected CA">by ${esc(c.by)}</span>`);
     const p = c.proj || {}, pc = (m) => p[m] ? fact(`CA +${m}m`, p[m][1], "", `10th percentile ${p[m][0]}, 90th percentile ${p[m][2]}`) : fact(`CA +${m}m`, "–", "dim");

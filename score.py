@@ -291,6 +291,8 @@ def player_row(name, p, w):
         "name": name,
         **{k: v for k, v in latest.items() if k not in ("date", "leftFoot", "attrs")},  # rating: latest observation only
         "left": None if known["leftFoot"] is None else "yes" if known["leftFoot"] in LEFT_FOOTED else "no",
+        "fcode": "L" if known["leftFoot"] in ("Strong", "Very Strong") else None,  # no right foot in the screenshots: a strong left foot only (squad_world_info overrides it from the save)
+        "ftip": "right foot not imported yet" + (f" (left foot {known['leftFoot']})" if known["leftFoot"] else ""),
         "loan": known["loan"], "wage": known["wage"], "valueLo": known["value"][0], "value": known["value"][1],  # value sorts on the top of FM's range
         "history": history,
     }
@@ -425,7 +427,7 @@ def player_cols(w, with_club, with_rating=None, with_ability=False):
            {"key": "ca", "label": "CA", "num": True, "title": "current ability, FM's 1–200 (the true number; FM shows stars)"},
            {"key": "pa", "label": "PA", "num": True, "title": "potential ability, FM's 1–200"}] if with_ability else []),
         *([] if with_club else [wage]),
-        {"key": "left", "label": "Left", "fmt": "yesno", "title": "left-footed: Fairly Strong or better with the left foot"},
+        {"key": "fcode", "label": "Foot", "fmt": "foot", "title": "preferred foot: L / R, or L/R when both are Strong (15+); hover for both feet. Before the right foot is imported only a strong left foot shows. (The filter left=yes still means Fairly Strong or better with the left foot.)"},
         *({"key": p, "label": p, "num": True, "fmt": "f1", "title": POS_TITLES.get(p, "")} for p in ["GK", *w["outfield"]]),  # curve scores: computed, not shown
         *([{"key": "win", "label": "%win", "num": True, "fmt": "win",
                                                   "title": "how much a whole team of this player would change win rate, in points; 0 = average"}] if w.get("win") else []),
@@ -455,7 +457,7 @@ def squad_cols(w):
                    "title": "the best position's score (keepers: the goalkeeper score), on FM's 1-20 scale; the default sort"}
     by["status"] = {"key": "status", "sortKey": "statusRank", "label": "Status", "title": "his squad status in the save: star, important, regular, squad, backup, prospect, surplus"}
     by["value"] = {"key": "value", "label": "Value", "num": True, "fmt": "range"}
-    main = ["name", "age", "status", "best", "score", "ca", "pa", "minutes", "rating", "contract", "wage", "vsAge"]
+    main = ["name", "age", "status", "best", "fcode", "score", "ca", "pa", "minutes", "rating", "contract", "wage", "vsAge"]
     more = [k for k in by if k not in main]
     return [by[k] for k in main] + [{**by[k], "more": True} for k in more]
 
@@ -864,7 +866,8 @@ def world_page(save_dir, w, managed, xi=None):
             r.get("positions") or None, (r.get("loan_from") or 1) if r.get("loan") else None,  # on loan: from this club (1: not known)
            days_left(r, game), int(r["ca"]) if r.get("ca") else None, int(r["pa"]) if r.get("pa") else None,
             int(parent_view(r)["club_rep"]) if parent_view(r).get("club_rep") else None,  # contract: days from the game date; then the player's club's reputation (his parent club's on loan)
-            *grow_pers(r)]  # last two: professionalism, ambition (only where the growth model uses them)
+            *grow_pers(r),  # professionalism, ambition (only where the growth model uses them)
+            int(r["right_foot"]) if r.get("right_foot") else None]  # last: the right foot (1-20; `foot` above is the left)
            for r, s in zip(rows, strings) if r["club"] != managed and r.get("loan_from") != managed and keep(r)]  # your own players, and those you've loaned out: the squad page
     data = {"world": True, "total": len(rows), "bar": bar,"date": files[-1].name[:10], "attrs": attrs, "clubs": list(clubs), "divs": list(divs), "rows": out,
             "cap": PERSUADE_CAP * my_rep if my_rep else None, "bars": bars, "myRep": my_rep, "myDiv": my_div, "myNat": my_div[:3] or "ENG", "managed": managed,
@@ -885,7 +888,7 @@ def world_page(save_dir, w, managed, xi=None):
     # Default view for people: the rest ("more": Left, the score at each position, %win, GKpts, vs Age, Pot gap, Nat, and Maybe where the model isn't
     # fitted) shows with the page's "all columns" (v)
     for c in cols:
-        if c.get("fmt") in ("f1", "win") or c["key"] in ("left", "pts", "potGap", "proj", "nat", "vsAge"):
+        if c.get("fmt") in ("f1", "win") or c["key"] in ("pts", "potGap", "proj", "nat", "vsAge"):
             c["more"] = True
     at = next(i for i, c in enumerate(cols) if c["key"] == "best") + 1
     extra = [{"key": "score", "label": "Score", "num": True, "fmt": "score", "title": "the best position's score, on FM's 1–20 scale"}]
@@ -992,6 +995,77 @@ def warnings(r):
     if r.get("consistency") and int(r["consistency"]) <= INCONSISTENT:
         out.append(["inconsistent", f"consistency {r['consistency']} of 20 (hidden; low = performances vary)"])
     return out
+
+
+# --- Preferred foot (squad / players / signings pills) and the foot rule on a slot's score ---
+FOOT_EITHER = 15  # both feet at least this (FM's "Strong"): "either" (L/R)
+FOOT_DEF_FINE = 15  # CB / FB / WB slot: the foot of that side at least this: no change
+FOOT_DEF_OK_AT = 11  # ... this up to FOOT_DEF_FINE - 1: FOOT_DEF_OK; below it: FOOT_DEF_WEAK
+FOOT_DEF_OK, FOOT_DEF_WEAK = -0.1, -0.3  # score points off a defender's slot score for a mid / weak foot on the slot's side (a centre-back on the left wants a left foot)
+FOOT_WIDE, FOOT_WIDE_AT = -0.1, 10  # wide attacker / midfielder: his preferred foot (by role) this weak or weaker: this off. Roles decide the foot, so the rule is small
+FOOT_SIDE_FM = {"dl": "L", "wbl": "L", "aml": "L", "ml": "L", "dr": "R", "wbr": "R", "amr": "R", "mr": "R"}  # an FM position's side; the rest (dc, dm, mc, amc, stc, sw, gk) is central
+FOOT_DEF_POS = {"CB", "FB", "WB"}  # weights positions whose slot wants the foot of its side
+FOOT_SAME_ROLES = {"Winger", "Wide Midfielder"}  # in-possession roles that want the same-side foot (a right winger: right foot, to cross)
+FOOT_OPP_ROLES = {"Inside Winger", "Inside Forward", "Wide Playmaker"}  # ... and the opposite foot (cuts inside to shoot or pass); other roles: no foot rule
+
+
+def foot_pref(left, right):
+    """(code, tooltip) for the foot pills: code L / R / L/R (either: both feet FOOT_EITHER+) or None. With no right foot (a world file from before
+    it was imported) a left foot of 15+ shows L, else no code; the tooltip says what's missing."""
+    l = int(left) if left not in (None, "") else None
+    r = int(right) if right not in (None, "") else None
+    if l is None:
+        return None, "foot not known"
+    if r is None:
+        return ("L" if l >= FOOT_EITHER else None), f"left foot {foot_word(l)}; right foot not imported yet"
+    code = "L/R" if l >= FOOT_EITHER and r >= FOOT_EITHER else "L" if l > r else "R" if r > l else "L/R"
+    return code, f"left foot {foot_word(l)} ({l}), right foot {foot_word(r)} ({r})"
+
+
+def slot_foot(slot):
+    """(kind, hand) the foot rule applies to this slot: ("def", "L"/"R") for a CB / FB / WB slot with a side, ("wide", hand) for a wide attacker /
+    midfielder slot whose first role has a foot (FOOT_SAME_ROLES: its own side, FOOT_OPP_ROLES: the other), else None (central slots, goalkeepers).
+    The side: its FM positions' (FOOT_SIDE_FM), else "(L)" / "(R)" in its label."""
+    if slot.get("score") == "GK":
+        return None
+    sides = {FOOT_SIDE_FM[p] for p in slot.get("fm", []) if p in FOOT_SIDE_FM}
+    if not sides:
+        m = re.search(r"\((L|R)\)\s*$", slot.get("slot", ""))
+        sides = {m.group(1)} if m else set()
+    if len(sides) != 1:
+        return None
+    side = next(iter(sides))
+    if slot["score"] in FOOT_DEF_POS:
+        return ("def", side)
+    role = (slot.get("roles") or [""])[0]
+    if role in FOOT_SAME_ROLES:
+        return ("wide", side)
+    if role in FOOT_OPP_ROLES:
+        return ("wide", "R" if side == "L" else "L")
+    return None
+
+
+def foot_adj(r, slot):
+    """(score change, note) the foot rule gives world row r at a slot (slot["fneed"] = slot_foot): (0.0, None) when it doesn't bite or he has
+    no foot data. The note reads like "-0.3: weak left foot at WCB (L)"."""
+    need = slot.get("fneed")
+    if not need:
+        return 0.0, None
+    kind, hand = need
+    raw = r.get("foot") if hand == "L" else r.get("right_foot")
+    if not raw:
+        return 0.0, None
+    v = int(raw)
+    d = (0.0 if v >= FOOT_DEF_FINE else FOOT_DEF_OK if v >= FOOT_DEF_OK_AT else FOOT_DEF_WEAK) if kind == "def" else (FOOT_WIDE if v <= FOOT_WIDE_AT else 0.0)
+    if not d:
+        return 0.0, None
+    return d, f"{d:+.1f}: {foot_word(v).lower()} {'left' if hand == 'L' else 'right'} foot at {slot['slot']}"
+
+
+def foot_fields(r):
+    """The pill's keys for a world row: fcode (L / R / L/R / None) and ftip (hover text)."""
+    code, tip = foot_pref(r.get("foot"), r.get("right_foot"))
+    return {"fcode": code, "ftip": tip}
 
 
 # A slot takes players by their familiarity (BANDS) with its FM positions (and FM_NEIGH's, one band lower): accomplished or natural
@@ -1497,6 +1571,9 @@ def youth_tile(rows, mine, slots, sc, pick, xi, managed, score, trainable=lambda
             mine_score = score(r, slots[i]) if playable else score(r, slots[i], check=False)
             st = xi[i]["player"]
             row["fam"] = trainable(r, slots[i]) if playable else None  # "competent" / "unconvincing": tagged trainable
+            row.update(foot_fields(r))
+            if note := foot_adj(r, slots[i])[1]:
+                row["footNote"] = note
             row.update(slot=slots[i]["slot"], playable=bool(playable), score=mine_score, starter={"name": st["name"], "score": st["score"], "ca": ca(starter)} if st else None,
                        gap=st["score"] - mine_score if st else None)
             sp = {m: project_ca(grow_input(starter, gm), gm, m) for m in (12, 24)} if gm and starter else {}
@@ -1680,7 +1757,7 @@ def xi_page(save_dir, w, cfg, managed, core=False):
             raise SystemExit(f"save.toml's xi: {s['slot']} has {bad}: FM positions are {', '.join(FM_POSITIONS)}")
         wt = role_weights(w, s["score"], s.get("roles", []))  # the position's weights, plus each role's key attributes
         slots.append({**s, "wl": list(wt.items()), "tot": sum(wt.values()), "keeper": s["score"] == "GK",
-                      "fmi": [FM_POSITIONS.index(p) for p in s.get("fm", [])], "zone": zone(tuple(s.get("fm", [])))})
+                      "fmi": [FM_POSITIONS.index(p) for p in s.get("fm", [])], "zone": zone(tuple(s.get("fm", []))), "fneed": slot_foot(s)})
 
     allk = sorted({a for sl in slots for a, _ in sl["wl"]})
     getall = itemgetter(*allk) if len(allk) > 1 else (lambda r: (r[allk[0]],))
@@ -1720,7 +1797,7 @@ def xi_page(save_dir, w, cfg, managed, core=False):
             if not v:
                 return None
             total += int(v) * x
-        return total / slot["tot"] * f
+        return total / slot["tot"] * f + foot_adj(r, slot)[0]  # the foot rule (FOOT_*): a weak foot for the slot's side costs a little
 
     def trainable(r, slot):  # "competent" / "unconvincing" when he'd play the slot below accomplished (tagged on the page), else None
         b = band(r, slot)
@@ -1731,6 +1808,9 @@ def xi_page(save_dir, w, cfg, managed, core=False):
                "ca": int(r["ca"]) if r.get("ca") else None, "pa": int(r["pa"]) if r.get("pa") else None}
         if slot is not None and (t := trainable(r, slot)):
             out["fam"] = t
+        out.update(foot_fields(r))
+        if slot is not None and (n := foot_adj(r, slot)[1]):
+            out["footNote"] = n
         return out
 
     def xi_player(r, s, slot):  # a starter or cover: the player plus contract end, minutes and rating this season
@@ -1843,7 +1923,7 @@ def xi_page(save_dir, w, cfg, managed, core=False):
                 s = 0
                 for v, x in zip(vals, slot["ws"]):  # a plain running sum, not sum(): the same floats as before
                     s += v * x
-                s = s / slot["tot"] * f
+                s = s / slot["tot"] * f + foot_adj(r, slot)[0]
                 if weakest is None or s >= weakest + XI_MIN_GAIN:
                     p = persuadable(r, my_rep, home, parents)
                     cost = signing_cost(value, wage, est, pre, not r["club"])
@@ -1934,7 +2014,7 @@ def xi_page(save_dir, w, cfg, managed, core=False):
                     t = 0
                     for v, x in zip(vals, slot["ws"]):
                         t += v * x
-                    t = t / slot["tot"] * f
+                    t = t / slot["tot"] * f + foot_adj(r, slot)[0]
                     if best is None or t > best[0]:
                         best = (t, label, slot)
             if best:
@@ -4426,6 +4506,7 @@ def squad_world_info(save_dir, managed, rows):
         r["status"] = STATUS_LABELS.get(x.get("status"))
         r["statusRank"] = STATUS_ORDER.index(r["status"]) if r["status"] else None
         r["warn"] = warnings(x)  # hidden-attribute flags (injury-prone / inconsistent), shown by the name
+        r.update(foot_fields(x))  # preferred foot pill (fcode, ftip)
         r["uid"] = int(x["uid"])  # the history overlay's shard and season stats are keyed by it
         r["_grow"] = (x.get("professionalism"), x.get("ambition"))  # for squad_projections (taken off again there)
         # team_slot: his registered team in the club's team list (0 first team); out on loan: the borrower's team, so -1 (not the club's own)
@@ -5905,12 +5986,13 @@ BOARD_JOBS = {"chairperson", "director"}  # the board: not in FM's staff screens
 WORLD_META = ["uid", "name", "age", "club", "div", "nat", "rep", "foot", "wage", "value", "keeper", "minutes", "rating",
               "club_rep", "status", "loan", "positions", "loan_from",
               "contract_end", "ca", "pa", "pa_range", "consistency", "important_matches", "injury_proneness", "professionalism",
-              "ambition", "team_slot"]  # then attributes (older files end at rating, loan, positions or loan_from)
+              "ambition", "team_slot", "right_foot"]  # then attributes (older files end at rating, loan, positions or loan_from)
 # contract_end: YYYY-MM-DD or empty. ca / pa: FM's current and potential ability, 1–200 (true values; FM shows stars). pa_range: fmsave's
 # `ability_potential_range_code` for a potential FM stores as a range (empty in every player of the one save checked: pa is then the number).
 # consistency, important_matches, injury_proneness: FM's hidden attributes, 1–20; professionalism, ambition: personality, 1–20.
 # team_slot (from 2030-11-28): the player's registered team's place in his club's team list, 0 for the first team (fmsave's `team_slot`,
 # unconfirmed; which side each other slot is isn't stored, so save.toml's `team_names` names them). Empty when unresolved. On loan: the lending side's team isn't kept.
+# right_foot: fmsave's `right_foot`, 1-20 like `foot` (the left foot); files from before it was imported lack it, and the foot pills then show only a strong left foot.
 FM_POSITIONS = ["gk", "sw", "dl", "dc", "dr", "dm", "ml", "mc", "mr", "aml", "amc", "amr", "stc", "wbl", "wbr"]  # world's positions: FM's 1–20 ratings, one letter each (template.html POS_CODES)
 
 
@@ -6357,6 +6439,7 @@ def import_save(save, config, save_file=None, match=True, finance=True):
                      p["contract_end"], p["ability_current"], p["ability_potential"],
                      p["ability_potential_range_code"], p["attributes_consistency"], p["attributes_important_matches"],
                      p["attributes_injury_proneness"], p["personality_professionalism"], p["personality_ambition"], p.get("team_slot", ""),  # an older fmsave has no team_slot
+                     p.get("right_foot", ""),
                      *(p[f"attributes_{k}"] for k in attrs)])
     (save_dir / "world").mkdir(exist_ok=True)
     out = save_dir / "world" / f"{date}.csv.gz"
