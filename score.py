@@ -1941,7 +1941,7 @@ def xi_page(save_dir, w, cfg, managed, core=False):
                 pr = {m: project_ca(grow_input(r, gm), gm, m) for m in (12, 24)}
                 pr = pr if all(pr.values()) else None
                 young.append((int(r["pa"]), int(r["ca"] or 0), r, value, wage, pre, est, best, pr))
-    young.sort(key=lambda y: (-(y[8][24][1] if y[8] else y[1]), -(y[8][24][2] if y[8] else y[1]), -y[0], -y[1]))  # the median CA in 24 months, then the 90th percentile, then PA
+    young.sort(key=lambda y: (-y[0], -(y[8][24][1] if y[8] else y[1]), -y[1]))  # PA, then the median CA in 24 months, then CA
     rows_ = []
     for pa, ca, r, value, wage, pre, est, (t, label, slot), pr in young[:YOUNG_LIST]:
         p = persuadable(r, my_rep, home, parents)
@@ -1949,9 +1949,9 @@ def xi_page(save_dir, w, cfg, managed, core=False):
                       "value": value, "pre": pre, "pers": None if p is None else round(p * 100), "warn": warnings(r),
                       "cost": signing_cost(value, wage, est, pre, not r["club"])})
     out.insert(2, {"young": True, "pos": "Young talents", "n": len(young), "rows": rows_,
-                   "sub": f"{YOUNG_AGE} or younger, PA at least {bar or 0} (the XI's median CA), within the budget; ranked on the median CA projected 24 months ahead "
+                   "sub": f"{YOUNG_AGE} or younger, PA at least {bar or 0} (the XI's median CA), within the budget; ranked on PA, highest first "
                           f"(Proj +24m: the median, then the 90th percentile on hover; an extrapolation from {gm['n']:,} one-year changes in this save)" if not gm.get("fallback") else
-                          f"{YOUNG_AGE} or younger, PA at least {bar or 0} (the XI's median CA), within the budget; ranked on the median CA projected 24 months ahead (from a rough built-in table)"})
+                          f"{YOUNG_AGE} or younger, PA at least {bar or 0} (the XI's median CA), within the budget; ranked on PA, highest first (from a rough built-in table)"})
     return out
 
 

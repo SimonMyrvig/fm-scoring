@@ -229,11 +229,27 @@ __THEME__
   .ycards { grid-column: 1 / -1; }
   .tiles .more { margin-top: 12px; }
   .cands .head2 { display: flex; align-items: baseline; gap: 6px 10px; flex-wrap: wrap; margin-bottom: 10px; }
-  .cands .cgrid { grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }
+  /* compact candidate cards (signings + young talents): 5 in one row from 1101 px up; a 2-column mini stat grid, 12px text */
+  .cands .cgrid { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+  .cands .pcard { padding: 10px 11px; gap: 2px 8px; }
+  .cands .pcard .sbadge { width: 34px; height: 34px; font-size: 14px; border-radius: 9px; }
+  .cands .pcard .main { gap: 1px; }
+  .cands .pcard .nm { gap: 6px; } .cands .pcard .nm .n { font-size: 14px; } .cands .pcard .nm .age, .cands .pcard .meta { font-size: 12px; }
+  .cands .pcard .nm .xpos { flex: none; }
+  .cands .pcard .side { min-width: 0; } .cands .pcard .side b { font-size: 15px; } .cands .pcard .side small { font-size: 12px; }
+  .cands .pcard .bar { grid-column: 1 / -1; margin: 2px 0 0; } .cands .pcard .cabar { gap: 6px; } .cands .pcard .cabar .num { min-width: 0; }
+  .cands .pcard .facts { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1px 8px; margin-top: 4px; padding-top: 5px; }
+  .cands .pcard .facts div { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
+  .cands .pcard .facts small { display: inline; font-size: 12px; } .cands .pcard .facts span { min-width: 0; overflow: hidden; text-overflow: ellipsis; } .cands .pcard .facts span { font-size: 12px; }
+  .cands .pcard .tags { gap: 4px; margin-top: 4px; } .cands .pcard .xtag { padding: 0 6px; line-height: 18px; }
+  .cands .pcard .sub { font-size: 12px; }
+  .cands .pcard .tags .xtag, .cands .pcard .tags { min-width: 0; } .cands .pcard .tags .xtag { overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  .cands .pcard .salesln { grid-column: 1 / -1; font-size: 12px; line-height: 1.3; }
+  .cands .pcard:hover { transform: none; }
   .cands .pcard .side b.up { color: var(--green); }
   .cands .bybudget { margin-top: 12px; }
   @media (max-width: 1180px) { .plancols { grid-template-columns: minmax(0, 1fr); } .planside { display: grid; grid-template-columns: 1fr 1fr; } .brief ol { grid-template-columns: 1fr; } }
-  @media (max-width: 1100px) { .cgrid { grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); } }
+  @media (max-width: 1100px) { .cgrid { grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); } .cands .cgrid { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); } }
   @media (max-width: 700px) {
     .cgrid, .cands .cgrid { grid-template-columns: minmax(0, 1fr); gap: 10px; } .pcard { padding: 12px 14px; gap: 4px 12px; }
     .cardbar .hint { display: none; }
@@ -1615,21 +1631,21 @@ const fact = (label, val, cls = "", tip = "") => `<div${tip ? ` title="${esc(tip
 const feeFact = c => c.pre || c.club === "Free agent" ? fact("Fee", "no fee", "dim", c.pre ? "pre-contract: no fee" : "free agent: no fee") : fact("Fee", FMT.money(c.value), "", "transfer fee: the value");
 const wkFact = c => {
   const wk = Math.max(c.wage || 0, c.est || 0), isEst = c.est != null && c.est > (c.wage || 0);
-  return fact("Cost/wk", wk ? (isEst ? "~" : "") + FMT.money(wk) : "–", wk && isEst ? "" : "dim", `${c.wage != null ? "current wage " + FMT.money(c.wage) : "no wage on record"}${c.est != null ? "; estimate " + FMT.money(c.est) + " (what a club of your reputation might pay him, not FM's number)" : ""}; counts as the larger`);
+  return fact("Cost/w", wk ? (isEst ? "~" : "") + FMT.money(wk) : "–", wk && isEst ? "" : "dim", `${c.wage != null ? "current wage " + FMT.money(c.wage) : "no wage on record"}${c.est != null ? "; estimate " + FMT.money(c.est) + " (what a club of your reputation might pay him, not FM's number)" : ""}; counts as the larger`);
 };
-const contractFact = c => fact("Contract", `${cShort(c.cend)}${c.pre ? ` <span class="pre" title="contract ends within 6 months: he can sign a pre-contract with you, no fee">pre</span>` : ""}`, c.cdays != null && c.cdays <= 183 ? "t2" : "", c.cend ? "contract ends " + c.cend : "");
+const contractFact = c => fact("Ends", `${cShort(c.cend)}${c.pre ? ` <span class="pre" title="contract ends within 6 months: he can sign a pre-contract with you, no fee">pre</span>` : ""}`, c.cdays != null && c.cdays <= 183 ? "t2" : "", c.cend ? "contract ends " + c.cend : "");
 const candTags = c => [...(c.warn || []).map(([t, tip]) => `<span class="xtag orange" title="${esc(tip)}">⚠ ${esc(t)}</span>`),
   c.fam ? `<span class="xtag ${c.fam === "competent" ? "yellow" : "orange"}" title="${c.fam === "competent" ? "competent here: scored ×0.97" : "can be trained here (unconvincing): scored ×0.93"}">trainable</span>` : "",
   ...(c.also && c.also.length ? [`<span class="xtag" title="he also beats the weakest starter of ${esc(c.also.join(" and "))}; listed here where his gain is highest">also ${esc(c.also.join(", "))}</span>`] : [])].join("");
 function candCard(c, f) {
   const [mt, mc, mtip] = maybeOf(c);
   return `<article class="pcard">${scoreBadge(c.score)}
-    <div class="main"><div class="nm"><span class="n" title="${esc(c.name)}">${esc(c.name)}</span><span class="age">${c.age ?? ""}</span>${c.nat ? `<span class="xpos" title="nationality">${esc(c.nat)}</span>` : ""}</div>
-      <div class="meta" title="${esc(c.club)}${c.div ? " · " + esc(c.div) : ""}">${esc(c.club)}${c.div ? ` · ${esc(c.div)}` : ""}</div></div>
+    <div class="main"><div class="nm"><span class="n" title="${esc(c.name)}">${esc(c.name)}</span></div>
+      <div class="meta" title="${esc(c.name)}, age ${c.age ?? "?"}${c.nat ? ", " + esc(c.nat) : ""} · ${esc(c.club)}${c.div ? " · " + esc(c.div) : ""}">${c.age ?? ""}${c.nat ? ` · ${esc(c.nat)}` : ""} · ${esc(c.club)}${c.div ? ` · ${esc(c.div)}` : ""}</div></div>
     <div class="side" title="score ${c.score.toFixed(1)} (position score plus the slot's role attributes) against your weakest starter ${f.weakest != null ? f.weakest.toFixed(1) : "–"}"><b class="up" data-sort="${c.gain}">+${c.gain.toFixed(1)}</b><small>gain</small></div>
     ${c.ca != null ? `<div class="bar">${caBar(c.ca, c.pa ?? c.ca)}</div>` : ""}
     <div class="facts">${feeFact(c)}${wkFact(c)}${fact("2y cost", FMT.money(c.cost), "", "fee (none for free agents and pre-contracts) plus two years of the wage he'd ask")}${fact("Gain/M", c.vfm.toFixed(2), xiVfm ? "t4" : "", "gain per 1M of two-year cost (cost floor 50K); w ranks by it")}${contractFact(c)}${hasMaybe(f._all) ? fact("Maybe", mt, mc, mtip) : ""}</div>
-    <div class="tags">${candTags(c)}</div>${salesLine(c) ? `<div style="grid-column:1/-1">${salesLine(c)}</div>` : ""}</article>`;
+    <div class="tags">${candTags(c)}</div>${salesLine(c) ? `<div class="salesln">${salesLine(c)}</div>` : ""}</article>`;
 }
 function xiCandsTile(f0) {
   const f = xiFund ? { ...f0, ...f0.fund } : f0;  // the funded view's lists replace the plain ones
@@ -1720,12 +1736,12 @@ function youngTile(f) {
   const card = c => {
     const [mt, mc, mtip] = maybeOf(c), p = c.proj;
     return `<article class="pcard">${scoreBadge(c.score)}
-      <div class="main"><div class="nm"><span class="n" title="${esc(c.name)}">${esc(c.name)}</span><span class="xpos" title="the slot group he fits best">${esc(c.slot)}</span><span class="age">${c.age ?? ""}</span>${c.nat ? `<span class="xpos" title="nationality">${esc(c.nat)}</span>` : ""}</div>
-        <div class="meta" title="${esc(c.club)}${c.div ? " · " + esc(c.div) : ""}">${esc(c.club)}${c.div ? ` · ${esc(c.div)}` : ""}</div></div>
+      <div class="main"><div class="nm"><span class="n" title="${esc(c.name)}">${esc(c.name)}</span></div>
+        <div class="meta" title="${esc(c.name)}, age ${c.age ?? "?"}${c.nat ? ", " + esc(c.nat) : ""} · ${esc(c.club)}${c.div ? " · " + esc(c.div) : ""}">${c.age ?? ""}${c.nat ? ` · ${esc(c.nat)}` : ""} · ${esc(c.club)}${c.div ? ` · ${esc(c.div)}` : ""}</div></div>
       <div class="side" title="${p ? `in 12 months ${p["12"][1]} (${p["12"][0]}-${p["12"][2]}); in 24 months ${p["24"][1]}, 10th percentile ${p["24"][0]}, 90th ${p["24"][2]}` : "no projection"}"><b>${p ? p["24"][1] : "–"}</b><small>CA +24m</small></div>
       ${c.ca != null ? `<div class="bar">${caBar(c.ca, c.pa ?? c.ca)}</div>` : ""}
       <div class="facts">${contractFact(c)}${fact("Wage", c.wage == null ? "–" : FMT.money(c.wage))}${fact("Ask", c.est == null ? "–" : "~" + FMT.money(c.est), c.est != null && c.est > (c.wage || 0) ? "" : "dim", "what he'd ask a club of your reputation per week (estimate)")}${fact("Value", c.pre ? "no fee" : FMT.money(c.value), c.pre ? "dim" : "", c.pre ? "pre-contract: no fee" : "")}${fact("2y cost", FMT.money(c.cost), "", "fee (none for free agents and pre-contracts) plus two years of the wage he'd ask")}${maybe ? fact("Maybe", mt, mc, mtip) : ""}</div>
-      <div class="tags">${candTags(c)}</div></article>`;
+      <div class="tags"><span class="xtag accent" title="the slot group he fits best">${esc(c.slot)}</span>${candTags(c)}</div></article>`;
   };
   return `<div class="tile xi cands"><div class="ttitle">${esc(f.pos)} <span class="sub">· ${f.n} players, top ${f.rows.length} · ${esc(f.sub)}</span></div>
     ${f.rows.length ? `<div class="cgrid" style="margin-top:12px">${f.rows.map(card).join("")}</div>` : `<div class="dim">no one that young is good enough within the budget</div>`}</div>`;

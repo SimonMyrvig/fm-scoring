@@ -62,7 +62,7 @@
     "plan:By": "The season his median (likely) or 90th-percentile (develop) CA reaches the starter's projected CA",
     "plan:Next 12m": "The CA the growth model expects in 12 months (median; 10th and 90th percentile on hover)",
     "plan:Expected CA": "Median CA 12 months ahead; 10th percentile on hover",
-    "signings:Proj +24m": "Projected CA in 24 months (median, then 90th percentile on hover); the list is ranked on it",
+    "signings:Proj +24m": "Projected CA in 24 months (median, then 90th percentile on hover); the list is ranked on PA, not on this",
     "Fits": "Slot group where he scores best",
     "Mins": "Minutes played this season", "Rating": "Average match rating this season",
     "Risers": "Players whose ability rose most", "Fallers": "Players whose ability fell most",
