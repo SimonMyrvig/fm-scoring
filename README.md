@@ -23,7 +23,7 @@ Works on Mac, Windows and Linux.
 
 **[Download the FM27 training schedules](https://github.com/jamiebolden/fm-scoring/releases/latest/download/fm27-training-schedules.zip)**
 
-Click the link and a zip file downloads. Open it to unzip it, then follow `How to install.txt` inside. You don't need anything else from this page.
+This zip is only published on the original project's releases page (Jamie Bolden's), not on this fork. Click the link and a zip file downloads. Open it to unzip it, then follow `How to install.txt` inside. You don't need anything else from this page.
 
 ---
 
@@ -87,7 +87,7 @@ Copy these lines into the terminal one at a time, pressing Enter after each:
 
 ```
 cd Documents
-git clone https://github.com/jamiebolden/fm-scoring.git
+git clone https://github.com/SimonMyrvig/fm-scoring.git
 cd fm-scoring
 ```
 
@@ -187,18 +187,18 @@ now and then, because a misread number is the most likely mistake.
 
 ### The pages
 
-The menu groups the pages in three areas: Squad (1-2), Market (3-4) and Club (5-8). Press the number keys to move between pages, and **?** on any page for its keyboard shortcuts.
+The menu groups the pages in three areas: Squad (1-2), Market (3-4) and Club (5-8). Press the number keys to move between pages, and **?** on any page for its keyboard shortcuts. Plan, Signings, Tactics and Finance need a save file import; the others also work from screenshots. There is a light and a dark theme; it follows your system setting.
 
-| Key | Page | What's on it |
+| Key | Page | What it answers |
 |---|---|---|
-| 1 | Your squad | Every player at your club, scored for each position, with their CA and PA, and contracts running out |
-| 2 | Plan | Your best team for your tactic and who covers each spot, then your young players' pathway, players out on loan, who is improving and who is declining, and last the players you could sell |
-| 3 | Signings | Players who would improve each spot in your team, and young talents. Press **a** for free agents only, **e** for free agents and players on their last six months of contract, **w** to rank by value for money (gain per 1M of two-year cost: fee plus two years of wages) |
-| 4 | Players | Every player in the game, from your save file (or every other player you've screenshotted). Toggles narrow it to likely signings. At the bottom: minimum attributes to put into FM's player search |
-| 5 | Tactics | How your team is playing, from your save's match data: form over the season, chances created and conceded, home and away, results against the top, middle and bottom of the table, points against expected points, where you rank in the league, and who is over- or under-performing |
-| 6 | Finance | Your club's money from your save: income against spending, balance, wages as a share of income against your league, budgets, sponsorships, and what to watch |
-| 7 | Staff | Every staff member, scored for each job, staff who would beat yours, and minimums for FM's staff search |
-| 8 | Charts | Your squad against a whole league: scores, key attributes and ratings |
+| 1 | Squad | Who is in your squad, how good each player is at each position, and how long their contracts run. A "What to do now" brief at the top lists the few decisions that matter (wages over budget, contracts ending, signings, youth, tactics), each linking to its evidence |
+| 2 | Plan | Who is your best XI for your tactic and who covers each spot; which young players are close to the first team; how loans, risers and fallers are going; who you could sell |
+| 3 | Signings | Who would improve each spot in your XI, within the transfer budget and wage room read from your save's finance data. **f** shows what you could afford if you sold the players on your sell list. **a** free agents only, **e** free agents and last-six-months contracts, **w** value for money. Also young talents and the transfer window |
+| 4 | Players | Every player in the game, with toggles for likely signings, and minimums to put into FM's player search |
+| 5 | Tactics | How your team is playing (chances, form, home and away, points against expected points), your next opponent, the league table with a simulated season projection (title, Europe, relegation odds), and who is over- or under-performing |
+| 6 | Finance | Your club's money against your division: balance, budgets, wages as a share of income, sponsorships, and how much wage you need to cut if you are over budget |
+| 7 | Staff | Every staff member scored for each job, open staff places, staff who would beat yours, and minimums for FM's staff search |
+| 8 | Charts | Your squad against a whole league: role scores, key attributes, ratings |
 
 If you've added screenshots, **Latest** and **Latest staff** links appear at the end of the menu: just the players and staff from your latest screenshots.
 
@@ -238,6 +238,8 @@ The weights are in the `weights` folder. Ask your assistant if you want to chang
 ---
 
 ## Credits
+
+Forked from Jamie Bolden's [fm-scoring](https://github.com/jamiebolden/fm-scoring) (MIT). This fork adds reading the save file, the tactics page with season projection, finance, the staff pages, signings within your real budget, and the decision brief.
 
 Reading the save file (`score.py import`) started from [Max Frericks](https://github.com/MaxFrericks)'s
 [pull request](https://github.com/jamiebolden/fm-scoring/pull/7): thank you, Max. It's built on

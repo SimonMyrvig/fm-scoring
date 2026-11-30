@@ -2210,7 +2210,7 @@ def staff_signings(save_dir, cfg, w, club_staff, managed):
     return out
 
 
-STAFF_TEAM_JOBS = {"assistant manager", "coach", "fitness coach", "goalkeeping coach", "physio"}  # what every non-first team staffs (Kolding IF II and the U19 both have these; the manager is the user's to appoint): a team without one has a vacancy
+STAFF_TEAM_JOBS = {"assistant manager", "coach", "fitness coach", "goalkeeping coach", "physio"}  # what every non-first team staffs (a second team and a youth team both have these; the manager is the user's to appoint): a team without one has a vacancy
 
 
 def staff_limits(cfg, club_staff, roles=None):
