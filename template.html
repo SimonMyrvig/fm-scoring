@@ -775,14 +775,15 @@ function abilSeries(r) {
   return s.length ? s : r.ca != null || r.pa != null ? [[WORLD ? WORLD.date : SITE.gameDate, r.ca ?? null, r.pa ?? null]] : [];
 }
 // A line chart of dates (x) against ability (y): series = [{ name, color, dash, pts: [[date, value]] }]; the end of each line is labelled
-function abilChart(series) {
-  const all = series.flatMap(s => s.pts);
+function abilChart(series, bands = []) {
+  const all = series.flatMap(s => s.pts), bp = bands.flatMap(b => b.pts);  // a band: { color, pts: [[date, low, high]] } (the projection's 10th-90th percentile)
   if (all.length < 2) return "";
-  const W = 640, H = 150, L = 34, R = 56, T = 10, B = 22, ts = all.map(p => Date.parse(p[0])), t0 = Math.min(...ts), t1 = Math.max(...ts);
-  const vs = all.map(p => p[1]), lo = Math.floor((Math.min(...vs) - 4) / 10) * 10, hi = Math.ceil((Math.max(...vs) + 4) / 10) * 10;
+  const W = 640, H = 150, L = 34, R = 56, T = 10, B = 22, ts = [...all, ...bp].map(p => Date.parse(p[0])), t0 = Math.min(...ts), t1 = Math.max(...ts);
+  const vs = [...all.map(p => p[1]), ...bp.flatMap(p => [p[1], p[2]])], lo = Math.floor((Math.min(...vs) - 4) / 10) * 10, hi = Math.ceil((Math.max(...vs) + 4) / 10) * 10;
   const x = d => t1 === t0 ? L : L + (Date.parse(d) - t0) / (t1 - t0) * (W - L - R), y = v => T + (hi - v) / (hi - lo) * (H - T - B);
   const grid = [lo, (lo + hi) / 2, hi].map(v => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)" stroke-width="1"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v}</text>`).join("");
   const labels = [];
+  const shade = bands.map(b => `<polygon points="${[...b.pts.map(p => `${x(p[0]).toFixed(1)},${y(p[2]).toFixed(1)}`), ...b.pts.map(p => `${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).reverse()].join(" ")}" fill="${b.color}" fill-opacity="0.15"><title>${esc(b.title || "")}</title></polygon>`).join("");
   const lines = series.map(s => {
     if (!s.pts.length) return "";
     const pts = s.pts.map(([d, v]) => `${x(d).toFixed(1)},${y(v).toFixed(1)}`).join(" "), end = s.pts[s.pts.length - 1];
@@ -793,8 +794,8 @@ function abilChart(series) {
   labels.sort((a, b) => a.y - b.y);
   labels.forEach((l, i) => { if (i && l.y < labels[i - 1].y + 12) l.y = labels[i - 1].y + 12; });
   const text = labels.map(l => `<text x="${l.x + 7}" y="${l.y + 4}" style="fill:${l.color}">${l.text}</text>`).join("");
-  const dates = `<text x="${L}" y="${H - 4}">${all.map(p => p[0]).sort()[0]}</text><text x="${W - R}" y="${H - 4}" text-anchor="end">${all.map(p => p[0]).sort().pop()}</text>`;
-  return `<svg class="abil" viewBox="0 0 ${W} ${H}" role="img" aria-label="CA and PA over time">${grid}${lines}${text}${dates}</svg>`;
+  const ds = [...all, ...bp].map(p => p[0]).sort(), dates = `<text x="${L}" y="${H - 4}">${ds[0]}</text><text x="${W - R}" y="${H - 4}" text-anchor="end">${ds[ds.length - 1]}</text>`;
+  return `<svg class="abil" viewBox="0 0 ${W} ${H}" role="img" aria-label="CA and PA over time">${grid}${shade}${lines}${text}${dates}</svg>`;
 }
 function abilSection(r) {
   const s = abilSeries(r);
@@ -802,9 +803,14 @@ function abilSection(r) {
   const first = s[0], last = s[s.length - 1], f = v => v ?? "–";
   const from = (i) => first !== last && first[i] != null && last[i] != null && first[i] !== last[i] ? ` <span class="${last[i] > first[i] ? "t4" : "t0"}">(from ${first[i]})</span>` : "";
   const still = s.length > 1 && s.every(x => x[1] === first[1] && x[2] === first[2]);  // neither CA nor PA ever moved: the title says it all, no chart
-  return `<div class="ttitle">Ability <span class="sub">· CA ${f(last[1])}${from(1)} · PA ${f(last[2])}${from(2)}${still ? ` · unchanged since ${first[0]}` : ""}${s.length === 1 ? " · one import so far: the line appears once the save has been imported on another game date" : ""}</span></div>` +
-    (still ? "" : abilChart([{ name: r.name, tag: "CA", color: "var(--cyan)", pts: s.filter(x => x[1] != null).map(x => [x[0], x[1]]) },
-               { name: r.name, tag: "PA", color: "var(--purple)", dash: true, pts: s.filter(x => x[2] != null).map(x => [x[0], x[2]]) }]));
+  // the growth projection (score.py project_ca, squad rows): a dashed CA line 12 and 24 months on with the 10th-90th percentile shaded; players up to 23 and from 29 only
+  const pr = r.proj && last[1] != null && (r.age <= 23 || r.age >= 29) ? r.proj : null;
+  const addM = (d, m) => { const t = new Date(Date.parse(d)); t.setUTCMonth(t.getUTCMonth() + m); return t.toISOString().slice(0, 10); };
+  const projSeries = pr ? [{ name: r.name, tag: "Proj", color: "var(--cyan)", dash: true, pts: [[last[0], last[1]], [addM(last[0], 12), pr["12"][1]], [addM(last[0], 24), pr["24"][1]]] }] : [];
+  const projBand = pr ? [{ color: "var(--cyan)", title: "projected CA, 10th to 90th percentile", pts: [[last[0], last[1], last[1]], [addM(last[0], 12), pr["12"][0], pr["12"][2]], [addM(last[0], 24), pr["24"][0], pr["24"][2]]] }] : [];
+  return `<div class="ttitle">Ability <span class="sub">· CA ${f(last[1])}${from(1)} · PA ${f(last[2])}${from(2)}${still ? ` · unchanged since ${first[0]}` : ""}${pr ? ` · projected CA ${pr["12"][1]} in 12 months (${pr["12"][0]}-${pr["12"][2]}), ${pr["24"][1]} in 24 (${pr["24"][0]}-${pr["24"][2]}): shaded band = 10th-90th percentile` : ""}${s.length === 1 && !pr ? " · one import so far: the line appears once the save has been imported on another game date" : ""}</span></div>` +
+    (still && !pr ? "" : abilChart([{ name: r.name, tag: "CA", color: "var(--cyan)", pts: s.filter(x => x[1] != null).map(x => [x[0], x[1]]) },
+               { name: r.name, tag: "PA", color: "var(--purple)", dash: true, pts: s.filter(x => x[2] != null).map(x => [x[0], x[2]]) }, ...projSeries], projBand));
 }
 
 // Season stats (score.py player_stats): [year, club, apps, rating, *STATSDATA.cols] per season, newest first. null: this save has no match data;
@@ -1076,11 +1082,15 @@ TILE_RENDER.trends = f => {
   return `<div class="tile xi" id="t-trends"><div class="ttitle">${esc(f.pos)} <span class="sub">· ${f.n} players · ${esc(f.sub)}</span></div><table>
     <thead>${head}</thead><tbody>${part("Risers", f.risers, "no one improved yet")}${part("Fallers", f.fallers, "no one fell")}</tbody></table></div>`;
 };
-TILE_RENDER.decline = f => !f.rows.length ? `<div class="tile xi" id="t-decline"><div class="ttitle">${esc(f.pos)} <span class="sub">· 0 · ${esc(f.sub)}</span></div><div class="dim">${esc(f.empty)}</div></div>` : `<div class="tile xi" id="t-decline"><div class="ttitle">${esc(f.pos)} <span class="sub">· ${f.rows.length} · ${esc(f.sub)}</span></div><table>
+const fallsHtml = f => !(f.falls && f.falls.length) ? "" : `<div class="sub">Expected to fall: best-XI starters aged 30+ whose median CA a year ahead (growth model) is below their cover's or the XI's weakest other starter's, before any drop shows</div>
+  <table><thead><tr><th>Player <span class="sub">CA now</span></th><th class="num">Age</th><th>Slot</th><th class="num" title="median CA in 12 months; hover: 10th percentile">Expected CA</th><th>Why</th></tr></thead>
+  <tbody>${f.falls.map(x => `<tr><td>${esc(x.name)} <span class="sub">${x.ca}</span></td><td class="num">${x.age}</td><td>${esc(x.slot)}</td><td class="num t0" title="10th percentile ${x.lo}">${x.exp} <span class="sub">by ${esc(x.date)}</span></td><td class="wrap">${esc(x.why)}</td></tr>`).join("")}</tbody></table>`;
+TILE_RENDER.decline = f => `<div class="tile xi" id="t-decline"><div class="ttitle">${esc(f.pos)} <span class="sub">· ${f.rows.length}${(f.falls || []).length ? ` + ${f.falls.length} expected` : ""} · ${esc(f.sub)}</span></div>` + (!f.rows.length ? `<div class="dim">${esc(f.empty)}</div>` : `<table>
   <thead><tr><th>Player <span class="sub">CA/PA</span></th><th class="num">Age</th><th>Best</th><th class="num" title="CA change ${esc(f.window.label)}">ΔCA</th><th class="num" title="best-score change ${esc(f.window.label)}">Δ score</th>
-    <th class="num">Value</th><th class="num">Contract</th><th>Hint</th></tr></thead>
+    <th class="num" title="the CA the growth model expects in 12 months (median; hover: 10th percentile)">Next 12m</th><th class="num">Value</th><th class="num">Contract</th><th>Hint</th></tr></thead>
   <tbody>${f.rows.map(o => `<tr><td>${trendWho(o)}</td><td class="num">${o.age}</td><td>${esc(o.best ?? "–")}</td>${trendD(o.dca, 0)}${trendD(o.dscore, 1)}
-    <td class="num">${o.value ? FMT.money(o.value) : "–"}</td>${contractCell(o)}<td class="${o.hint === "sell while value holds" ? "t1" : "dim"}">${esc(o.hint || "")}</td></tr>`).join("")}</tbody></table></div>`;
+    <td class="num"${o.exp ? ` title="10th percentile ${o.exp.lo}, 90th percentile ${o.exp.hi}"` : ""}>${o.exp ? o.exp.ca : "–"}</td>
+    <td class="num">${o.value ? FMT.money(o.value) : "–"}</td>${contractCell(o)}<td class="${o.hint === "sell while value holds" ? "t1" : "dim"}">${esc(o.hint || "")}</td></tr>`).join("")}</tbody></table>`) + fallsHtml(f) + `</div>`;
 // Squad page: the decision brief (decision_brief() in score.py): one decision per line, each linking to its evidence
 TILE_RENDER.brief = f => `<details class="tile xi collapse" id="t-brief"${briefOpen ? " open" : ""}><summary><span class="ttitle">${esc(f.pos)}</span> <span class="sub">· ${f.lines.length} ${f.lines.length === 1 ? "thing" : "things"} to look at</span></summary>
   <ol class="brief">${f.lines.map(l => `<li>${esc(l.text)} <a href="${esc(l.to)}" title="the evidence">${esc(l.label)} →</a></li>`).join("")}</ol></details>`;
@@ -1296,23 +1306,30 @@ TILE_RENDER.signsum = f => {
   <div class="sub">Each player is listed once, in the group where his gain is highest${dupes ? ` (${dupes} repeat rows left out of the lists)` : ""}; <i>also</i> names the other groups he'd beat the starter in.${f.fit ? ` Wage <b>estimates</b> (~) are a fit of every wage in the game on ability, reputation and age (n=${f.fit.n.toLocaleString("en-GB")}, R² ${f.fit.r2}; typically off by a factor of ${Math.exp(f.fit.rmse).toFixed(1)}); a signing's wage counts as the larger of his current wage and the estimate.` : ""}${b.month ? ` Budgets are FM's, ${esc(b.month)} (the finance import's last month).` : ""}</div></div>`;
 };
 // The youth pathway: the club's players up to the age limit against the starter of the slot each fits best (youth_tile() in score.py)
-const YOUTH_CLASS = { ready: "t4", close: "t3", develop: "t2", loan: "t1", unlikely: "dim" };
+const YOUTH_CLASS = { ready: "t4", likely: "t3", develop: "t2", loan: "t1", unlikely: "dim" };
+// a projected CA [p10, p50, p90] (project_ca() in score.py): the median, the band on hover
+const projCell = p => p ? `<td class="num" title="10th percentile ${p[0]}, 90th percentile ${p[2]}">${p[1]}</td>` : `<td class="num dim">–</td>`;
 function youthTile(f) {
   const legend = Object.entries(f.why).map(([k, v]) => `<span class="${YOUTH_CLASS[k]}">${k}</span>: ${esc(v)}`).join(" · ");
   const head = `<tr><th>Player <span class="sub">CA/PA</span></th><th class="num">Age</th><th>Where</th><th>Best slot</th><th class="num" title="his score at that slot">Score</th><th title="the starter of that slot; hover for his score">Starter</th>
-      <th class="num" title="starter minus him">Gap</th><th class="num" title="this season">Mins</th><th class="num" title="this season's average rating">Rating</th></tr>`;
+      <th class="num" title="starter minus him">Gap</th>
+      <th class="num" title="his projected CA in 12 months (median; hover: 10th and 90th percentile), from how players of his age and PA - CA gap developed in this save">CA +12m</th>
+      <th class="num" title="his projected CA in 24 months (an extrapolation: two 12-month steps)">CA +24m</th><th class="num" title="the starter's projected CA in 24 months (older players decline)">Starter +24m</th>
+      <th title="the season his median (likely) or 90th percentile (develop) reaches the starter's projected CA">By</th>
+      <th class="num" title="this season (minutes didn't move growth in the data)">Mins</th><th class="num" title="this season's average rating">Rating</th></tr>`;
   const row = c => `<tr><td>${esc(c.name)}${abilTag(c)}${c.backup ? ` <span class="sub" title="he's the cover for that slot on the plan page (the second XI)">cover at ${esc(c.backup)}</span>` : ""}</td><td class="num">${c.age}</td><td class="wrap${c.loan ? " t2" : ""}">${esc(c.where)}</td>
       <td>${c.slot ? esc(c.slot) + (c.playable ? trnTag(c) : ` <span class="t1" title="FM rates him awkward or worse (under 5) in every position of this slot">not yet playable</span>`) : `<span class="dim">–</span>`}</td>
       <td class="num ${c.score != null ? tier(c.score, RANGE.f1) : "dim"}">${c.score != null ? c.score.toFixed(1) : "–"}</td>
       <td${c.starter ? ` title="${esc(c.starter.name)}: score ${c.starter.score.toFixed(1)}"` : ""}>${c.starter ? esc(c.starter.name) : `<span class="dim">–</span>`}</td>
-      <td class="num dim">${c.gap != null ? c.gap.toFixed(1) : "–"}</td><td class="num">${c.mins ?? "–"}</td><td class="num">${c.rating != null ? c.rating.toFixed(2) : "–"}</td></tr>`;
+      <td class="num dim">${c.gap != null ? c.gap.toFixed(1) : "–"}</td>${projCell(c.proj?.["12"])}${projCell(c.proj?.["24"])}<td class="num dim">${c.starter?.proj?.["24"] ?? "–"}</td>
+      <td class="${c.verdict === "likely" ? "t3" : "dim"}">${esc(c.by || "")}</td><td class="num">${c.mins ?? "–"}</td><td class="num">${c.rating != null ? c.rating.toFixed(2) : "–"}</td></tr>`;
   const groups = Object.keys(f.why).map(v => {
     const list = f.rows.filter(c => c.verdict === v), n = f.counts ? f.counts[v] : list.length;
-    return list.length ? `<tr><th class="group ${YOUTH_CLASS[v]}" colspan="9" title="${esc(f.why[v])}">${v} · ${n}${n > list.length ? ` <span class="sub">(best ${list.length} shown)</span>` : ""}</th></tr>${list.map(row).join("")}` : "";
+    return list.length ? `<tr><th class="group ${YOUTH_CLASS[v]}" colspan="13" title="${esc(f.why[v])}">${v} · ${n}${n > list.length ? ` <span class="sub">(best ${list.length} shown)</span>` : ""}</th></tr>${list.map(row).join("")}` : "";
   }).join("");
   return `<div class="tile xi" id="t-youth"><div class="ttitle">${esc(f.pos)} <span class="sub">· ${f.n} players${f.n > f.rows.length ? `, best ${f.rows.length}` : ""} · ${esc(f.sub)}</span></div>
     <details class="legend"><summary class="sub">what the verdicts mean</summary><div class="sub">${legend}</div></details>${f.already && f.already.length ? `<div class="sub">Already starting: ${esc(f.already.join(", "))}</div>` : ""}<table>
-    <thead>${head}</thead><tbody>${groups || `<tr><td colspan="9" class="dim">no young players in the squad</td></tr>`}</tbody></table></div>`;
+    <thead>${head}</thead><tbody>${groups || `<tr><td colspan="13" class="dim">no young players in the squad</td></tr>`}</tbody></table></div>`;
 }
 // The sell list: squad players in neither the XI nor the cover, by wage (xi_page() in score.py). Closed until opened; the summary carries the totals
 const SELL_TAG = { young: ["young", "t1", "under 22, and his potential stays under the XI's level: sell"], older: ["older", "t2", "29 or older and surplus"], surplus: ["surplus", "dim", "in neither the XI nor the cover"] };
@@ -1328,12 +1345,13 @@ function sellTile(f) {
 function youngTile(f) {
   const maybe = hasMaybe(f.rows);
   return `<div class="tile xi"><div class="ttitle">${esc(f.pos)} <span class="sub">· ${f.n} players, top ${f.rows.length} · ${esc(f.sub)}</span></div><table>
-    <thead><tr><th>Player <span class="sub">age · nation · CA·PA</span></th><th>Club</th><th>Fits</th><th class="num" title="his score at that slot group">Score</th><th class="num">Contract</th><th class="num">Wage</th>
+    <thead><tr><th>Player <span class="sub">age · nation · CA·PA</span></th><th>Club</th><th>Fits</th><th class="num" title="his score at that slot group">Score</th>
+      <th class="num" title="his projected CA in 24 months (median; hover: 12 months and the 10th-90th percentile): the list is ranked on it. An extrapolation of two 12-month steps">Proj +24m</th><th class="num">Contract</th><th class="num">Wage</th>
       <th class="num" title="what he'd ask a club of your reputation per week (estimate)">Ask</th><th class="num">Value</th><th class="num" title="fee (none for free agents and pre-contracts) plus two years of the wage he'd ask">2y cost</th>${maybe ? maybeHead : ""}</tr></thead>
     <tbody>${f.rows.map(c => `<tr><td>${esc(c.name)}<span class="sub"> ${c.age ?? ""}</span>${natTag(c)}${caTag(c)}${warnTags(c)}</td>${clubCell(c)}
-      <td class="wrap">${esc(c.slot)}${trnTag(c)}</td><td class="num ${tier(c.score, RANGE.f1)}">${c.score.toFixed(1)}</td>${contractCell(c)}<td class="num">${c.wage == null ? "–" : FMT.money(c.wage)}</td>${askCell(c)}
+      <td class="wrap">${esc(c.slot)}${trnTag(c)}</td><td class="num ${tier(c.score, RANGE.f1)}">${c.score.toFixed(1)}</td>${c.proj ? `<td class="num" title="in 12 months ${c.proj["12"][1]} (${c.proj["12"][0]}-${c.proj["12"][2]}); in 24 months ${c.proj["24"][1]}, 10th percentile ${c.proj["24"][0]}, 90th ${c.proj["24"][2]}">${c.proj["24"][1]} <span class="sub">${c.proj["24"][2]}</span></td>` : `<td class="num dim">–</td>`}${contractCell(c)}<td class="num">${c.wage == null ? "–" : FMT.money(c.wage)}</td>${askCell(c)}
       <td class="num">${c.pre ? `<span class="dim" title="pre-contract: no fee">no fee</span>` : FMT.money(c.value)}</td>${costCell(c)}${maybe ? xiMaybe(c) : ""}</tr>`).join("")
-      || `<tr><td colspan="${maybe ? 10 : 9}" class="dim">no one that young is good enough within the budget</td></tr>`}</tbody></table></div>`;
+      || `<tr><td colspan="${maybe ? 11 : 10}" class="dim">no one that young is good enough within the budget</td></tr>`}</tbody></table></div>`;
 }
 // Staff signings: per role, the best staff in the game who'd beat yours, within the wage budget (staff_signings() in score.py)
 // The rows a staff list shows under the active ticks (sfMode): neither = everyone, a = free agents, w = likely, both = free or likely

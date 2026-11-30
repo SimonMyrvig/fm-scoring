@@ -1004,36 +1004,349 @@ def assign(cost):
     return out
 
 
+# --- growth projection: where a player's CA is likely to be in 12 and 24 months, fitted on the save's own world files ---
+
+GROWTH_VERSION = 1  # bump when the model's code or layout changes (the cached fit is keyed on it)
+GROWTH_AGES = (15, 35)  # base ages are clamped to this range
+GROWTH_GAP_CUTS = (5, 15, 25, 40)  # PA - CA buckets: <5, 5-14, 15-24, 25-39, 40+
+GROWTH_MIN_CELL = 200  # a cell with fewer pairs borrows from the neighbouring ages (same gap bucket) until it has this many...
+GROWTH_MIN_USE = 30  # ...and is not used at all (the fallback table is) when even that leaves fewer than this
+GROWTH_PAIR_DAYS = (330, 400)  # a pair of world files this far apart (days) is one 12-month observation
+GROWTH_BASE_SPACING = 45  # days between the base files of the pairs used (so near-identical files aren't counted twice)
+GROWTH_MOM_DAYS = (150, 250)  # momentum: the player's change since the file this many days before the base
+GROWTH_WIDEN = 1.1  # p10 and p90 are moved this much further from the median (the fitted bands covered 84-89% where 80% was meant)
+GROWTH_PROF_CUTS, GROWTH_AMB_CUTS = (7, 11, 14, 17), (8, 13, 17)  # professionalism 1-6 / 7-10 / 11-13 / 14-16 / 17+; ambition 1-7 / 8-12 / 13-16 / 17+
+GROWTH_ADJ_AGE, GROWTH_ADJ_GAP = 20, 15  # the professionalism and ambition adjustments: ages up to this, PA - CA at least this
+GROWTH_MOM_AGE, GROWTH_MOM_GAP, GROWTH_MOM_CAP = 23, 5, 6  # momentum: ages up to this, gap at least this, adjustment capped at +-this CA
+_GROWTH = {}  # save dir -> the fitted model (one fit per run)
+
+# Used when the save has no pair of world files about a year apart: ages (lo, hi) -> per gap bucket (p10, p50, p90) of the 12-month change.
+# Read off one save's fit (about 120k players per year); rough, and labelled as such on the page.
+GROWTH_FALLBACK = [
+    ((15, 17), [(-1, 0, 4), (0, 2, 9), (0, 5, 13), (1, 8, 17), (2, 11, 21)]),
+    ((18, 20), [(-2, 0, 2), (-1, 1, 5), (0, 2, 8), (0, 3, 11), (1, 5, 14)]),
+    ((21, 27), [(-3, 0, 2), (-2, 0, 3), (-1, 1, 6), (-1, 1, 7), (-1, 2, 8)]),
+    ((28, 28), [(-7, -1, 1)] * 5), ((29, 29), [(-5, 0, 2)] * 5), ((30, 30), [(-7, -1, 1)] * 5), ((31, 31), [(-11, -5, 0)] * 5),
+    ((32, 34), [(-14, -9, -3)] * 5), ((35, 99), [(-15, -10, -4)] * 5)]
+
+
+def _gap_bucket(gap):
+    return bisect.bisect_right(GROWTH_GAP_CUTS, gap)
+
+
+def _quantile(xs, q):
+    """The q-quantile (0-1) of the sorted list xs, linear between ranks."""
+    if not xs:
+        return None
+    pos = q * (len(xs) - 1)
+    lo = int(pos)
+    return xs[lo] + (xs[min(lo + 1, len(xs) - 1)] - xs[lo]) * (pos - lo)
+
+
+def _growth_read(path):
+    """{uid: (age, ca, pa, professionalism, ambition)} from a world file, or None when it has no CA (files before 2030-08-23). Only the
+    first columns are looked at, so a line with no quote is cut after them (the file is split as bytes, like read_world_uids)."""
+    import gzip
+    with open(path, "rb") as f:
+        data = gzip.decompress(f.read())
+    lines = data.split(b"\n")
+    del data
+    header = next(csv.reader([lines[0].decode("utf-8")]), [])
+    try:
+        ix = [header.index(c) for c in ("uid", "age", "ca", "pa")]
+    except ValueError:
+        return None
+    ix += [header.index(c) if c in header else None for c in ("professionalism", "ambition")]
+    if None in ix[4:]:
+        return None
+    i0, i1, i2, i3, i4, i5 = ix
+    top = max(ix) + 1
+    out = {}
+    for line in lines[1:]:
+        try:
+            f = next(csv.reader([line.decode("utf-8")])) if b'"' in line else line.split(b",", top)
+            out[int(f[i0])] = (int(f[i1]), int(f[i2]), int(f[i3]), int(f[i4]) if f[i4] else None, int(f[i5]) if f[i5] else None)
+        except (ValueError, IndexError, StopIteration):  # a blank line, a missing CA or PA
+            continue
+    return out
+
+
+def _growth_files(save_dir):
+    """The world files with a CA column, oldest first, as [(date, path)]."""
+    return [(datetime.date.fromisoformat(p.name[:10]), p) for p in world_files(save_dir) if _world_has_ca(p)]
+
+
+def _growth_cells(samples):
+    """{"age:bucket": [p10, p50, p90, mean, n]} from samples {(age, bucket): [dCA...]}: p10 and p90 widened by GROWTH_WIDEN around the median;
+    a cell under GROWTH_MIN_CELL pairs takes the neighbouring ages' too (same bucket, growing one year each side, up to 4) before it's cut."""
+    cells = {}
+    lo, hi = GROWTH_AGES
+    for age in range(lo, hi + 1):
+        for b in range(len(GROWTH_GAP_CUTS) + 1):
+            xs = list(samples.get((age, b), ()))
+            r = 0
+            while len(xs) < GROWTH_MIN_CELL and r < 4:
+                r += 1
+                for a in (age - r, age + r):
+                    xs += samples.get((a, b), ())
+            if len(xs) < GROWTH_MIN_USE:
+                continue
+            xs.sort()
+            p50 = _quantile(xs, .5)
+            p10, p90 = _quantile(xs, .1), _quantile(xs, .9)
+            cells[f"{age}:{b}"] = [round(p50 - GROWTH_WIDEN * (p50 - p10), 2), round(p50, 2), round(p50 + GROWTH_WIDEN * (p90 - p50), 2),
+                                   round(sum(xs) / len(xs), 2), len(xs)]
+    return cells
+
+
+def _growth_cell(model, age, gap):
+    """(p10, p50, p90, mean, n) of the 12-month CA change for this age and PA - CA: the fitted cell, else the fallback table."""
+    a = min(max(age, GROWTH_AGES[0]), GROWTH_AGES[1])
+    b = _gap_bucket(gap)
+    c = model["cells"].get(f"{a}:{b}")
+    if c:
+        return c
+    for (l, h), row in GROWTH_FALLBACK:
+        if l <= a <= h:
+            return (*row[b], None, 0)
+    return (0, 0, 0, 0, 0)
+
+
+def _growth_adj(model, age, ca, pa, prof, amb, mom, p50):
+    """Additive shift of the 12-month change: professionalism and ambition (young players with a gap), momentum (young players)."""
+    adj = 0.0
+    gap = pa - ca
+    if age <= GROWTH_ADJ_AGE and gap >= GROWTH_ADJ_GAP:
+        if prof is not None:
+            adj += model["prof"][sum(prof >= c for c in GROWTH_PROF_CUTS)]
+        if amb is not None:
+            adj += model["amb"][sum(amb >= c for c in GROWTH_AMB_CUTS)]
+    if age <= GROWTH_MOM_AGE and gap >= GROWTH_MOM_GAP and mom is not None:
+        adj += max(-GROWTH_MOM_CAP, min(GROWTH_MOM_CAP, model["momK"] * (mom - p50)))
+    return adj
+
+
+def _fit_growth(save_dir):
+    """The growth model fitted on the save's world files (see growth_model)."""
+    files = _growth_files(save_dir)
+    pairs, last = [], None
+    for d, p in files:  # base files at least GROWTH_BASE_SPACING apart, each with the file nearest a year later
+        if last is not None and (d - last).days < GROWTH_BASE_SPACING:
+            continue
+        cands = [(abs((d2 - d).days - 365), p2.name, d2, p2) for d2, p2 in files if GROWTH_PAIR_DAYS[0] <= (d2 - d).days <= GROWTH_PAIR_DAYS[1]]
+        if cands:
+            _, _, d2, p2 = min(cands)
+            pairs.append((d, p, d2, p2))
+            last = d
+    if not pairs:
+        return {"v": GROWTH_VERSION, "fallback": True, "cells": {}, "prof": [0] * 5, "amb": [0] * 4, "momK": 0.0, "mom": {}, "pairs": 0,
+                "files": [], "n": 0}
+    data = {}
+
+    def get(p):
+        if p not in data:
+            data[p] = _growth_read(p)
+        return data[p]
+
+    def mom_ref(d):  # (date, path) of the file nearest 180 days before d, GROWTH_MOM_DAYS apart, or None
+        c = [(abs((d - d0).days - 180), p0.name, d0, p0) for d0, p0 in files if GROWTH_MOM_DAYS[0] <= (d - d0).days <= GROWTH_MOM_DAYS[1]]
+        return min(c)[2:] if c else None
+
+    samples, young = {}, []  # young: (age, gap, dca, prof, amb, mom or None) for the adjustments
+    for d, p, d2, p2 in pairs:
+        a, b = get(p), get(p2)
+        ref = mom_ref(d)
+        r = get(ref[1]) if ref else None
+        rk = 365 / (d - ref[0]).days if ref else 0
+        for uid, (age, ca, pa, prof, amb) in a.items():
+            o = b.get(uid)
+            if o is None or o[2] != pa:  # a changed PA is a range resolving or a recycled uid, not growth
+                continue
+            gap = pa - ca
+            key = (min(max(age, GROWTH_AGES[0]), GROWTH_AGES[1]), bisect.bisect_right(GROWTH_GAP_CUTS, gap))
+            samples.setdefault(key, []).append(o[1] - ca)
+            if age <= GROWTH_MOM_AGE:
+                m = r.get(uid) if r else None
+                young.append((age, gap, o[1] - ca, prof, amb, (ca - m[1]) * rk if m is not None and m[2] == pa else None))
+    model = {"v": GROWTH_VERSION, "fallback": False, "cells": _growth_cells(samples), "prof": [0] * 5, "amb": [0] * 4, "momK": 0.0, "mom": {},
+             "pairs": len(pairs), "files": sorted({x.name[:10] for _, p, _, p2 in pairs for x in (p, p2)}), "n": sum(len(v) for v in samples.values())}
+    # professionalism, then ambition: the median residual per bucket, young players with a gap
+    res = []
+    for age, gap, dca, prof, amb, mom in young:
+        if age <= GROWTH_ADJ_AGE and gap >= GROWTH_ADJ_GAP:
+            res.append([dca - _growth_cell(model, age, gap)[1], prof, amb])
+    for k, cuts, name, nb in ((1, GROWTH_PROF_CUTS, "prof", 5), (2, GROWTH_AMB_CUTS, "amb", 4)):
+        by = [[] for _ in range(nb)]
+        for x in res:
+            if x[k] is not None:
+                by[sum(x[k] >= c for c in cuts)].append(x[0])
+        model[name] = [round(_quantile(sorted(v), .5), 2) if len(v) >= 100 else 0 for v in by]
+        if k == 1:
+            for x in res:  # ambition's residual is what professionalism left
+                if x[1] is not None:
+                    x[0] -= model["prof"][sum(x[1] >= c for c in cuts)]
+    # momentum: least squares through the origin of the residual on (the player's past 12-month pace - the cell's median)
+    sxy = sxx = 0.0
+    nomom = {**model, "momK": 0.0}
+    c50s = {}
+    for age, gap, dca, prof, amb, mom in young:
+        if gap >= GROWTH_MOM_GAP and mom is not None:
+            k50 = (min(max(age, GROWTH_AGES[0]), GROWTH_AGES[1]), _gap_bucket(gap))
+            if k50 not in c50s:
+                c50s[k50] = _growth_cell(model, age, gap)[1]
+            c50 = c50s[k50]
+            e = mom - c50
+            y = dca - c50 - (_growth_adj(nomom, age, 0, gap, prof, amb, None, 0) if age <= GROWTH_ADJ_AGE and gap >= GROWTH_ADJ_GAP else 0)
+            sxy += e * y
+            sxx += e * e
+    model["momK"] = round(max(0.0, min(0.6, sxy / sxx)), 3) if sxx else 0.0
+    # each young player's pace over the last ~6 months in the latest file (the page's projections add his momentum)
+    d, p = files[-1]
+    ref = mom_ref(d)
+    if ref:
+        now, old = get(p), get(ref[1])
+        k = 365 / (d - ref[0]).days
+        model["mom"] = {str(u): round((c[1] - old[u][1]) * k, 1) for u, c in now.items() if c[0] <= GROWTH_MOM_AGE and u in old and old[u][2] == c[2]}
+    return model
+
+
+def growth_model(save_dir):
+    """The growth model for a save: from each pair of its world files about a year apart (GROWTH_PAIR_DAYS), a player's 12-month CA change
+    by age (a year each, 15-35) and PA - CA (GROWTH_GAP_CUTS) as p10 / p50 / p90 / mean / n, with additive shifts for professionalism and
+    ambition (young players with a gap) and a momentum coefficient (the pace over the last ~6 months). Pairs where PA changed are left out.
+    {"cells", "prof", "amb", "momK", "mom" (uid -> pace in the latest file), "pairs", "files", "n", "fallback": True with no usable pair
+    (GROWTH_FALLBACK then)}. Cached per run and on disk (out/<save>/.cache/growth.json, keyed on the world files' names and sizes): the
+    build's workers all ask, one fits and the others wait for the file (a lock file; they fit on their own after 3 minutes)."""
+    key = str(save_dir)
+    if key in _GROWTH:
+        return _GROWTH[key]
+    files = world_files(save_dir)
+    fkey = [GROWTH_VERSION, [[p.name, p.stat().st_size] for p in files]]
+    path = ROOT / "out" / save_dir.name / ".cache" / "growth.json"
+
+    def load():
+        try:
+            with open(path, encoding="utf-8") as f:
+                c = json.load(f)
+            return c["model"] if c.get("key") == fkey else None
+        except (OSError, ValueError, KeyError):
+            return None
+    model = load()
+    if model is None:
+        lock = path.with_suffix(".lock")
+        mine = False
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            mine = True
+        except FileExistsError:
+            import time
+            for _ in range(180):  # another process is fitting: wait for its file
+                time.sleep(1)
+                if (model := load()) is not None or not lock.exists():
+                    break
+        except OSError:
+            pass
+        if model is None:
+            try:
+                model = load() or _fit_growth(save_dir)
+                if mine:
+                    tmp = path.with_suffix(f".{os.getpid()}.tmp")
+                    with open(tmp, "w", encoding="utf-8") as f:
+                        json.dump({"key": fkey, "model": model}, f, separators=(",", ":"))
+                    os.replace(tmp, path)
+            except OSError:
+                pass
+            finally:
+                if mine:
+                    try:
+                        os.remove(lock)
+                    except OSError:
+                        pass
+    _GROWTH[key] = model
+    return model
+
+
+def grow_input(r, model):
+    """The projection's input from a world-file row: {age, ca, pa, prof, amb, mom} (None when age, CA or PA is missing)."""
+    if not (r.get("age") and r.get("ca") and r.get("pa")):
+        return None
+    num = lambda k: int(r[k]) if r.get(k) else None
+    return {"age": int(r["age"]), "ca": int(r["ca"]), "pa": int(r["pa"]), "prof": num("professionalism"), "amb": num("ambition"),
+            "mom": model["mom"].get(str(r.get("uid")))}
+
+
+def project_ca(row, model, months):
+    """(p10, p50, p90) of a player's CA `months` (a multiple of 12) ahead, capped at his PA (or his CA if that's already above) and at least 1.
+    `row` is grow_input()'s dict. One 12-month step from the age's and gap's cell plus the adjustments (momentum on the first step only);
+    a second step starts from the first's median with a year added to the age. The band widens as the square root of the summed squared
+    half-widths (steps taken as independent: an extrapolation, nothing in the data checks a 24-month figure). None when row is None."""
+    if row is None:
+        return None
+    age, ca, pa = row["age"], row["ca"], row["pa"]
+    cap = max(pa, ca)
+    mid, lo2, hi2 = float(ca), 0.0, 0.0
+    for step in range(max(1, round(months / 12))):
+        p10, p50, p90, _, _ = _growth_cell(model, age, pa - round(mid))
+        adj = _growth_adj(model, age, round(mid), pa, row["prof"], row["amb"], row["mom"] if step == 0 else None, p50)
+        mid = min(cap, max(1.0, mid + p50 + adj))
+        lo2 += (p50 - p10) ** 2
+        hi2 += (p90 - p50) ** 2
+        age += 1
+    lo, hi = max(1, round(mid - lo2 ** .5)), min(cap, round(mid + hi2 ** .5))
+    return (min(lo, round(mid)), round(mid), max(hi, round(mid)))
+
+
+def growth_by(game, months):
+    """The season label ('2032/33') the date `months` after `game` falls in."""
+    d = datetime.date.fromisoformat(game)
+    y, mo = divmod(d.year * 12 + d.month - 1 + months, 12)
+    end = y + (mo + 1 > 6)
+    return f"{end - 1}/{str(end)[2:]}"
+
+
 YOUTH_MAX_AGE = 21  # the youth pathway lists the club's players up to this age
 YOUTH_LIST = 25  # rows shown
 YOUTH_READY_GAP = 0.3  # ready now: within this many score points of the slot's starter (or above)
-YOUTH_CLOSE_GAP = 1.0  # close: within this, and young (YOUTH_CLOSE_AGE) or with the potential to out-grow the starter
-YOUTH_CLOSE_AGE = 19
-YOUTH_LOAN_MIN_AGE = 18  # loan: old enough to go out, but too far off the starter, with under YOUTH_LOAN_MINUTES this season
-YOUTH_LOAN_MINUTES = 450
-YOUTH_VERDICTS = ["ready", "close", "develop", "loan", "unlikely"]  # best first
-YOUTH_WHY = {"ready": "within 0.3 of the slot's starter, or better, and can play the slot", "close": "within 1.0 of the starter, and 19 or younger or with a PA at least the starter's CA",
-             "develop": "PA reaches the XI's level but he's more than 1.0 behind: keep training him", "loan": "18-21, more than 1.0 behind, under 450 minutes this season: a loan would give him games",
-             "unlikely": "PA is below the CA of the weakest starter in that slot group"}
+YOUTH_LOAN_MIN_AGE = 18  # loan: old enough to go out, and no first-team path within YOUTH_HORIZON months even if he develops well
+YOUTH_LOAN_MINUTES = 450  # the loan tile: a player out on loan with this many minutes is "working"
+YOUTH_HORIZON = 24  # months the verdicts look ahead (growth projection: project_ca)
+YOUTH_VERDICTS = ["ready", "likely", "develop", "loan", "unlikely"]  # best first
+YOUTH_WHY = {"ready": "within 0.3 of the slot's starter, or better, and can play the slot",
+             "likely": "his median projected CA reaches the starter's (also projected: older starters decline) within 24 months; the season is when",
+             "develop": "only if he develops well: his 90th-percentile CA reaches the starter's within 24 months, the median doesn't",
+             "loan": "18 or older and even a strong development doesn't reach the starter within 24 months: no first-team path for 2 years, so a loan or a sale frees the squad slot and the wages (minutes don't speed up growth: they had no effect in the data)",
+             "unlikely": "PA is below the CA of the weakest starter in that slot group, or he is under 18 and doesn't reach the starter within 24 months"}
 
 
-def youth_verdict(age, gap, pa, starter_ca, weakest_ca, mins, playable):
-    """A young player's readiness for the slot he fits best, from his score gap to its starter (None: no starter), PA, the starter's CA,
-    the CA of the weakest starter in the slot's group, his minutes this season and whether he can play the slot now. One of YOUTH_VERDICTS."""
+def youth_verdict(age, gap, pa, kid, starter, weakest_ca, playable):
+    """A young player's verdict for the slot he fits best: (one of YOUTH_VERDICTS, months until it holds or None). `gap`: score gap to the
+    slot's starter (None: no starter); `kid` / `starter`: {12: (p10, p50, p90), 24: ...} projected CA (project_ca), the starter's as
+    {12: p50, 24: p50} (None: no starter, then `weakest_ca` is the bar); `weakest_ca`: the weakest starter's CA in the slot group.
+    ready (score within YOUTH_READY_GAP and playable) first; likely: his median reaches the starter's within YOUTH_HORIZON months;
+    develop: only his 90th percentile does; else loan (YOUTH_LOAN_MIN_AGE+) or unlikely (PA under the weakest starter, or younger). With no
+    projection (no CA / PA in the save) he is `develop`."""
     if playable and (gap is None or gap <= YOUTH_READY_GAP):
-        return "ready"
-    if playable and gap <= YOUTH_CLOSE_GAP and (age <= YOUTH_CLOSE_AGE or (pa is not None and starter_ca is not None and pa >= starter_ca)):
-        return "close"
+        return "ready", 0
+    if not kid:
+        return "develop", None
+    bar = lambda m: starter[m] if starter else weakest_ca
+    hz = [m for m in (12, 24) if m <= YOUTH_HORIZON and bar(m) is not None]
+    for m in hz:
+        if kid[m][1] >= bar(m):
+            return "likely", m
     if pa is not None and weakest_ca is not None and pa < weakest_ca:
-        return "unlikely"
-    if age >= YOUTH_LOAN_MIN_AGE and (mins or 0) < YOUTH_LOAN_MINUTES and (gap is None or gap > YOUTH_CLOSE_GAP or not playable):
-        return "loan"
-    return "develop"
+        return "unlikely", None
+    for m in hz:
+        if kid[m][2] >= bar(m):
+            return "develop", m
+    return ("loan", None) if age >= YOUTH_LOAN_MIN_AGE else ("unlikely", None)
 
 
-def youth_tile(rows, mine, slots, sc, pick, xi, managed, score, trainable=lambda r, sl: None):
+def youth_tile(rows, mine, slots, sc, pick, xi, managed, score, trainable=lambda r, sl: None, gm=None, game=None):
     """The plan page's youth pathway: the club's players up to YOUTH_MAX_AGE (loaned-out ones too; loan-ins aren't ours), each with the
-    slot he fits best (only those he can play; else the one he's rated highest for, flagged), the starter there and the gap, and a verdict."""
+    slot he fits best (only those he can play; else the one he's rated highest for, flagged), the starter there and the gap, and a verdict
+    (youth_verdict: from his projected CA at 12 and 24 months, `gm` the growth model, against the starter's, `game` the latest world file's date)."""
     ca = lambda r: int(r["ca"]) if r.get("ca") else None
     group = lambda sl: (sl["score"], tuple(sl.get("fm", [])))
     weakest = {}  # a slot group's weakest starter's CA
@@ -1073,6 +1386,11 @@ def youth_tile(rows, mine, slots, sc, pick, xi, managed, score, trainable=lambda
                "where": f"on loan at {r['club']}" if on_loan else "youth / reserves" if STATUS_GROUP.get(r.get("status"), "") == "young" else "first team",
                "loan": on_loan, "slot": None, "playable": False, "score": None, "starter": None, "gap": None}
         row["backup"] = None
+        kid = {m: project_ca(grow_input(r, gm), gm, m) for m in (12, 24)} if gm else {}
+        kid = kid if kid and all(kid.values()) else None
+        if kid:
+            row["proj"] = {str(m): list(v) for m, v in kid.items()}
+        sproj = None
         if best:
             playable, _, i = best
             ba = backup_at.get(r["name"], [])
@@ -1084,17 +1402,25 @@ def youth_tile(rows, mine, slots, sc, pick, xi, managed, score, trainable=lambda
             row["fam"] = trainable(r, slots[i]) if playable else None  # "competent" / "unconvincing": tagged trainable
             row.update(slot=slots[i]["slot"], playable=bool(playable), score=mine_score, starter={"name": st["name"], "score": st["score"], "ca": ca(starter)} if st else None,
                        gap=st["score"] - mine_score if st else None)
-            row["verdict"] = youth_verdict(age, row["gap"], pa, ca(starter) if starter else None, weakest.get(group(slots[i])), mins, bool(playable))
+            sp = {m: project_ca(grow_input(starter, gm), gm, m) for m in (12, 24)} if gm and starter else {}
+            sproj = {m: v[1] for m, v in sp.items()} if sp and all(sp.values()) else None
+            row["verdict"], when = youth_verdict(age, row["gap"], pa, kid, sproj, weakest.get(group(slots[i])), bool(playable))
+            if row["starter"]:
+                row["starter"]["proj"] = sproj and {str(m): v for m, v in sproj.items()}
         else:
             row["backup"] = backup_at.get(r["name"], [None])[0]
-            row["verdict"] = youth_verdict(age, 99, pa, None, min(weakest.values(), default=None), mins, False)
+            row["verdict"], when = youth_verdict(age, 99, pa, kid, None, min(weakest.values(), default=None), False)
+        row["by"] = growth_by(game, when) if when and game else None  # the season it holds by (likely / develop)
         if row["verdict"] == "ready" and row["gap"] is None and row["starter"] is None and not row["playable"]:
             row["verdict"] = "develop"
         out.append(row)
     out.sort(key=lambda x: (YOUTH_VERDICTS.index(x["verdict"]), -(x["pa"] or 0)))
     counts = {v: sum(x["verdict"] == v for x in out) for v in YOUTH_VERDICTS}  # over every player, not just the rows shown (the verdict headings and the decision strip)
+    base = f"your players aged {YOUTH_MAX_AGE} or under (loaned-out ones too), against the starter of the XI slot each fits best; projected CA at +12 and +24 months"
+    how = (f" (median; 10th-90th percentile on hover) from how {gm['n']:,} players' CA moved over a year in this save's own world files; 24 months is an extrapolation"
+           if gm and not gm.get("fallback") else " from a rough built-in table (this save has no two world files about a year apart)")
     return {"youth": True, "pos": "Youth pathway", "n": len(out), "rows": out[:YOUTH_LIST], "why": YOUTH_WHY, "already": already, "counts": counts,
-            "sub": f"your players aged {YOUTH_MAX_AGE} or under (loaned-out ones too), against the starter of the XI slot each fits best"}
+            "sub": base + how}
 
 
 def gz_rows(path):
@@ -1339,7 +1665,7 @@ def xi_page(save_dir, w, cfg, managed, core=False):
     budget, wages = bud["transfer"], bud["room"]
     out = [{"xi": True, "pos": "Best XI", "name": cfg.get("xi_name"), "n": len(mine), "slots": xi, "budget": budget, "wages": wages, "reliable": TACTICS_RELIABLE,
             "fit": {"r2": round(fit["r2"], 3), "n": fit["n"], "rmse": round(fit["rmse"], 2)} if fit else None}]
-    out.append(youth_tile(rows, mine, slots, sc, pick, xi, managed, score, trainable))
+    out.append(youth_tile(rows, mine, slots, sc, pick, xi, managed, score, trainable, growth_model(save_dir), game))
     if core:
         return out
     # Signings: per group of like slots (the same position, FM positions and roles), anyone beating its weakest starter
@@ -1486,6 +1812,7 @@ def xi_page(save_dir, w, cfg, managed, core=False):
                 "fit": {"r2": round(fit["r2"], 3), "n": fit["n"], "rmse": round(fit["rmse"], 2)} if fit else None})
     groups_ = [(label(idx), slots[idx[0]]) for idx in seen.values()]
     young = []
+    gm = growth_model(save_dir)
     cpool = signing_pool(rows, managed, game, fit, my_rep, *budget_caps(bud))  # the young talents keep the budget caps (transfer budget; the wage room while there is one)
     for keeper in (False, True):
         for r, value, wage, rating, pre, est in cpool[keeper]:
@@ -1507,16 +1834,20 @@ def xi_page(save_dir, w, cfg, managed, core=False):
                     if best is None or t > best[0]:
                         best = (t, label, slot)
             if best:
-                young.append((int(r["pa"]), int(r["ca"] or 0), r, value, wage, pre, est, best))
-    young.sort(key=lambda y: (-y[0], -y[1]))
+                pr = {m: project_ca(grow_input(r, gm), gm, m) for m in (12, 24)}
+                pr = pr if all(pr.values()) else None
+                young.append((int(r["pa"]), int(r["ca"] or 0), r, value, wage, pre, est, best, pr))
+    young.sort(key=lambda y: (-(y[8][24][1] if y[8] else y[1]), -(y[8][24][2] if y[8] else y[1]), -y[0], -y[1]))  # the median CA in 24 months, then the 90th percentile, then PA
     rows_ = []
-    for pa, ca, r, value, wage, pre, est, (t, label, slot) in young[:YOUNG_LIST]:
+    for pa, ca, r, value, wage, pre, est, (t, label, slot), pr in young[:YOUNG_LIST]:
         p = persuadable(r, my_rep, home, parents)
-        rows_.append({**player(r, t, slot), **abil(r), "slot": label, "club": r["club"] or "Free agent", "div": r["div"], "nat": r["nat"], "wage": wage or None, "est": est,
+        rows_.append({**player(r, t, slot), **abil(r), "proj": pr and {str(m): list(v) for m, v in pr.items()}, "slot": label, "club": r["club"] or "Free agent", "div": r["div"], "nat": r["nat"], "wage": wage or None, "est": est,
                       "value": value, "pre": pre, "pers": None if p is None else round(p * 100), "warn": warnings(r),
                       "cost": signing_cost(value, wage, est, pre, not r["club"])})
     out.insert(2, {"young": True, "pos": "Young talents", "n": len(young), "rows": rows_,
-                   "sub": f"{YOUNG_AGE} or younger, PA at least {bar or 0} (the XI's median CA), best PA first, within the budget"})
+                   "sub": f"{YOUNG_AGE} or younger, PA at least {bar or 0} (the XI's median CA), within the budget; ranked on the median CA projected 24 months ahead "
+                          f"(Proj +24m: the median, then the 90th percentile on hover; an extrapolation from {gm['n']:,} one-year changes in this save)" if not gm.get("fallback") else
+                          f"{YOUNG_AGE} or younger, PA at least {bar or 0} (the XI's median CA), within the budget; ranked on the median CA projected 24 months ahead (from a rough built-in table)"})
     return out
 
 
@@ -3650,6 +3981,7 @@ def squad_world_info(save_dir, managed, rows):
         r["statusRank"] = STATUS_ORDER.index(r["status"]) if r["status"] else None
         r["warn"] = warnings(x)  # hidden-attribute flags (injury-prone / inconsistent), shown by the name
         r["uid"] = int(x["uid"])  # the history overlay's shard and season stats are keyed by it
+        r["_grow"] = (x.get("professionalism"), x.get("ambition"))  # for squad_projections (taken off again there)
         # team_slot: his registered team in the club's team list (0 first team); out on loan: the borrower's team, so -1 (not the club's own)
         r["tslot"] = -1 if x["club"] != managed else int(x["team_slot"]) if x.get("team_slot", "") != "" else None
     return None
@@ -3882,6 +4214,7 @@ def decline_tiles(save_dir, w, managed, squad):
         return []
     windows, rows = res
     win = windows[-1]
+    gm = growth_model(save_dir)
     out = []
     for o in rows:
         d = o.get(win["key"])
@@ -3892,11 +4225,72 @@ def decline_tiles(save_dir, w, managed, squad):
         months = None if o["cdays"] is None else o["cdays"] / 30.4375
         hint = ("let contract run down" if months is not None and months <= DECLINE_SELL_MONTHS
                 else "sell while value holds" if o["value"] and months is not None else None)
-        out.append({**o, "dca": d["ca"], "dscore": d["score"], "hint": hint})
+        pr = project_ca({"age": o["age"], "ca": o["ca"], "pa": o["pa"], "prof": None, "amb": None, "mom": None}, gm, 12) if o.get("ca") and o.get("pa") else None
+        out.append({**o, "dca": d["ca"], "dscore": d["score"], "hint": hint, "exp": pr and {"ca": pr[1], "lo": pr[0], "hi": pr[2]}})
     out.sort(key=lambda o: (o["dscore"] or 0, o["dca"] or 0))
-    return [{"kind": "decline", "pos": "Decline watch", "rows": out, "window": win,
+    return [{"kind": "decline", "pos": "Decline watch", "rows": out, "window": win, "falls": [],
              "empty": f"No one {DECLINE_AGE}+ declining since {win['date']}",
-             "sub": f"aged {DECLINE_AGE}+, CA {DECLINE_CA} or worse or best score {DECLINE_SCORE} or worse, {win['label']}"}]
+             "sub": f"aged {DECLINE_AGE}+, CA {DECLINE_CA} or worse or best score {DECLINE_SCORE} or worse, {win['label']}; Next 12m: the CA the growth model expects "
+                    f"(10th percentile on hover)"}]
+
+
+FALL_AGE = 30  # expected falls: starters this old or older...
+FALL_MONTHS = 12  # ...whose median projected CA this many months ahead is below their cover's or the XI's weakest other starter's
+
+
+def _plus_months(iso, months):
+    """'2032-01-08' + 12 months = '2033-01-08' (a 29 Feb falls back to 28 Feb)."""
+    d = datetime.date.fromisoformat(iso)
+    y, m = divmod(d.year * 12 + d.month - 1 + months, 12)
+    day = d.day
+    while True:
+        try:
+            return datetime.date(y, m + 1, day).isoformat()
+        except ValueError:
+            day -= 1
+
+
+def squad_projections(rows, gm):
+    """Puts `proj` ({"12": [p10, p50, p90], "24": [...]}: project_ca) on each squad row that has an age, CA and PA, for the history overlay's Ability
+    chart, and takes the `_grow` helper off every row."""
+    for r in rows:
+        pa_, am_ = r.pop("_grow", (None, None))
+        if r.get("uid") is None or not r.get("age") or r.get("ca") is None or r.get("pa") is None:
+            continue
+        inp = {"age": int(r["age"]), "ca": r["ca"], "pa": r["pa"], "prof": int(pa_) if pa_ else None, "amb": int(am_) if am_ else None, "mom": gm["mom"].get(str(r["uid"]))}
+        r["proj"] = {str(m): list(project_ca(inp, gm, m)) for m in (12, 24)}
+
+
+def expected_falls(trends, xi, gm, game):
+    """Puts `falls` on the decline watch tile: the best XI's starters aged FALL_AGE+ whose median CA FALL_MONTHS ahead (project_ca) is below
+    their cover's (projected the same way) or below the CA now of the XI's weakest other starter, before any actual drop shows. Rows: name,
+    age, slot, ca, exp (p50), lo (p10), why, date. Returns `trends` (the tile changed in place); a no-op without a decline tile or an XI."""
+    tile = next((t for t in trends or [] if t.get("kind") == "decline"), None)
+    xt = next((t for t in xi or [] if t.get("xi")), None)
+    if tile is None or xt is None or not gm or not game:
+        return trends
+    inp = lambda p: {"age": p["age"], "ca": p["ca"], "pa": p["pa"], "prof": None, "amb": None, "mom": None} if p and p.get("age") and p.get("ca") and p.get("pa") else None
+    starters = [s for s in xt["slots"] if s.get("player")]
+    falls = []
+    for s in starters:
+        p = s["player"]
+        if p.get("age") is None or p["age"] < FALL_AGE or not inp(p):
+            continue
+        lo, mid, hi = project_ca(inp(p), gm, FALL_MONTHS)
+        others = [o["player"]["ca"] for o in starters if o is not s and o["player"].get("ca") is not None]
+        why = None
+        b = s.get("backup")
+        bp = project_ca(inp(b), gm, FALL_MONTHS) if b and inp(b) else None
+        if bp and mid < bp[1]:
+            why = f"below his cover {b['name']} (CA {bp[1]} by then)"
+        elif others and mid < min(others):
+            why = f"below the XI's weakest other starter (CA {min(others)} now)"
+        if why:
+            falls.append({"name": p["name"], "age": p["age"], "slot": s["slot"], "ca": p["ca"], "pa": p["pa"], "exp": mid, "lo": lo, "why": why,
+                          "date": _plus_months(game, FALL_MONTHS)})
+    falls.sort(key=lambda f: (f["exp"] - f["ca"], f["name"]))
+    tile["falls"] = falls
+    return trends
 
 
 def decision_strip(tiles):
@@ -3908,8 +4302,8 @@ def decision_strip(tiles):
     loans = next((t for t in tiles if t.get("kind") == "loans"), None)
     decline = next((t for t in tiles if t.get("kind") == "decline"), None)
     c = youth.get("counts") or {}
-    items = [{"n": c.get("ready", 0), "text": "ready to promote", "to": "youth"}, {"n": c.get("close", 0), "text": "close", "to": "youth"},
-             {"n": c.get("loan", 0), "text": "to loan out", "to": "youth"},
+    items = [{"n": c.get("ready", 0), "text": "ready to promote", "to": "youth"}, {"n": c.get("likely", 0), "text": "likely within 2 years", "to": "youth"},
+             {"n": c.get("loan", 0), "text": "no first-team path for 2 years", "to": "youth"},
              {"n": sum(r["verdict"] == "working" for r in loans["rows"]) if loans else 0, "text": "loans working", "to": "loans" if loans else None},
              {"n": len(decline["rows"]) if decline else 0, "text": "declining", "to": "decline" if decline else None}]
     return [{"kind": "decision", "items": items}]
@@ -4005,7 +4399,10 @@ def decision_brief(currency, game, xi, fin, youth, trends, vac, tactics):
     # 4. youth: the development page's youth verdicts
     rows = youth.get("rows", []) if youth else []
     lines = [f"Recall {r['name']} from loan (ready at {r['slot']})" if r["loan"] else f"Promote {r['name']} (ready at {r['slot']})" for r in rows if r["verdict"] == "ready"]
-    lines += [f"Loan out {r['name']} ({r['age']}, {r['mins'] or 0} min)" for r in rows if r["verdict"] == "loan" and not r["loan"]]
+    def path(r):  # "CA 52 in 2 years (90th percentile 61) against the starter's 70"
+        p, sp = (r.get("proj") or {}).get("24"), ((r.get("starter") or {}).get("proj") or {}).get("24")
+        return f": CA {p[1]} in 2 years (90th percentile {p[2]})" + (f" against the starter's {sp}" if sp else "") if p else ""
+    lines += [f"Loan out or sell {r['name']} ({r['age']}): no first-team path for 2 years{path(r)}" for r in rows if r["verdict"] == "loan" and not r["loan"]]
     add("youth", lines)
     # 5. decline watch
     dec = next((t for t in trends or [] if t.get("kind") == "decline"), None)
@@ -4015,7 +4412,9 @@ def decision_brief(currency, game, xi, fin, youth, trends, vac, tactics):
         what = (f"CA {r['dca']:+d}" if r.get("dca") is not None else f"score {r['dscore']:+.1f}").replace("-", "−")
         lines.append(f"Let {r['name']}'s contract run down ({r['age']}, {what} since {since})" if r.get("hint") == "let contract run down"
                      else f"Sell {r['name']} ({r['age']}, {what} since {since}) while his value holds")
-    add("decline", lines)
+    for f in (dec["falls"] if dec else [])[:2]:
+        lines.append(f"{f['name']} ({f['age']}) is expected to fall to CA {f['exp']} by {_brief_date(f['date'], year=True)}, {f['why']}")
+    add("decline", lines[:2])
     # 6. staff: vacant and open jobs
     vt = next((t for t in vac or [] if t.get("kind") == "vacancies"), None)
     rows = [v for v in (vt["rows"] if vt else []) if v.get("kind") in ("vacant", "open")]
@@ -4379,6 +4778,11 @@ class _Stages:
             self.pool.shutdown(wait=True, cancel_futures=True)
 
 
+def _stage_growth(save_dir):
+    """Fits the growth model (growth_model writes it to out/<save>/.cache/growth.json for the other stages)."""
+    growth_model(save_dir)
+
+
 def _dev_prep(save_dir, managed):
     """The uids the plan page's older-file reads are asked about (the club's players and its loans out): the first read of an older
     file takes them all, so each file is read once for the loan walk and the trends together. Sets them (and drops the rows held for others)."""
@@ -4424,6 +4828,7 @@ def _build(save, stages):
     managed = cfg["managed_club"]
     # the stages that need nothing from the observations start first, in worker processes (see _Stages)
     job_xi = stages.submit(xi_page, save_dir, w, cfg, managed)
+    job_growth = stages.submit(_stage_growth, save_dir)  # fits the growth model first: the stages below ask for it (they wait for its file)
     job_players = stages.submit(_stage_players, save_dir, w, cfg, managed)  # the players page and the loan tiles
     job_chart = stages.submit(world_charts, save_dir, w, managed)
     job_fin = stages.submit(finance_page, save_dir, managed, load_config().get("currency", "£"), w, cfg)
@@ -4503,6 +4908,11 @@ def _build(save, stages):
     xi = job_xi.result() or []
     world, loans, tactics = job_players.result()
     fin, trends, vac = job_fin.result(), job_trends.result(), job_vac.result()  # each stage's result is read once (a replayed print otherwise)
+    job_growth.result()
+    gm = growth_model(save_dir)
+    squad_projections(rows, gm)
+    latest = world_files(save_dir)
+    trends = expected_falls(trends, xi, gm, latest[-1].name[:10] if latest else None)
     pages = {
         "squad": (squad_cols(w), signed_up),
         # every player in the save (world/, from `import`), else every other player observed
@@ -4559,6 +4969,7 @@ def clear_memory_caches():
     _POOLS.clear()
     _BUDGETS.clear()
     _TREND_CACHE.clear()
+    _GROWTH.clear()
     # the speed memos: keyed on id() of dicts they hold, or on small values; cleared so `watch` doesn't grow over imports
     for memo in (_WEIGHTED_PLANS, _CURVE_MEMO, _LEVEL_TABLES, _POS_ZONE, _FP_MEMO, _UID_ROWS, _WAGE_EST, _STAFF_WORDS):
         memo.clear()
