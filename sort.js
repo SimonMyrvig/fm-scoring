@@ -117,3 +117,8 @@
   window.fitGrids = fit;
   fit();
 })();
+// On a phone the nav scrolls sideways (theme.css): bring the current page's link into view so you can see where you are
+(function () {
+  const n = document.querySelector(".pages"), a = n && n.querySelector("a.on");
+  if (a && n.scrollWidth > n.clientWidth) n.scrollLeft += a.getBoundingClientRect().left - n.getBoundingClientRect().left - (n.clientWidth - a.offsetWidth) / 2;
+})();

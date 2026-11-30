@@ -371,7 +371,7 @@ function clubTable(id, keep = () => true, title = "%win by club", seg = "", best
       const td = document.createElement("td"); td.className = "rank"; tr.appendChild(td);
       const p = top[i]; if (!p) continue;
       const b = BANDS.findIndex(([lo, hi]) => p.win >= lo && p.win < hi);
-      td.textContent = fmtWin(p.win); td.style.background = BANDS[b][2]; td.style.color = b >= 4 ? "var(--desk)" : "var(--fg)";
+      td.textContent = fmtWin(p.win); td.style.background = BANDS[b][2]; td.style.color = b >= 4 ? "#14172b" : "#fff";  // the ramp is fixed hex in both themes, so its text is too (a theme token went pale on pale in light mode)
       td.addEventListener("mousemove", e => {
         tip.innerHTML = `<div class="nm">${p.name}</div><div class="d">${r.club} · ${p.age} · best ${p.best} ${p.scores[p.best].toFixed(1)}</div>` +
           `<div>%win ${fmtWin(p.win)}${p.rating == null ? "" : ` · rating ${p.rating.toFixed(2)} <span class="d">in ${p.minutes} mins</span>`}</div>`;

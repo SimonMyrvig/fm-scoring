@@ -169,7 +169,8 @@ __THEME__
   .pcard .side { text-align: right; line-height: 1.2; min-width: 56px; }
   .pcard .side b { font-size: 16px; font-weight: 700; display: block; } .pcard .side b.dimmed { color: var(--dim); font-weight: 500; } .pcard .side small { color: var(--dim); font-size: 12px; }
   .pcard .side b.up { color: var(--green); } .pcard .side b.dn { color: var(--fg); }
-  .pcard .bar { grid-column: 2 / 4; margin-top: 4px; min-width: 0; }
+  /* .bar is also the page's sticky header bar (theme.css): reset all of it here, or the strip bleeds out of the card as a tinted band */
+  .pcard .bar { grid-column: 2 / 4; margin: 4px 0 0; padding: 0; min-width: 0; position: static; display: block; background: none; border: 0; -webkit-backdrop-filter: none; backdrop-filter: none; z-index: auto; }
   .pcard .tags { grid-column: 1 / -1; display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; } .pcard .tags:empty { display: none; }
   .pcard .facts { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); gap: 4px 10px; margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--hair); }
   .pcard .facts div { min-width: 0; } .pcard .facts small { display: block; color: var(--dim); font-size: 12px; } .pcard .facts span { font-weight: 600; white-space: nowrap; }
