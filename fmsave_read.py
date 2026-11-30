@@ -123,6 +123,9 @@ def task_leagues(save, out, match, cur):
             n_by = Counter(f.competition_id for f in fixtures if f.season_start_year is not None and f.season_start_year >= cur - 1
                            and ((f.home_club_uid in mine and f.home_team_slot == 0) or (f.away_club_uid in mine and f.away_team_slot == 0)))
             comps = comps | ({n_by.most_common(1)[0][0]} if n_by else set())
+            # Every competition the first team plays in (this season or last) is kept whole: the European competitions (all clubs, all
+            # stages, for the europe tile) and the domestic cup. A reserve competition has no slot-0 fixture of the club, so it stays out.
+            comps = comps | set(n_by)
             fixtures.filter(lambda f: f.season_start_year is not None and f.season_start_year >= cur - 1
                             and (f.competition_id in comps or f.home_club_uid in mine or f.away_club_uid in mine)) \
                 .write_csv(out / "match" / "fixtures.csv")

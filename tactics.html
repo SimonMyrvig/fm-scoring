@@ -90,6 +90,7 @@ function render() {
     <div class="tile"><div class="ttitle">${esc(T.managed)} · ${esc(S.label)} at a glance</div>${tac}
       <ul class="notes">${T.notes.map(n => `<li>${esc(n)}</li>`).join("")}</ul>
       ${T.curN < 5 ? `<div class="sub">This season (${esc(T.curLabel)}): only ${T.curN} league match${T.curN === 1 ? "" : "es"} so far; it shows here from 5${newS ? ", the table and projection are under the " + esc(newS.label) + " tab" : ""}.</div>` : ""}</div>
+    ${euroTile()}
     ${incompleteNote()}${newS ? "" : nextTile()}
     <div id="opp">${oppTile()}</div>
     ${leagueTile(S)}
@@ -133,6 +134,7 @@ function renderNew(N) {
       <div class="sub">${played}.${nm} The numbers tiles (form, xG, splits, ranks) need matches: until ${esc(X.label)} has ${5}, they are in the ${esc(T.seasons[0].label)} tab.</div>
       ${P.note ? `<div style="margin:6px 0">${esc(P.note)}</div>` : X.inLeague ? "" : `<div class="sub">${esc(T.managed)} are not in this league's ${esc(X.label)} fixtures.</div>`}
       <div class="sub">${esc(X.basis)}</div></div>
+    ${euroTile()}
     ${incompleteNote()}
     <div id="opp">${oppTile()}</div>
     ${leagueTile(N)}
@@ -229,7 +231,78 @@ function rankTile(S) {
 
 // ---- Next-opponent report: the latest season's numbers for any club, against the managed club's ----
 let oppUid = null;
-function oppTile() {
+// ---- Europe: the league phase of the European competition (score.py europe_report) ----
+function euroRows(E, all) {
+  const T_ = E.table, mi = T_.findIndex(r => r.me), sims = E.sims > 0;
+  const show = new Set(all ? T_.map((_, i) => i) : [...Array(E.direct).keys(), mi - 2, mi - 1, mi, mi + 1, mi + 2]);
+  const pct = x => x == null || x === 0 ? "" : x < 0.5 ? "<1%" : Math.round(x) + "%";
+  const pc = x => `<td data-sort="${x ?? 0}">${pct(x)}</td>`;
+  const out = [];
+  let hidden = 0;
+  T_.forEach((r, i) => {
+    if (!show.has(i)) { hidden++; return; }
+    if (hidden) { out.push(`<tr><td colspan="${sims ? 16 : 12}" class="sub" style="text-align:center">… ${hidden} club${hidden === 1 ? "" : "s"}</td></tr>`); hidden = 0; }
+    const place = i + 1, zone = place <= E.direct ? "z3" : place <= E.cut ? "" : "z1";
+    const line = place === E.direct + 1 || place === E.cut + 1 ? ' style="border-top:2px solid var(--fg, currentColor)"' : "";
+    out.push(`<tr class="${r.me ? "me" : ""}"${line}><td><span class="z ${zone}">${place}</span></td><td class="l">${esc(r.name)}</td><td>${r.p}</td><td>${r.w}</td><td>${r.d}</td><td>${r.l}</td><td>${r.gf}</td><td>${r.ga}</td><td>${r.gd >= 0 ? "+" : ""}${r.gd}</td><td><b>${r.pts}</b></td>
+      <td>${r.xgd == null ? "–" : sg(r.xgd, 2)}</td><td${r.est ? ` title="estimated from the club's reputation: too few of its players are in the save"` : ""}>${r.ca == null ? "–" : (r.est ? "~" : "") + r.ca.toFixed(0)}</td>${sims ? `<td data-sort="${r.mean}"><b>${r.mean.toFixed(1)}</b></td>${pc(r.top8)}${pc(r.po)}${pc(r.out)}` : ""}</tr>`);
+  });
+  return out.join("");
+}
+function euroHead(E) {
+  return `<thead><tr><th>#</th><th class="l">Club</th><th>P</th><th>W</th><th>D</th><th>L</th><th>GF</th><th>GA</th><th>GD</th><th>Pts</th><th>xGD</th><th>CA</th>${E.sims > 0 ? "<th>Proj pts</th><th>Top 8</th><th>Playoff</th><th>Out</th>" : ""}</tr></thead>`;
+}
+function euroTile() {
+  const E = T.europe;
+  if (!E) return "";
+  const me = E.table[E.place - 1], cut = `top ${E.direct} straight to the round of 16; ${E.direct + 1}–${E.cut} knockout playoff; ${E.cut + 1}–${E.n} out`;
+  const p1 = x => x == null ? "–" : (x < 0.5 && x > 0 ? "<1" : Math.round(x)) + "%";
+  let status;
+  if (E.done) {
+    status = `<b>${esc(T.managed)} finished ${ord(E.place)} with ${me.pts} points</b> (${me.w}W ${me.d}D ${me.l}L, ${me.gf}–${me.ga}): ${E.place <= E.direct ? "straight to the round of 16" : E.place <= E.cut ? "into the knockout playoff" : "out of the competition"}.`;
+  } else {
+    status = `<b>${esc(T.managed)} are ${ord(E.place)} of ${E.n} with ${me.pts} points from ${me.p} of ${E.matches}</b>; ${E.left} league-phase match${E.left === 1 ? "" : "es"} left in all. Chance of the top ${E.direct}: <b>${p1(me.top8)}</b>, top ${E.cut} (the playoff or better): <b>${p1(me.top8 + me.po)}</b>, out: <b>${p1(me.out)}</b>.`;
+  }
+  let need = "";
+  const N = E.need;
+  if (N) {
+    const rows = ["W", "D", "L"].map(k => `<tr><td class="l">${{ W: "Win", D: "Draw", L: "Loss" }[k]}</td><td>${p1(N.p[k])}</td><td>${p1(N.top8[k])}</td><td>${p1(N.top24[k])}</td></tr>`).join("");
+    need = `<div style="margin-top:8px"><b>What you need</b> · next ${N.left > 1 ? "league-phase match" : "and last league-phase match"}: ${esc(N.opp)}, ${N.home ? "home" : "away"}, ${esc(N.date)}. Now: top ${E.direct} ${p1(N.now.top8)}, top ${E.cut} ${p1(N.now.top24)}.
+      <table style="width:auto;margin-top:4px"><thead><tr><th class="l">If you</th><th>Chance</th><th>Top ${E.direct}</th><th>Top ${E.cut}</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  }
+  let ko = "";
+  const K = E.ko;
+  if (K && K.kind === "tie") {
+    const legs = K.legs.map(l => `${l.home ? "home" : "away"} ${esc(l.date)}${l.played ? ` (${l.gf}–${l.ga})` : ""}`).join(", ");
+    ko = `<div style="margin-top:8px"><b>Knockout tie vs ${esc(K.opp)}</b>: ${legs}. ${K.through == null ? "Level on aggregate." : `Chance to go through: <b>${p1(K.through)}</b> (aggregate over the legs, a draw goes 50/50).`}</div>`;
+  } else if (K && K.kind === "draw") {
+    ko = `<div style="margin-top:8px"><b>Knockout playoff</b>, ${K.seeded ? "seeded: you host the second leg" : "unseeded: you host the first leg"}. The draw is not in the data yet; you meet ${K.cands.map(c => `${esc(c.name)} (${ord(c.place)}, <b>${p1(c.through)}</b> to go through)`).join(" or ")}.</div>`;
+  } else if (K) ko = `<div style="margin-top:8px">${esc(K.text)}</div>`;
+  const short = `<table>${euroHead(E)}<tbody>${euroRows(E, false)}</tbody></table>`;
+  const full = `<table>${euroHead(E)}<tbody>${euroRows(E, true)}</tbody></table>`;
+  return `<div class="tile" id="europe"><div class="ttitle">Europe · ${esc(E.name)} ${esc(E.label)}</div><div class="sub">League phase: ${E.n} clubs, ${E.matches} matches each, one table. ${esc(cut)} (UEFA's rule; the save has no table or cut lines). Tiebreaks: ${esc(E.tiebreak)}.</div>
+    <div style="margin:6px 0">${status}</div>${short}${need}${ko}
+    <div class="sub" style="margin-top:6px">${esc(E.method)} A strength marked ~ is estimated from the club's reputation (too few of its players are in the save).</div>
+    ${det("europe-full", "All " + E.n + " clubs", "the whole league phase table", full)}</div>`;
+}
+function euroScout(E) {
+  const row = (a, x, y) => `<tr><td class="l">${a}</td><td>${x ?? "–"}</td><td>${y ?? "–"}</td></tr>`;
+  const badges = E.results.map(m => { const r = m.gf > m.ga ? ["W", "bw"] : m.gf < m.ga ? ["L", "bl"] : ["D", "bd"];
+    return `<span class="badge ${r[1]}" title="${esc(m.date)} ${esc(m.opp)} ${m.home ? "home" : "away"} ${m.gf}–${m.ga}${m.xgf == null ? "" : `, xG ${m.xgf.toFixed(1)}–${m.xga.toFixed(1)}`}">${r[0]}</span> <span class="sub">${m.gf}–${m.ga}</span>`; }).join(" ");
+  const thr = E.threats.length ? `<table><thead><tr><th class="l">Top attackers by CA</th><th>Age</th><th>CA</th><th>PA</th></tr></thead><tbody>${E.threats.map(p => `<tr><td class="l">${esc(p.name)}</td><td>${p.age ?? "–"}</td><td><b>${p.ca}</b></td><td>${p.pa ?? "–"}</td></tr>`).join("")}</tbody></table>` : `<div class="sub">No natural attacker (18+ at a forward position) in the save for this club.</div>`;
+  return `<div class="tile"><div class="ttitle">Next opponent · ${esc(T.europe ? T.europe.name : "Europe")}: ${esc(E.name)}</div>
+    <div class="sub">${E.home ? "Home" : "Away"}, ${esc(E.date)}. A club from outside your league: strength is from CA, results and xG from this competition only.</div>
+    <div class="grid" style="margin-top:6px"><div><table><thead><tr><th class="l"></th><th>${esc(E.name)}</th><th>${esc(T.managed)}</th></tr></thead><tbody>
+      ${row("Best 11, average CA", E.xi, E.xiMine)}${row("Depth: players 12–18, average CA", E.depth, E.depthMine)}</tbody></table>
+      ${badges ? `<div style="margin-top:6px">Results here: ${badges}</div>` : ""}</div><div>${thr}</div></div>
+    <ul class="notes">${E.notes.map(n => `<li>${esc(n)}</li>`).join("")}</ul></div>`;
+}
+function oppTile() {  // the next opponent: a European club (the very next match is in Europe) gets the scouting card, the league comparison stays under it
+  const E = T.opp && T.opp.euro, lg = oppLeagueTile();
+  if (!E) return lg;
+  return euroScout(E) + (lg ? `<details class="tile collapse" data-d="opp-lg"${openD.has("opp-lg") ? " open" : ""}><summary><span class="ttitle">League comparison</span> <span class="sub">· pick a league club to compare</span></summary>${lg}</details>` : "");
+}
+function oppLeagueTile() {
   const O = T.opp, S = T.seasons[0];
   if (!O || !S || !S.clubs.some(c => c.me)) return "";
   const me = S.clubs.find(c => c.me), N = S.clubs.length;
