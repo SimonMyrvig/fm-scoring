@@ -2,7 +2,9 @@
 # [divisions]: a league's competition database id -> its code: the nation, then the tier (ENG3 = League One).
 # A club in none of these shows its nation's code alone (ESP), or, in a nation with leagues here, the tier below them
 # (ENG7: English clubs below the National League North and South, whose leagues aren't loaded).
-# Add a league once it's loaded in a save: score.py import lists any it can't name.
+# A league loaded in the save but missing here is coded by score.py import itself (one nation, 8+ first teams, a table or fixtures that look
+# like a league; tiers by mean club reputation, filling the numbers this file leaves free: FRA1 beside FRA2 and FRA3). It prints each
+# one with its database id: add that line here to pin the code (the guess can be off for a nation's lower tiers).
 
 [divisions]
 11 = "ENG1"        # Premier League

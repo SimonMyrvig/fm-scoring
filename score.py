@@ -544,6 +544,26 @@ def charts(rows, squad, w, cfg):
 
 # --- the players page from the save: every player in the game ---
 
+# The players page's region choice (key h): FIFA nation codes (as the world file's `div` prefix and `nat`) by confederation. A player is in the
+# region of his club's nation (div[:3]); a free agent, or a club with no division, in his nationality's. "Home" is the managed club's nation.
+REGIONS = {
+    "eur": "ALB AND ARM AUT AZE BEL BIH BLR BUL CRO CYP CZE DEN ENG ESP EST FIN FRA FRO GEO GER GIB GRE HUN IRL ISL ISR ITA KAZ KOS LIE LTU LUX "
+           "LVA MDA MKD MLT MNE NED NIR NOR POL POR ROU RUS SCO SMR SRB SUI SVK SVN SWE TUR UKR WAL",
+    "sam": "ARG BOL BRA CHI COL ECU PAR PER URU VEN",
+    "nca": "AIA ANT ARU ATG BAH BER BLZ BRB CAN CRC CUB CUW DMA DOM GLP GRN GUA GUF HAI HON JAM LCA MEX MSR MTQ PAN SKN SLV SMN SXM TCA TRI USA VGB VIN",
+    "aso": "AFG AUS BHR CHN FIJ HKG IDN IND IRN IRQ JPN KGZ KOR KSA KUW LBN MAC MAS MDV NCL NZL OMA PAK PHI PLE QAT SIN SYR THA TJK TKM TLS UAE UZB VAN VIE YEM",
+    "afr": "ALG ANG BDI BEN BFA BOT CGO CHA CIV CMR COD COM CPV CTA DJI EGY EQG ERI ETH GAB GAM GHA GNB GUI KEN LBR LBY LES MAD MAR MLI MOZ MRI MTN MWI NAM NGA NIG "
+           "REU RSA RWA SDN SEN SEY SLE SOM SSD STP SWZ TAN TOG TUN UGA ZAM ZAN ZIM",
+}
+REGIONS = {k: v.split() for k, v in REGIONS.items()}
+REGION_LABELS = [("home", "Home"), ("eur", "Europe"), ("sam", "South America"), ("nca", "North & Central America"), ("aso", "Asia & Oceania"),
+                 ("afr", "Africa"), ("all", "All")]
+REGION_OF = {code: region for region, codes in REGIONS.items() for code in codes}
+# EU and EEA nationalities (no work permit needed in a member club). The save holds ONE nationality per player (no second passport, no
+# work-permit data), so the page's non-EU tag is a hint only: check in FM. Switzerland and the UK are told apart in the tag's tooltip.
+EU_EEA = ("AUT BEL BUL CRO CYP CZE DEN EST FIN FRA GER GRE HUN IRL ITA LVA LTU LUX MLT NED POL POR ROU SVK SVN ESP SWE ISL LIE NOR").split()
+NON_EU_NOTES = {"SUI": "Swiss: not EU / EEA, but EU free-movement terms by treaty", **{c: "UK nationality: not EU since Brexit" for c in ("ENG", "SCO", "WAL", "NIR")}}
+
 WORLD_SHARDS = 128  # the history overlay loads one of these files (players whose uid % 128 = n) when it opens
 
 
@@ -829,6 +849,7 @@ def world_page(save_dir, w, managed, xi=None):
            for r, s in zip(rows, strings) if r["club"] != managed and r.get("loan_from") != managed and keep(r)]  # your own players, and those you've loaned out: the squad page
     data = {"world": True, "total": len(rows), "bar": bar,"date": files[-1].name[:10], "attrs": attrs, "clubs": list(clubs), "divs": list(divs), "rows": out,
             "cap": PERSUADE_CAP * my_rep if my_rep else None, "bars": bars, "myRep": my_rep, "myDiv": my_div, "myNat": my_div[:3] or "ENG", "managed": managed,
+            "regionOf": REGION_OF, "regionLabels": REGION_LABELS, "euEea": EU_EEA, "nonEuNotes": NON_EU_NOTES,
             "shards": WORLD_SHARDS, "scoring": {"win": w.get("win", {}), "gk_pts": w.get("gk_pts", {}), "age": w["age_benchmark"]}}
     cols = player_cols(w, True)
     cols.insert(2, {"key": "div", "label": "Div"})
@@ -5588,6 +5609,35 @@ def round_chart(data):
                                 for p in data["players"]]}
 
 
+def split_chart(data, out):
+    """The charts page's data split by division, so the page embeds only the managed club's squad and loads a division when it is picked
+    (a file:// page can load scripts, not fetch files): `data` (already round_chart'd) -> the page's inline data, and out/<save>/charts/<n>.js
+    (`CHARTDIV(n,[players])`, n = the division's place in sorted order) per division with players other than the squad. The inline data
+    carries `divisions` (code -> player count: what makes a division, MIN_DIVISION in the page), `files` (code -> n), `shared` (codes
+    from leagues/) and `axis` (the axes span every division, so they can't depend on which are loaded: [min, max] of the role score of the
+    first-team players in their best role, and of %win against minutes and against rating)."""
+    players = data["players"]
+    counts = {}
+    for p in players:
+        if p.get("division"):
+            counts[p["division"]] = counts.get(p["division"], 0) + 1
+    big = {d for d, n in counts.items() if n >= MIN_DIVISION}
+    pool = [p for p in players if not p.get("squad") and p.get("division") in big]
+    rng = lambda vs: [min(vs), max(vs)] if vs else None
+    axis = {"score": rng([p["scores"][p["best"]] for p in pool if p.get("core") and p.get("best") in p["scores"]]),
+            "winMinutes": rng([p["win"] for p in pool if p.get("win") is not None and p.get("minutes") is not None]),
+            "winRating": rng([p["win"] for p in pool if p.get("win") is not None and p.get("rating") is not None and 5.8 <= p["rating"] <= 7.6])}
+    codes = sorted(d for d in counts)
+    files = {d: n for n, d in enumerate(codes)}
+    folder = out / "charts"
+    folder.mkdir(exist_ok=True)
+    for d, n in files.items():
+        ps = [p for p in players if p.get("division") == d and not p.get("squad")]
+        (folder / f"{n}.js").write_text(f"CHARTDIV({n},{dumps(ps)});".replace("</", "<\\/"), encoding="utf-8")
+    return {**data, "players": [p for p in players if p.get("squad") or not p.get("division")], "divisions": counts, "files": files,
+            "shared": sorted({p["division"] for p in players if p.get("ref") and p.get("division")}), "axis": axis}
+
+
 def write_pages(save, config, cfg, pages, extras=None, history=None):
     out = ROOT / "out" / save
     out.mkdir(parents=True, exist_ok=True)
@@ -5618,7 +5668,7 @@ def write_pages(save, config, cfg, pages, extras=None, history=None):
         nav = "".join(f'<span class="ngrp"><span class="nlab">{area}</span>' + "".join(f'<a href="{p}.html"{on if p == page else ""}>{keys[p]} {labels[p]}</a>' for p in ps) + '</span>'
                       for area, ps in PAGE_AREAS)
         nav += "".join(f'<a class="extra" href="{p}.html"{on if p == page else ""}>{labels[p]}</a>' for p in EXTRA_PAGES if p in shown or p == page)
-        data = dumps(round_chart(data) if page == "charts" else data).replace("</", "<\\/")  # a "</script>" in a name can't end the script
+        data = dumps(split_chart(round_chart(data), out) if page == "charts" else data).replace("</", "<\\/")  # a "</script>" in a name can't end the script
         template = (ROOT / {"charts": "charts.html", "tactics": "tactics.html", "finance": "finance.html"}.get(page, "template.html")).read_text(encoding="utf-8")
         page_html = (template.replace("__THEME__", theme).replace("__SORT__", sort_js).replace("__NAV__", nav)
                      .replace("__TITLE__", f"{home} · {labels[page]}").replace("__SAVE__", save)
@@ -5812,8 +5862,57 @@ def read_csv(path):
         return [dict(zip(head, row)) for row in rd if row]  # about twice as fast as DictReader
 
 
+def auto_league_codes(cand, clubs, nations, coded, div):
+    """Codes for the one-nation leagues that are loaded but not in divisions.toml: {database id: (code, club uids)}. `cand`: {database id:
+    {"uids": first teams, "per": {uid: matches}}} (a table's clubs, or a competition's shape from the fixtures); `coded` = divisions.toml's
+    [divisions]; `div` = each club's code so far (a club already in a coded league is left there). A league needs 8+ men's first teams
+    from one nation (a continental competition has several nations). A club in several candidates (a Brazilian state championship beside
+    the national league) belongs to the one where it plays most matches, then the higher-reputation one; a league left with under 8
+    clubs goes. Tier = a number the nation's coded leagues don't use, the highest mean club reputation first (ESP1, ESP2 ...; FRA with
+    FRA2 and FRA3 coded gets FRA1). Only a guess at the real league: pin it by adding the printed `id = "code"` line to divisions.toml."""
+    rep = lambda u: int(clubs[u]["reputation"] or 0)
+    taken = {u for u, d in div.items() if re.search(r"\d$", d)}  # already in a coded league
+    live = {}
+    for db, c in cand.items():
+        uids = {u for u in c["uids"] if u in clubs and clubs[u].get("gender") != "women" and u not in taken}
+        if len(uids) >= 8 and len({clubs[u]["nation_id"] for u in uids}) == 1:
+            live[db] = {"uids": uids, "per": c["per"]}
+    members = {}
+    for _ in range(3):  # a league that falls under 8 clubs frees its clubs for the others
+        members = {}
+        mean = {db: sum(rep(u) for u in c["uids"]) / len(c["uids"]) for db, c in live.items()}
+        for u in sorted({u for c in live.values() for u in c["uids"]}):
+            best = max((db for db, c in live.items() if u in c["uids"]), key=lambda db: (live[db]["per"].get(u, 0), mean[db], -int(db)))
+            members.setdefault(best, []).append(u)
+        small = [db for db in live if len(members.get(db, ())) < 8]
+        if not small:
+            break
+        for db in small:
+            del live[db]
+    members = {db: us for db, us in members.items() if db in live and len(us) >= 8}
+    used = {}  # nation code -> tiers of its coded leagues
+    for code in coded.values():
+        m = re.match(r"([A-Z]{3})(\d+)", code)
+        used.setdefault(m.group(1), set()).add(int(m.group(2)))
+    out = {}
+    by_nation = {}
+    for db, us in members.items():
+        nat = nations.get(clubs[us[0]]["nation_id"])
+        if nat:
+            by_nation.setdefault(nat, []).append((-sum(rep(u) for u in us) / len(us), int(db), db))
+    for nat, leagues in by_nation.items():
+        tier = 0
+        for _, _, db in sorted(leagues):
+            tier += 1
+            while tier in used.get(nat, ()):
+                tier += 1
+            out[db] = (f"{nat}{tier}", sorted(members[db]))
+    return out
+
+
 def club_divisions(tmp, clubs):
-    """Each club's division code: its first team's league (ENG3), else its nation's code (ESP); plus leagues with no code."""
+    """Each club's division code: its first team's league (ENG3), else its nation's code (ESP); plus the leagues given a code here
+    (`unnamed`: (database id, code, club names)). A league loaded in the save but not in divisions.toml is coded by `auto_league_codes`."""
     codes = load_toml(DIVISIONS)
     nations = {n["nation_id"]: codes["nations"].get(n["database_id"], "") for n in read_csv(tmp / "nations.csv")}
     comp_db = {c["id"]: c["database_id"] for c in read_csv(tmp / "competitions.csv")}
@@ -5821,7 +5920,7 @@ def club_divisions(tmp, clubs):
     comps = {}  # competition -> its tables' teams (a split league or a cup's groups has several tables)
     for t in json.loads((tmp / "league_tables.json").read_text(encoding="utf-8")):
         comps.setdefault(comp_db.get(str(t["competition_id"])), []).append([x for x in t["teams"] if x["club_uid"] is not None])
-    unnamed = {}
+    cand = {}  # leagues with no code yet: database id -> {"uids": first teams, "per": {uid: matches this season}}
     for db, tables in comps.items():
         tables = [teams for teams in tables if len(teams) >= 8]  # not cup groups or play-offs (the Premier League has a 2-team table)
         if not tables or any(x["team_slot"] != 0 for teams in tables for x in teams):  # nor youth or reserve leagues
@@ -5829,8 +5928,8 @@ def club_divisions(tmp, clubs):
         uids = [str(x["club_uid"]) for teams in tables for x in teams]
         if db in codes["divisions"]:
             div.update({u: codes["divisions"][db] for u in uids})
-        elif len({clubs[u]["nation_id"] for u in uids if u in clubs}) == 1:  # one nation's league (not a continental one): no code yet
-            unnamed[db] = [clubs[u]["short_name"] for u in uids[:4] if u in clubs]
+        else:
+            cand[db] = {"uids": set(uids), "per": {}}
     # a coded league with no qualifying table (its season is over: FM drops or resets the table in the off-season) is read from its
     # fixtures: the club set of its latest season in the data (the next season's once FM has made them: promotion and relegation
     # are then applied). Only coded leagues, so a cup or a reserve competition is never read as a division.
@@ -5841,11 +5940,23 @@ def club_divisions(tmp, clubs):
         db = comp_db.get(cid)
         if db in codes["divisions"] and db not in tabled and years:
             div.update({u: codes["divisions"][db] for u in map(str, years[max(years, key=int)]) if u in div})
+    # leagues in no table (FM keeps none for many leagues, and drops them in the off-season) are found from the fixtures' shape
+    # (fmsave_read's league_shape.json: competitions where about every pair of 8-40 first teams meets, so not cups)
+    ls = tmp / "league_shape.json"
+    for cid, years in (json.loads(ls.read_text(encoding="utf-8")) if ls.exists() else {}).items():
+        db = comp_db.get(cid)
+        if db is not None and db not in codes["divisions"] and years:
+            per = {str(u): n for u, n in years[max(years, key=int)]["per"].items()}
+            cand[db] = {"uids": set(per), "per": per}
+    auto = auto_league_codes(cand, clubs, nations, codes["divisions"], div)
+    for db, (code, uids) in auto.items():
+        div.update({u: code for u in uids})
+    unnamed = [(db, code, [clubs[u]["short_name"] for u in uids[:4]]) for db, (code, uids) in sorted(auto.items(), key=lambda x: x[1][0])]
     # a nation with coded leagues: its clubs in none of them are below them all (ENG7: English clubs below step 6), unless
     # their reputation is above every club's in its lowest coded league: then a league the save has no table for (a top
     # league, or a club in European competition), so the nation's code alone
     bottom = {}
-    for code in codes["divisions"].values():
+    for code in [*codes["divisions"].values(), *(c for c, _ in auto.values())]:
         m = re.match(r"([A-Z]{3})(\d+)", code)
         bottom[m.group(1)] = max(bottom.get(m.group(1), 0), int(m.group(2)))
     rep = lambda u: int(clubs[u]["reputation"] or 0) if u in clubs else 0
@@ -6136,8 +6247,8 @@ def import_save(save, config, save_file=None, match=True, finance=True):
         wr.writerows(rows)
     written.append(f"world/{out.name} ({len(rows)}{f'; {nameless} without a name left out' if nameless else ''})")
     written += [x for x in (staff_note, match_note, finance_note) if x]
-    for db, names in unnamed.items():
-        print(f"League {db} ({', '.join(names)}, …) has no code: add it to leagues/divisions.toml's [divisions]")
+    for db, code, names in unnamed:
+        print(f"League {db} ({', '.join(names)}, …) is not in leagues/divisions.toml: coded {code} by mean club reputation; to fix it, add `{db} = \"{code}\"` to [divisions]")
 
     # a new squad screen and staff screen: whoever's gone, joined or come back since the last one is now in the files
     text = (save_dir / "save.toml").read_text(encoding="utf-8")

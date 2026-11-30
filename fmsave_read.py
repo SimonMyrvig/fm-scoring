@@ -110,6 +110,21 @@ def task_leagues(save, out, match, cur):
                     seen.setdefault(f.competition_id, {}).setdefault(f.season_start_year, set()).add(uid)
         (out / "league_clubs.json").write_text(json.dumps({str(c): {str(y): sorted(u) for y, u in ys.items() if len(u) >= 8}
                                                            for c, ys in seen.items()}), encoding="utf-8")
+        # The shape of each competition's season, for score.py to tell a league from a cup (no type is stored): first-team matches in all
+        # (`m`) and each club's (`per`). A league has about every pair of its clubs meeting (m >= half of n(n-1)/2, 8-40 clubs); a cup's
+        # groups or knockout rounds have far fewer. Only those are written.
+        shape = {}
+        for f in fixtures:
+            if f.season_start_year is None or f.season_start_year < cur - 1 or f.home_club_uid is None or f.away_club_uid is None:
+                continue
+            if f.home_team_slot == 0 and f.away_team_slot == 0:
+                e = shape.setdefault(f.competition_id, {}).setdefault(f.season_start_year, {"m": 0, "per": {}})
+                e["m"] += 1
+                for uid in (f.home_club_uid, f.away_club_uid):
+                    e["per"][uid] = e["per"].get(uid, 0) + 1
+        (out / "league_shape.json").write_text(json.dumps({str(c): {str(y): e for y, e in ys.items()
+                                                                    if 8 <= len(e["per"]) <= 40 and e["m"] >= len(e["per"]) * (len(e["per"]) - 1) / 4}
+                                                           for c, ys in shape.items()}), encoding="utf-8")
         if match:
             comps = {t["competition_id"] for t in rows}
             # cur = the game's season (from the game date), not the latest season of any played fixture: a few played fixtures
