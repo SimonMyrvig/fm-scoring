@@ -1102,6 +1102,25 @@ TILE_RENDER.loans = f => {
       <th class="num" title="current ability now against when the loan began">CA change</th><th title="how the loan is going">Verdict</th></tr></thead>
     <tbody>${f.rows.map(loanRow).join("")}</tbody></table></div>`;
 };
+// Plan page: fixture congestion and rotation (rotation_tile() in score.py): the coming matches, each starter's load, who can be rested
+const ROT_CLASS = { "rotate freely": "t4", "rotate with care": "t2", "don't rotate": "t0" };
+TILE_RENDER.rotation = f => {
+  const s = f.schedule, L = f.load;
+  const sched = s.rows.length ? `<table><thead><tr><th class="num" title="match date">Date</th><th title="competition and round">Competition</th><th>Opponent</th><th title="home or away">H/A</th>
+      <th class="num" title="days since the previous match (played or scheduled)">Rest</th><th title="congested: under 3 days of rest, or 3 matches within 8 days (the last matches played count)">Flag</th></tr></thead>
+    <tbody>${s.rows.map(r => `<tr><td class="num">${esc(r.date)}</td><td>${esc(r.comp)}${r.round ? ` <span class="sub">${esc(r.round)}</span>` : ""}</td><td>${esc(r.opp)}</td><td>${r.home ? "H" : "A"}</td>
+      <td class="num ${r.rest != null && r.rest < 3 ? "t0" : ""}">${r.rest == null ? "–" : r.rest + " d"}</td><td class="${r.why.length ? "t0" : "dim"}">${esc(r.why.join(", "))}</td></tr>`).join("")}</tbody></table>` : "";
+  const load = r => r.since == null ? `<td class="num dim">–</td>` :
+    `<td class="num ${r.share != null && r.share >= f.heavy ? "t1" : ""}" title="${r.since} minutes since ${esc(L.from)}${L.possible ? ` of ${L.possible} possible (${Math.round(r.share * 100)}%)` : ""}">${r.since}${r.share != null ? ` <span class="sub">${Math.round(r.share * 100)}%</span>` : ""}</td>`;
+  return `<div class="tile xi" id="t-rotation"><div class="ttitle">${esc(f.pos)} <span class="sub">· ${esc(f.summary)}${s.congested ? ` · <span class="t0">${s.congested} congested</span>` : ""}</span></div>
+    ${s.note ? `<div class="sub">${esc(s.note)}</div>` : ""}${sched}
+    ${f.slots.length ? `<table><thead><tr><th>Slot</th><th>Starter</th>
+      <th class="num" title="${L ? `minutes played since the import of ${esc(L.from)} (${L.days} days), and the share of the ${L.possible} minutes the first team's matches in that span offered; orange from ${Math.round(f.heavy * 100)}%. A difference of two season totals: there are no per-match minutes` : "no earlier import in this season to compare with"}">Mins ${L ? `since ${esc(L.from.slice(5))}` : "recent"}</th>
+      <th class="num" title="league and cup minutes this season">Season</th><th>Cover</th><th class="num" title="the cover's minutes this season">Cover mins</th>
+      <th class="num" title="starter's score minus the cover's, at this slot">Gap</th><th title="gap up to 0.5: rotate freely; up to 1.5: with care; above, or no cover: don't">Verdict</th></tr></thead>
+      <tbody>${f.slots.map(r => `<tr><td>${esc(r.slot)}</td><td>${esc(r.starter || "–")}</td>${load(r)}<td class="num">${r.mins ?? "–"}</td><td>${esc(r.cover || "none")}</td><td class="num">${r.coverMins ?? "–"}</td>
+        <td class="num ${r.gap > 1.5 ? "t0" : ""}">${r.gap == null ? "–" : r.gap.toFixed(1)}</td><td class="${ROT_CLASS[r.verdict] || "dim"}">${esc(r.verdict || "–")}</td></tr>`).join("")}</tbody></table>` : ""}</div>`;
+};
 // The plan page's decision strip (decision_strip() in score.py): counts, each linking to its tile
 TILE_RENDER.decision = f => `<div class="tile xi strip">${f.items.map(i => {
   const n = `<b class="${!i.n ? "dim" : i.text === "ready to promote" ? "t4" : i.text === "declining" ? "t0" : i.text === "to loan out" ? "t1" : ""}">${i.n}</b> ${esc(i.text)}`;
