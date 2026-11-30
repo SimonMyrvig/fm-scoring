@@ -20,11 +20,11 @@ Save in FM, run an update, and the pages rebuild. Press 1 to 8 to move between t
 
 | Key | Page | What it answers |
 |---|---|---|
-| 1 | Squad | How good each player is at each position, contracts, status and form. On top, "What to do now": wages over budget, contracts to renew, signings worth making, youth to promote, staff to hire, the next match |
-| 2 | Plan | Your best XI for your tactic and who covers each slot, the youth pathway, players out on loan, risers and fallers, who is declining, and a sell list |
-| 3 | Signings | Who would improve each slot in your XI within your real transfer budget and wage room (read from the save), whether the transfer window is open, what more money would buy (free, €250K, €1M, €3M), and what selling your surplus would let you afford (**f**) |
-| 4 | Players | Every player in the game, filtered to those you could realistically sign |
-| 5 | Tactics | Your team against the league: chances created and allowed, form, home and away, points against expected points, the next opponent, and the league table with a simulated rest of the season (title, Europe, relegation chances) |
+| 1 | Squad | How good each player is at each position, contracts, status and form, as player cards (**k** switches to the table). On top, "What to do now": wages over budget, contracts to renew, signings worth making, youth to promote, staff to hire, the next match |
+| 2 | Plan | Your best XI as a pitch for your tactic with the cover under each slot, the youth pathway as cards by verdict, fixtures and rotation, players out on loan, risers and fallers, who is declining, and a sell list |
+| 3 | Tactics | Your team against the league: chances created and allowed, form, home and away, points against expected points, the next opponent, Europe, and the league table with a simulated rest of the season (title, Europe, relegation chances) |
+| 4 | Signings | Who would improve each slot in your XI within your real transfer budget and wage room (read from the save), whether the transfer window is open, what more money would buy (free, €250K, €1M, €3M), and what selling your surplus would let you afford (**f**) |
+| 5 | Players | Every player in the game, filtered to those you could realistically sign |
 | 6 | Finance | Balance, budgets and wages against your division, and how much wage you need to cut if you are over budget |
 | 7 | Staff | Every staff member scored for each job, open places in your staff, and staff who would beat yours |
 | 8 | Charts | Your squad against a whole division |
