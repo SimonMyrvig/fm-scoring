@@ -61,6 +61,9 @@
 66029602 = "KOR2"  # K League 2
 7920263 = "KSA1"   # Saudi Pro League
 215363 = "AUS1"    # A-League
+2 = "BEL2"         # Challenger Pro League (the Pro League itself has no database id in fmsave: auto-coded BEL1)
+2000370106 = "BEL3" # National Division 1
+2000370107 = "BEL4" # Division 2 (one of its groups)
 
 # [not_leagues]: competitions that look like a league (one nation, 8+ first teams) but aren't a national tier, so import never codes them:
 # Brazil's state championships (run beside Série A / B; each is one state's clubs).

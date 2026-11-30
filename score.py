@@ -5938,6 +5938,17 @@ def read_csv(path):
         return [dict(zip(head, row)) for row in rd if row]  # about twice as fast as DictReader
 
 
+def _dbkey(comp_db, cid):
+    """A competition's key in divisions.toml: its database id; a competition fmsave gives none (the Belgian Pro League in a Danish save) gets
+    "c<save's competition id>", which auto-coding can use but divisions.toml can't pin (the id is the save's own)."""
+    db = comp_db.get(cid)
+    return db if db else (f"c{cid}" if cid is not None else None)
+
+
+def _dbnum(db):
+    return int(db) if str(db).isdigit() else 0
+
+
 def auto_league_codes(cand, clubs, nations, coded, div):
     """Codes for the one-nation leagues that are loaded but not in divisions.toml: {database id: (code, club uids)}. `cand`: {database id:
     {"uids": first teams, "per": {uid: matches}}} (a table's clubs, or a competition's shape from the fixtures); `coded` = divisions.toml's
@@ -5950,8 +5961,6 @@ def auto_league_codes(cand, clubs, nations, coded, div):
     taken = {u for u, d in div.items() if re.search(r"\d$", d)}  # already in a coded league
     live = {}
     for db, c in cand.items():
-        if not str(db).isdigit():  # a competition fmsave gives no database id (seen in a real save): it couldn't be pinned in divisions.toml
-            continue
         uids = {u for u in c["uids"] if u in clubs and clubs[u].get("gender") != "women" and u not in taken}
         if len(uids) >= 8 and len({clubs[u]["nation_id"] for u in uids}) == 1:
             live[db] = {"uids": uids, "per": c["per"]}
@@ -5960,7 +5969,7 @@ def auto_league_codes(cand, clubs, nations, coded, div):
         members = {}
         mean = {db: sum(rep(u) for u in c["uids"]) / len(c["uids"]) for db, c in live.items()}
         for u in sorted({u for c in live.values() for u in c["uids"]}):
-            best = max((db for db, c in live.items() if u in c["uids"]), key=lambda db: (live[db]["per"].get(u, 0), mean[db], -int(db)))
+            best = max((db for db, c in live.items() if u in c["uids"]), key=lambda db: (live[db]["per"].get(u, 0), mean[db], -_dbnum(db)))
             members.setdefault(best, []).append(u)
         small = [db for db in live if len(members.get(db, ())) < 8]
         if not small:
@@ -5977,7 +5986,7 @@ def auto_league_codes(cand, clubs, nations, coded, div):
     for db, us in members.items():
         nat = nations.get(clubs[us[0]]["nation_id"])
         if nat:
-            by_nation.setdefault(nat, []).append((-sum(rep(u) for u in us) / len(us), int(db), db))
+            by_nation.setdefault(nat, []).append((-sum(rep(u) for u in us) / len(us), _dbnum(db), db))
     for nat, leagues in by_nation.items():
         tier = 0
         for _, _, db in sorted(leagues):
@@ -5997,7 +6006,7 @@ def club_divisions(tmp, clubs):
     div = {uid: nations.get(c["nation_id"], "") for uid, c in clubs.items()}
     comps = {}  # competition -> its tables' teams (a split league or a cup's groups has several tables)
     for t in json.loads((tmp / "league_tables.json").read_text(encoding="utf-8")):
-        comps.setdefault(comp_db.get(str(t["competition_id"])), []).append([x for x in t["teams"] if x["club_uid"] is not None])
+        comps.setdefault(_dbkey(comp_db, str(t["competition_id"])), []).append([x for x in t["teams"] if x["club_uid"] is not None])
     cand = {}  # leagues with no code yet: database id -> {"uids": first teams, "per": {uid: matches this season}}
     for db, tables in comps.items():
         tables = [teams for teams in tables if len(teams) >= 8]  # not cup groups or play-offs (the Premier League has a 2-team table)
@@ -6015,14 +6024,14 @@ def club_divisions(tmp, clubs):
               and any(len(t) >= 8 for t in tables) and not any(x["team_slot"] != 0 for t in tables for x in t if len(t) >= 8)}
     lc = tmp / "league_clubs.json"  # older imports of fmsave_read lack it
     for cid, years in (json.loads(lc.read_text(encoding="utf-8")) if lc.exists() else {}).items():
-        db = comp_db.get(cid)
+        db = _dbkey(comp_db, cid)
         if db in codes["divisions"] and db not in tabled and years:
             div.update({u: codes["divisions"][db] for u in map(str, years[max(years, key=int)]) if u in div})
     # leagues in no table (FM keeps none for many leagues, and drops them in the off-season) are found from the fixtures' shape
     # (fmsave_read's league_shape.json: competitions where about every pair of 8-40 first teams meets, so not cups)
     ls = tmp / "league_shape.json"
     for cid, years in (json.loads(ls.read_text(encoding="utf-8")) if ls.exists() else {}).items():
-        db = comp_db.get(cid)
+        db = _dbkey(comp_db, cid)
         if db is not None and db not in codes["divisions"] and years:
             per = {str(u): n for u, n in years[max(years, key=int)]["per"].items()}
             cand[db] = {"uids": set(per), "per": per}
@@ -6327,7 +6336,8 @@ def import_save(save, config, save_file=None, match=True, finance=True):
     written.append(f"world/{out.name} ({len(rows)}{f'; {nameless} without a name left out' if nameless else ''})")
     written += [x for x in (staff_note, match_note, finance_note) if x]
     for db, code, names in unnamed:
-        print(f"League {db} ({', '.join(names)}, …) is not in leagues/divisions.toml: coded {code} by mean club reputation; to fix it, add `{db} = \"{code}\"` to [divisions]")
+        print(f"League {db} ({', '.join(names)}, …) is not in leagues/divisions.toml: coded {code} by mean club reputation; "
+                  + (f"to fix it, add `{db} = \"{code}\"` to [divisions]" if str(db).isdigit() else "it has no database id, so it can't be pinned (coded on every import)"))
 
     # a new squad screen and staff screen: whoever's gone, joined or come back since the last one is now in the files
     text = (save_dir / "save.toml").read_text(encoding="utf-8")
