@@ -804,6 +804,23 @@ def xi_bars(mine, xi, w, attrs):
     return {k: round(v, 3) for k, v in bars.items()} or None
 
 
+def grow_pers(r):
+    """[professionalism, ambition] of a world row for the players page's Proj column: only where growth adjustments apply (age <= GROWTH_ADJ_AGE
+    and PA - CA >= GROWTH_ADJ_GAP), else [None, None] (the projection ignores them there, so the page doesn't need them)."""
+    if r.get("age") and r.get("ca") and r.get("pa") and int(r["age"]) <= GROWTH_ADJ_AGE and int(r["pa"]) - int(r["ca"]) >= GROWTH_ADJ_GAP:
+        return [int(r[k]) if r.get(k) else None for k in ("professionalism", "ambition")]
+    return [None, None]
+
+
+def growth_page(model):
+    """The growth model as the players page needs it (WORLD.growth; template.html's growCell / projCA must stay in step with _growth_cell,
+    _growth_adj and project_ca, 12 months, no momentum): cells {"age:bucket": [p10, p50, p90]}, the fallback table, the shifts and cuts."""
+    return {"ages": list(GROWTH_AGES), "gapCuts": list(GROWTH_GAP_CUTS), "cells": {k: v[:3] for k, v in model["cells"].items()},
+            "fallback": [[lo, hi, [list(t) for t in row]] for (lo, hi), row in GROWTH_FALLBACK],
+            "prof": model["prof"], "amb": model["amb"], "profCuts": list(GROWTH_PROF_CUTS), "ambCuts": list(GROWTH_AMB_CUTS),
+            "adjAge": GROWTH_ADJ_AGE, "adjGap": GROWTH_ADJ_GAP}
+
+
 def world_page(save_dir, w, managed, xi=None):
     """The players page from the latest world file: compact rows the page decodes and scores itself (those who could be
     targets: see WORLD_CA_MARGIN), and the reputation cap and division the page's toggles start from. None without a world file."""
@@ -846,10 +863,12 @@ def world_page(save_dir, w, managed, xi=None):
             int(r["minutes"]) if r["minutes"] else None, float(r["rating"]) if r["rating"] else None, s, pers(r),
             r.get("positions") or None, (r.get("loan_from") or 1) if r.get("loan") else None,  # on loan: from this club (1: not known)
            days_left(r, game), int(r["ca"]) if r.get("ca") else None, int(r["pa"]) if r.get("pa") else None,
-            int(parent_view(r)["club_rep"]) if parent_view(r).get("club_rep") else None]  # contract: days from the game date; last: the player's club's reputation (his parent club's on loan)
+            int(parent_view(r)["club_rep"]) if parent_view(r).get("club_rep") else None,  # contract: days from the game date; then the player's club's reputation (his parent club's on loan)
+            *grow_pers(r)]  # last two: professionalism, ambition (only where the growth model uses them)
            for r, s in zip(rows, strings) if r["club"] != managed and r.get("loan_from") != managed and keep(r)]  # your own players, and those you've loaned out: the squad page
     data = {"world": True, "total": len(rows), "bar": bar,"date": files[-1].name[:10], "attrs": attrs, "clubs": list(clubs), "divs": list(divs), "rows": out,
             "cap": PERSUADE_CAP * my_rep if my_rep else None, "bars": bars, "myRep": my_rep, "myDiv": my_div, "myNat": my_div[:3] or "ENG", "managed": managed,
+            "growth": growth_page(growth_model(save_dir)),
             "regionOf": REGION_OF, "regionLabels": REGION_LABELS, "euEea": EU_EEA, "nonEuNotes": NON_EU_NOTES,
             "shards": WORLD_SHARDS, "scoring": {"win": w.get("win", {}), "gk_pts": w.get("gk_pts", {}), "age": w["age_benchmark"]}}
     cols = player_cols(w, True)
@@ -859,11 +878,14 @@ def world_page(save_dir, w, managed, xi=None):
         cols[at:at] = [{"key": "contract", "label": "Contract", "num": True, "fmt": "cdate", "title": "contract end (blank: none); sorts by time left; filter in months left: contract<=6"},
                        {"key": "ca", "label": "CA", "num": True, "title": "current ability, FM's 1–200 (the true number; FM shows stars)"},
                        {"key": "pa", "label": "PA", "num": True, "title": "potential ability, FM's 1–200"},
-                       {"key": "potGap", "label": "Pot gap", "num": True, "title": "PA minus CA: room left to grow"}]
+                       {"key": "potGap", "label": "Pot gap", "num": True, "title": "PA minus CA: room left to grow"},
+                       {"key": "proj", "label": "Proj", "num": True, "fmt": "proj",
+                        "title": "projected CA in 12 months (median), capped at his PA; hover a cell for the 10th-90th percentile. The growth model fitted on this save's world "
+                                 "files (age, PA - CA, professionalism and ambition); unlike the plan page it leaves out momentum (his pace over the last months)"}]
     # Default view for people: the rest ("more": Left, the score at each position, %win, GKpts, vs Age, Pot gap, Nat, and Maybe where the model isn't
     # fitted) shows with the page's "all columns" (v)
     for c in cols:
-        if c.get("fmt") in ("f1", "win") or c["key"] in ("left", "pts", "potGap", "nat", "vsAge"):
+        if c.get("fmt") in ("f1", "win") or c["key"] in ("left", "pts", "potGap", "proj", "nat", "vsAge"):
             c["more"] = True
     at = next(i for i, c in enumerate(cols) if c["key"] == "best") + 1
     extra = [{"key": "score", "label": "Score", "num": True, "fmt": "score", "title": "the best position's score, on FM's 1–20 scale"}]
@@ -2041,7 +2063,11 @@ def write_world_history(save, out):
     stamp_file.unlink(missing_ok=True)  # an interrupted build must not look finished
     cached = _history_cache_load(folder, files)
     done, names, hist = cached or (0, None, {})
+    cache_text = None
     for path in files[done:]:  # oldest first; every file must have its attributes in the same order
+        if path is files[-1]:  # the state before the newest file is what the cache keeps (see _history_cache_load)
+            cache_text = json.dumps({"v": HISTORY_VERSION, "cv": 2, "files": [file_fp(p) for p in files[:-1]], "names": names,
+                                     "hist": hist}, ensure_ascii=False, separators=(",", ":"))
         attrs, rows = read_world(path)
         if names and attrs != names:
             if cached:  # the cache was built under another order: start over
@@ -2063,11 +2089,7 @@ def write_world_history(save, out):
             else:
                 prev = kept[-1]
             if snap[1:] != prev[1:]:
-    cache_text = None
                 kept.append(snap)
-        if path is files[-1]:  # the state before the newest file is what the cache keeps (see _history_cache_load)
-            cache_text = json.dumps({"v": HISTORY_VERSION, "cv": 2, "files": [file_fp(p) for p in files[:-1]], "names": names,
-                                     "hist": hist}, ensure_ascii=False, separators=(",", ":"))
                 h[1] = None
             else:
                 h[1] = snap

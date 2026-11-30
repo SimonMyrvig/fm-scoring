@@ -452,7 +452,8 @@ const posInfo = (r, o) => {  // into o (the row itself, or a world row's scores)
 // A world row scores lazily: 128k rows, but only those shown, sorted on or filtered by a score need one. Its score fields (and
 // posText / posHtml) are getters on the prototype that score the row on first read (into r.sc), so everything else just reads r.win.
 class WorldRow {
-  constructor(uid, name, pos, loanFrom, club, div, nat, age, foot, wage, value, rep, keeper, minutes, rating, s, pers, cdays, ca, pa, clubRep) {
+  constructor(uid, name, pos, loanFrom, club, div, nat, age, foot, wage, value, rep, keeper, minutes, rating, s, pers, cdays, ca, pa, clubRep, prof, amb) {
+    this.prof = prof ?? null; this.amb = amb ?? null;
     this.clubRep = clubRep ?? null;
     this.uid = uid; this.name = name; this.pos = pos; this.loan = loanFrom ? "in" : null; this.loanFrom = typeof loanFrom === "string" ? loanFrom : null;
     this.club = club; this.div = div; this.nat = nat; this.age = age; this.foot = foot; this.wage = wage; this.value = value; this.valueLo = value; this.rep = rep;
@@ -478,6 +479,31 @@ const gainOf = (r, o) => {
   }
   return g;
 };
+// Proj (players page, `v`): his CA 12 months on, median, with the 10th-90th percentile in the cell's hover. score.py growth_page() ships the fitted
+// growth model (WORLD.growth); growCell / projCA below mirror _growth_cell, _growth_adj and project_ca (one 12-month step) in score.py: keep them in step.
+// No momentum (a player's pace over the last months; the plan page has it). pyRound = Python's round() (halves to even), so the two agree.
+const pyRound = x => { const f = Math.floor(x), d = x - f; return d < .5 ? f : d > .5 ? f + 1 : f % 2 === 0 ? f : f + 1; };
+const growCell = (G, age, gap) => {
+  const a = Math.min(Math.max(age, G.ages[0]), G.ages[1]), b = G.gapCuts.filter(c => c <= gap).length;
+  const c = G.cells[a + ":" + b];
+  if (c) return c;
+  for (const [lo, hi, row] of G.fallback) if (lo <= a && a <= hi) return row[b];
+  return [0, 0, 0];
+};
+const projCA = r => {  // [p10, median, p90] CA in 12 months, or null; cached on the row
+  if (r._proj !== undefined) return r._proj;
+  const G = WORLD.growth;
+  if (!G || r.ca == null || r.pa == null || r.age == null) return (r._proj = null);
+  const [p10, p50, p90] = growCell(G, r.age, r.pa - r.ca), cap = Math.max(r.pa, r.ca);
+  let adj = 0;
+  if (r.age <= G.adjAge && r.pa - r.ca >= G.adjGap) {
+    if (r.prof != null) adj += G.prof[G.profCuts.filter(c => r.prof >= c).length];
+    if (r.amb != null) adj += G.amb[G.ambCuts.filter(c => r.amb >= c).length];
+  }
+  const mid = Math.min(cap, Math.max(1, r.ca + p50 + adj));
+  const lo = Math.max(1, pyRound(mid - Math.pow((p50 - p10) ** 2, .5))), hi = Math.min(cap, pyRound(mid + Math.pow((p90 - p50) ** 2, .5))), m = pyRound(mid);
+  return (r._proj = [Math.min(lo, m), m, Math.max(hi, m)]);
+};
 const ensure = r => {  // score a world row (once): r.sc = { positions, best, score, vsAge, win, pts, gain, posText, posHtml }
   if (r.sc) return r;
   r.sc = scoreString(r.s, r.keeper, r.age, r.pos);
@@ -485,10 +511,11 @@ const ensure = r => {  // score a world row (once): r.sc = { positions, best, sc
   if (r.pos) posInfo(r, r.sc);
   return r;
 };
+if (WORLD) Object.defineProperty(WorldRow.prototype, "proj", { configurable: true, get() { return projCA(this)?.[1] ?? null; } });
 if (WORLD) for (const k of [...POSITIONS, "best", "bestOff", "score", "vsAge", "win", "pts", "gain", "posText", "posHtml"])
   Object.defineProperty(WorldRow.prototype, k, { configurable: true, get() { return (this.sc || ensure(this).sc)[k]; } });
-const ROWS = !WORLD ? DATA : WORLD.rows.map(([uid, name, ci, di, nat, age, foot, wage, value, rep, keeper, minutes, rating, s, pers, pos, loanFrom, cdays, ca, pa, clubRep]) =>
-  new WorldRow(uid, name, pos, loanFrom, WORLD.clubs[ci] || "Free agent", WORLD.divs[di] || null, nat, age, foot, wage, value, rep, !!keeper, minutes, rating, s, pers == null ? null : pers / 100, cdays, ca, pa, clubRep));
+const ROWS = !WORLD ? DATA : WORLD.rows.map(([uid, name, ci, di, nat, age, foot, wage, value, rep, keeper, minutes, rating, s, pers, pos, loanFrom, cdays, ca, pa, clubRep, prof, amb]) =>
+  new WorldRow(uid, name, pos, loanFrom, WORLD.clubs[ci] || "Free agent", WORLD.divs[di] || null, nat, age, foot, wage, value, rep, !!keeper, minutes, rating, s, pers == null ? null : pers / 100, cdays, ca, pa, clubRep, prof, amb));
 // Positions (from the save: score.py FM_POSITIONS): FM's 1–20 rating for each, one letter each (A = 1 … T = 20); POS_CODES is above SCORE
 const PITCH = [[null, "ST", null], ["AML", "AMC", "AMR"], ["ML", "MC", "MR"], ["WBL", "DM", "WBR"], ["DL", "DC", "DR"], [null, "SW", null], [null, "GK", null]];  // the pop-over, top = attack: all 15 of FM's positions
 const NATURAL = BANDS[0], ACCOMPLISHED = BANDS[1];  // FM's natural (18+) and accomplished (13+): BANDS
@@ -688,6 +715,7 @@ function render(again = true) {
     if (c.fmt === "money") return `<td class="num${at}">${FMT.wage(v)}</td>`;
     if (c.fmt === "range") return `<td class="num${at}">${r.valueLo === v ? FMT.value(v) : FMT.value(r.valueLo) + "–" + FMT.value(v)}</td>`;
     if (c.fmt === "cdate") return `<td class="num ${v <= 6 ? "t0" : v <= 12 ? "t2" : ""}${at}" title="${esc(r.cend || cdateFull(r.cdays))}: ${v} months left">${r.cend ? MONTHS[+r.cend.slice(5, 7) - 1] + " " + r.cend.slice(2, 4) : cdateShort(r.cdays)}</td>`;
+    if (c.fmt === "proj") { const p = projCA(r); return `<td class="num${at}" title="CA in 12 months: ${p[0]}–${p[2]} (10th–90th percentile), median ${p[1]}. No momentum.">${p[1]}</td>`; }
     if (c.fmt === "yesno") return `<td class="${v === "yes" ? "t4" : "dim"}${at}">${v}</td>`;
     if (c.fmt === "f1" && r.pos) { const fc = famCell(c.key, r.pos); if (fc) return `<td class="num${fc[0]}${at}" title="${fc[1]}">${scoreChip(v)}</td>`; }
     if (c.fmt === "f1" || c.fmt === "score") return `<td class="num${at}" data-sort="${v}">${scoreChip(v)}</td>`;

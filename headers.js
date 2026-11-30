@@ -26,6 +26,7 @@
     "CA": "Current ability, 1–200 (hidden in FM; the true number from the save)",
     "PA": "Potential ability, 1–200 (hidden in FM; the true number from the save)",
     "Pot gap": "Potential minus current ability: room left to grow",
+    "Proj": "Projected CA in 12 months (median, capped at PA); hover a cell for the 10th–90th percentile. Growth model fitted on this save, without momentum",
     "Best": "Position where the player scores highest",
     "Best slot": "XI slot where he scores highest",
     "Score": "Position score on FM's 1–20 scale",
