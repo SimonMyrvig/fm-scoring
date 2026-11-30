@@ -2004,14 +2004,16 @@ HISTORY_VERSION = "5"  # bump when write_world_history's output (or attr_string'
 
 
 def _history_cache_load(folder, files):
-    """The cached per-uid history if it covers an unchanged prefix of `files` (and the current format): (n files covered, names, hist)."""
+    """The cached per-uid history if it covers an unchanged prefix of `files` (and the current format): (n files covered, names, hist).
+    The cache holds the state after every file but the newest (`cv` 2), so a world file rewritten for the same game date is the only
+    one reread; a prefix covering all of `files` is refused (its newest file is the one a rewrite changes)."""
     try:
         with gzip.open(folder / "cache.json.gz", "rt", encoding="utf-8") as f:
             c = json.load(f)
     except (OSError, EOFError, ValueError, KeyError):  # a half-synced cache from OneDrive: rebuild it
         return None
     cur = [file_fp(f) for f in files]
-    if c.get("v") != HISTORY_VERSION or not c.get("files") or c["files"] != cur[:len(c["files"])]:
+    if c.get("v") != HISTORY_VERSION or c.get("cv") != 2 or not c.get("files") or len(c["files"]) >= len(cur) or c["files"] != cur[:len(c["files"])]:
         return None
     return len(c["files"]), c["names"], c["hist"]
 
@@ -2021,7 +2023,8 @@ def write_world_history(save, out):
     for the history overlay, split into WORLD_SHARDS files so opening one player loads a small file (a file:// page can load
     scripts, not fetch files). Skipped when history/.stamp (every world file's name, size and content checksum, HISTORY_VERSION, WORLD_SHARDS)
     matches and every shard is there. history/cache.json.gz holds the per-uid history ({uid: [kept snapshots, latest if not the last kept]})
-    with the files it covers: when those are an unchanged prefix of the world files, only the newer ones are read."""
+    with the files it covers (all but the newest, `cv` 2): when those are an unchanged prefix of the world files, only the newer ones are read,
+    so re-importing the same game date (which rewrites the newest world file) rereads one file, not all of them."""
     t0 = time.perf_counter()
     files = world_files(ROOT / "saves" / save)
     folder = out / "history"
@@ -2060,7 +2063,11 @@ def write_world_history(save, out):
             else:
                 prev = kept[-1]
             if snap[1:] != prev[1:]:
+    cache_text = None
                 kept.append(snap)
+        if path is files[-1]:  # the state before the newest file is what the cache keeps (see _history_cache_load)
+            cache_text = json.dumps({"v": HISTORY_VERSION, "cv": 2, "files": [file_fp(p) for p in files[:-1]], "names": names,
+                                     "hist": hist}, ensure_ascii=False, separators=(",", ":"))
                 h[1] = None
             else:
                 h[1] = snap
@@ -2071,8 +2078,7 @@ def write_world_history(save, out):
         (folder / f"{n}.js").write_text(f"HISTORY({n},{json.dumps(shard, ensure_ascii=False, separators=(',', ':'))});", encoding="utf-8")
     with gzip.open(folder / "cache.json.gz", "wt", encoding="utf-8", compresslevel=3) as f:
         # json.dumps (the C encoder, one pass) not json.dump (which streams 6M small chunks through the Python one): 5x faster, same text
-        f.write(json.dumps({"v": HISTORY_VERSION, "files": [file_fp(p) for p in files], "names": names,
-                            "hist": hist}, ensure_ascii=False, separators=(",", ":")))
+        f.write(cache_text)
     stamp_file.write_text(stamp, encoding="utf-8")
     print(f"history: {len(files) - done} of {len(files)} world files read, {time.perf_counter() - t0:.1f}s")
 
