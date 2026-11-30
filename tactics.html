@@ -271,7 +271,7 @@ function euroTile() {
   const K = E.ko;
   if (K && K.kind === "tie") {
     const legs = K.legs.map(l => `${l.home ? "home" : "away"} ${esc(l.date)}${l.played ? ` (${l.gf}–${l.ga})` : ""}`).join(", ");
-    ko = `<div style="margin-top:8px"><b>Knockout tie vs ${esc(K.opp)}</b>: ${legs}. ${K.through == null ? "Level on aggregate." : `Chance to go through: <b>${p1(K.through)}</b> (aggregate over the legs, a draw goes 50/50).`}</div>`;
+    ko = `<div style="margin-top:8px">${(K.past || []).map(t => `${t.gf > t.ga ? "Beat" : t.gf < t.ga ? "Lost to" : "Level with"} ${esc(t.opp)} ${t.gf}–${t.ga} on aggregate. `).join("")}<b>Knockout tie vs ${esc(K.opp)}</b>: ${legs}. ${K.through == null ? "Level on aggregate." : `Chance to go through: <b>${p1(K.through)}</b> (aggregate over the legs, a draw goes 50/50).`}</div>`;
   } else if (K && K.kind === "draw") {
     ko = `<div style="margin-top:8px"><b>Knockout playoff</b>, ${K.seeded ? "seeded: you host the second leg" : "unseeded: you host the first leg"}. The draw is not in the data yet; you meet ${K.cands.map(c => `${esc(c.name)} (${ord(c.place)}, <b>${p1(c.through)}</b> to go through)`).join(" or ")}.</div>`;
   } else if (K) ko = `<div style="margin-top:8px">${esc(K.text)}</div>`;

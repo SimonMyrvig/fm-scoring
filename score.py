@@ -3856,15 +3856,25 @@ def europe_report(mdir, fx, me, managed, names, wrows, game_date, league_comp, c
                     and me in (f["home_club_uid"], f["away_club_uid"]) and f["home_team_slot"] == "0" and f["away_team_slot"] == "0"), key=lambda f: f["date"])
     ko = None
     if ko_fx:
-        opp = ko_fx[0]["away_club_uid" if ko_fx[0]["home_club_uid"] == me else "home_club_uid"]
-        legs = [f for f in ko_fx if opp in (f["home_club_uid"], f["away_club_uid"])]
+        # one tie per opponent, in date order; the tie shown is the first with a leg still to play (else the last one), earlier ties are results
+        ties = {}
+        for f in ko_fx:
+            ties.setdefault(f["away_club_uid" if f["home_club_uid"] == me else "home_club_uid"], []).append(f)
+        order = list(ties)
+        opp = next((o for o in order if any(not played(f) for f in ties[o])), order[-1])
+        legs = ties[opp]
+        past = []
+        for o in order[:order.index(opp)]:
+            pf = sum(int(f["home_goals" if f["home_club_uid"] == me else "away_goals"]) for f in ties[o] if played(f))
+            pa = sum(int(f["away_goals" if f["home_club_uid"] == me else "home_goals"]) for f in ties[o] if played(f))
+            past.append({"opp": nm(o), "gf": pf, "ga": pa})
         pl_ = [f for f in legs if played(f)]
         ga = sum(int(f["home_goals" if f["home_club_uid"] == me else "away_goals"]) for f in pl_)
         gb = sum(int(f["away_goals" if f["home_club_uid"] == me else "home_goals"]) for f in pl_)
         la = sum(lam(me, opp)[0] if f["home_club_uid"] == me else lam(opp, me)[1] for f in legs if not played(f))
         lb = sum(lam(me, opp)[1] if f["home_club_uid"] == me else lam(opp, me)[0] for f in legs if not played(f))
         thru = tie_through(la, lb, ga, gb) if len(pl_) < len(legs) else (1.0 if ga > gb else 0.0 if ga < gb else None)
-        ko = {"kind": "tie", "opp": nm(opp), "through": None if thru is None else round(100 * thru, 1),
+        ko = {"kind": "tie", "opp": nm(opp), "through": None if thru is None else round(100 * thru, 1), "past": past,
               "legs": [{"date": f["date"][:10], "home": f["home_club_uid"] == me, "played": played(f),
                         "gf": int(f["home_goals" if f["home_club_uid"] == me else "away_goals"]) if played(f) else None,
                         "ga": int(f["away_goals" if f["home_club_uid"] == me else "home_goals"]) if played(f) else None} for f in legs]}
@@ -4839,7 +4849,12 @@ def decision_brief(currency, game, xi, fin, youth, trends, vac, tactics):
             lines.append(f"Win vs {nd['opp']} ({'home' if nd['home'] else 'away'}, {_brief_date(nd['date'])}): {eu['name']} {lab} chance {f_(nd['now'][k])}% → {f_(nd[k]['W'])}%"
                          f" (draw {f_(nd[k]['D'])}%, loss {f_(nd[k]['L'])}%)")
         elif ko and ko["kind"] == "tie":
-            lines.append(f"{eu['name']} tie vs {ko['opp']}: {ko['through']:.0f}% to go through" if ko.get("through") is not None else f"{eu['name']} tie vs {ko['opp']}")
+            prev = ko.get("past") or []
+            after = f" (after beating {prev[-1]['opp']} {prev[-1]['gf']}–{prev[-1]['ga']})" if prev and prev[-1]["gf"] > prev[-1]["ga"] else ""
+            if all(l["played"] for l in ko["legs"]):  # the last tie is over
+                lines.append(f"{eu['name']}: {'through against' if ko.get('through') == 100 else 'out against' if ko.get('through') == 0 else 'tie decided against'} {ko['opp']}{after}")
+            else:
+                lines.append((f"{eu['name']} tie vs {ko['opp']}: {ko['through']:.0f}% to go through" if ko.get("through") is not None else f"{eu['name']} tie vs {ko['opp']}") + after)
         elif ko and ko["kind"] == "draw":
             c = ko["cands"]
             pcts = " / ".join(str(round(x["through"])) + "%" for x in c)
