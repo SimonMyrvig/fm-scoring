@@ -1995,7 +1995,7 @@ def xi_page(save_dir, w, cfg, managed, core=False):
                 "window": transfer_window(cfg, my_nation, game), "best": bests, "bestF": bests_f, "dupes": dupes, "dupesF": dupes_f,
                 "fit": {"r2": round(fit["r2"], 3), "n": fit["n"], "rmse": round(fit["rmse"], 2)} if fit else None})
     if plan := summer_plan(cfg, game, my_nation, bud, mine, xi, sell, out[1], [(label(grp[3]), grp[3], grp[4], orig[g], slots[grp[3][0]]) for g, grp in enumerate(found)],
-                           youth_slopes(rows, slots, score), growth_model(save_dir), rows, bar):
+                           youth_slopes(rows, slots, score), growth_model(save_dir), rows, bar, sc, pick):
         out.append(plan)  # the signings page's first tile (the plan page leaves it out)
     groups_ = [(label(idx), slots[idx[0]]) for idx in seen.values()]
     young = []
@@ -2040,7 +2040,8 @@ def xi_page(save_dir, w, cfg, managed, core=False):
 
 SUMMER_MAX_SIGNINGS = 3  # the plan signs at most this many players
 SUMMER_NOFEE_BONUS = 0.2  # ranking only: a free agent or pre-contract (no fee) gets this many score points on his effective gain
-SUMMER_MAX_PULL = 3  # one signing may pull in at most this many more players to make room (wages first, then fees); if that is not enough he is skipped
+SUMMER_MAX_COVERS = 2  # at most this many XI covers are sold in the plan, and only with a replacement within SUMMER_COVER_GAP of the starter
+SUMMER_COVER_GAP = 1.5
 SUMMER_FALL_AGE = 30 # "sell while value holds": XI players this old or older...
 SUMMER_FALL_DROP = 3  # ...whose median CA 12 months ahead is this far under his CA now
 
@@ -2056,7 +2057,7 @@ def next_window(cfg, nation, game):
     return {"name": "Summer" if 5 <= int(start[5:7]) <= 8 else "Winter", "start": start, "end": end, "open": w["open"], "approx": w["approx"]}
 
 
-def summer_plan(cfg, game, nation, bud, mine, xi, sell, youth, groups, slopes, gm, rows, bar):
+def summer_plan(cfg, game, nation, bud, mine, xi, sell, youth, groups, slopes, gm, rows, bar, sc, pick):
     """The signings page's first tile, kind "summer": one plan for the coming transfer window (next_window), worked out from what xi_page already
     holds, so serial and parallel builds match. Money now (wage room, transfer budget); who goes; who comes; money and XI after.
     Who goes: contracts ending by the window's close are let run out (no fee, the wage goes) unless he is a starter, cover or prospect (renew,
@@ -2083,6 +2084,8 @@ def summer_plan(cfg, game, nation, bud, mine, xi, sell, youth, groups, slopes, g
             if s.get(key):
                 role[s[key]["name"]] = (nm, s["slot"])
     prospects = {r["name"] for r in mine if r.get("age") and int(r["age"]) <= YOUNG_AGE and r.get("pa") and bar is not None and int(r["pa"]) >= bar}
+    # academy players the youth pathway wants to keep (ready / likely / develop / cover) are never sold or let go: they are renewed
+    prospects |= {r["name"] for r in (youth or {}).get("rows", []) if r["verdict"] in ("ready", "likely", "develop", "cover")}
 
     def proj12(r):
         p = project_ca(grow_input(r, gm), gm, 12) if gm else None
@@ -2119,18 +2122,35 @@ def summer_plan(cfg, game, nation, bud, mine, xi, sell, youth, groups, slopes, g
     covers.sort(key=lambda g: (g["wage"], g["name"]))
     renew.sort(key=lambda g: (g["role"] != "starter", g["cend"] or "", g["name"]))
     need = max(0, -room) if room is not None else 0
-    req, freed = [], 0
-    # contracts running out cost nothing, so they go first; then the fewest players (highest wage first) from the rest, second-XI players (covers) included:
-    # everyone outside the XI and cover together often earns far less than the overrun, and the fewest is the shortest list
+    req, freed, ncov = [], 0, 0
+    # contracts running out cost nothing, so they go first; then the fewest players (highest wage first) from the surplus and, under the depth guard, covers
+    slot_i = {s["slot"]: i for i, s in enumerate(xi)}
+    midx = {r["name"]: j for j, r in enumerate(mine)}
+
+    def depth_ok(g):  # a cover may go only if his slot keeps a playable replacement within SUMMER_COVER_GAP of the starter (the next-best squad player there)
+        i = slot_i.get(g["slot"])
+        if i is None or pick[i] is None or sc[i][pick[i]] is None:
+            return False
+        gone_ = {x["name"] for x in req} | {g["name"]}
+        best = max((sc[i][j] for j, r in enumerate(mine) if j != pick[i] and r["name"] not in gone_ and sc[i][j] is not None), default=None)
+        return best is not None and best >= sc[i][pick[i]] - SUMMER_COVER_GAP
+
     for g in sorted([*goes, *covers], key=lambda g: (g["act"] != "run out", -g["wage"], g["name"])):
-        if freed >= need and g["act"] != "run out":
-            break
+        if g["act"] != "run out" and freed >= need:
+            continue
+        if g.get("cover"):
+            if ncov >= SUMMER_MAX_COVERS or not depth_ok(g):
+                g["blocked"] = True
+                continue
+            ncov += 1
         req.append(g)
         freed += g["wage"]
-    short = max(0, need - freed)  # still over the wage budget with every player outside the XI gone
-    left = [g for g in goes if g not in req] + [g for g in filler if g["fee"]] + [g for g in covers if g not in req]  # covers last: pulled in only when nothing else helps
+    short = max(0, need - freed)  # still over the wage budget after the guarded Goes: the plan can't fix it without weakening the XI
+    left = [g for g in goes if g not in req] + [g for g in filler if g["fee"]]  # optional: surplus not needed for the wage room (covers are never optional)
     room1 = None if room is None else room + freed
     budget1 = None if budget is None else budget + sum(g["fee"] for g in req)
+    starters_w = sorted(({"name": s["player"]["name"], "slot": s["slot"], "wage": int(mine[midx[s["player"]["name"]]]["wage"] or 0), "fee": int(mine[midx[s["player"]["name"]]]["value"] or 0)}
+                         for s in xi if s["player"] and s["player"]["name"] in midx and not mine[midx[s["player"]["name"]]].get("loan_from")), key=lambda x: (-x["wage"], x["name"]))[:2]
     # who comes: every candidate with the gain the signings page shows, ranked on gain + projected-CA change (+ a bonus for no fee)
     want = [(label, idx, weakest, slot, c) for label, idx, weakest, cands, slot in groups for c in sorted(cands, key=lambda c: -c["gain"])[:15] if c["gain"] >= BRIEF_MIN_GAIN]
     uids = {str(c["uid"]) for *_, c in want}
@@ -2144,34 +2164,37 @@ def summer_plan(cfg, game, nation, bud, mine, xi, sell, youth, groups, slopes, g
         nofee = bool(c["pre"] or c["club"] == "Free agent")
         ranked.append((c["gain"] + dca + (SUMMER_NOFEE_BONUS if nofee else 0), label, idx, weakest, c, p, dca))
     ranked.sort(key=lambda x: (-x[0], x[4]["name"]))
-    picks, taken, used_groups, extra = [], set(), set(), []
+    picks, wif, taken, used_groups = [], [], set(), set()
+    room_plan, bud_plan = room1, budget1  # what the guarded Goes leave; a signing must fit these (no more players are pulled in)
+
+    def card(label, idx, weakest, c, p, dca):
+        return {"name": c["name"], "age": c["age"], "club": c["club"], "div": c["div"], "slot": label, "ca": c["ca"], "pa": c["pa"], "proj": p[1] if p else None,
+                "gain": c["gain"], "score": c["score"], "weakest": weakest, "dca": dca, "fee": c["fee"], "ask": c["ask"], "pre": c["pre"],
+                "free": c["club"] == "Free agent", "cend": c.get("cend"), "pers": c.get("pers"), "idx": idx}
+
     for eff, label, idx, weakest, c, p, dca in ranked:
         if len(picks) >= SUMMER_MAX_SIGNINGS:
             break
-        if c["uid"] in taken or label in used_groups:
+        if c["uid"] in taken or label in used_groups or (room1 is not None and c["ask"] > room1) or (budget1 is not None and c["fee"] > budget1):
             continue
-        t_room, t_bud, add, pool_ = room1, budget1, [], list(left)
-        while pool_ and len(add) < SUMMER_MAX_PULL and ((t_room is not None and c["ask"] > t_room) or (t_bud is not None and c["fee"] > t_bud)):
-            wage_short = t_room is not None and c["ask"] > t_room
-            g = max(pool_, key=lambda g: (g["wage"], g["fee"]) if wage_short else (g["fee"], g["wage"]))
-            pool_.remove(g)
-            add.append(g)
-            t_room = None if t_room is None else t_room + g["wage"]
-            t_bud = None if t_bud is None else t_bud + g["fee"]
-        if (t_room is not None and c["ask"] > t_room) or (t_bud is not None and c["fee"] > t_bud):
-            continue
-        for g in add:
-            left.remove(g)
-            g["why"] += f"; also goes to make room for {c['name']}"
-        extra += add
-        room1 = None if t_room is None else t_room - c["ask"]
-        budget1 = None if t_bud is None else t_bud - c["fee"]
+        room1 = None if room1 is None else room1 - c["ask"]
+        budget1 = None if budget1 is None else budget1 - c["fee"]
         taken.add(c["uid"])
         used_groups.add(label)
-        picks.append({"name": c["name"], "age": c["age"], "club": c["club"], "div": c["div"], "slot": label, "ca": c["ca"], "pa": c["pa"], "proj": p[1] if p else None,
-                      "gain": c["gain"], "score": c["score"], "weakest": weakest, "dca": dca, "fee": c["fee"], "ask": c["ask"], "pre": c["pre"],
-                      "free": c["club"] == "Free agent", "cend": c.get("cend"), "pers": c.get("pers"), "idx": idx})
-    req = req + extra
+        picks.append(card(label, idx, weakest, c, p, dca))
+    for eff, label, idx, weakest, c, p, dca in ranked:  # the best that don't fit, as options: what has to be freed first
+        if len(wif) >= 2:
+            break
+        if c["uid"] in taken or label in used_groups:
+            continue
+        d = card(label, idx, weakest, c, p, dca)
+        del d["idx"]
+        d["needWage"] = 0 if room1 is None else max(0, c["ask"] - room1)
+        d["needFee"] = 0 if budget1 is None else max(0, c["fee"] - budget1)
+        if not (d["needWage"] or d["needFee"]):  # he fits: left out only by the signing cap, not an option that needs money
+            continue
+        wif.append(d)
+        used_groups.add(label)
     # the XI's average before and after: each signing replaces the weakest starter of his group not already replaced
     scores = {i: s["player"]["score"] for i, s in enumerate(xi) if s["player"]}
     avg0 = sum(scores.values()) / len(scores) if scores else None
@@ -2190,24 +2213,31 @@ def summer_plan(cfg, game, nation, bud, mine, xi, sell, youth, groups, slopes, g
              "why": "no first-team path within 24 months: loan out (the wages saved depend on the loan terms: not counted)"}
             for r in (youth or {}).get("rows", []) if r["verdict"] == "loan" and not r["loan"] and r["name"] not in gone]
     names = lambda xs: ", ".join(x["name"] for x in xs[:3]) + (f" and {len(xs) - 3} more" if len(xs) > 3 else "")
+    over = None
+    if short:
+        opts = " or ".join(f"{s['name']} ({s['slot']}, frees {money(s['wage'])}/wk)" for s in starters_w)
+        over = (f"Still {money(short)}/wk over the wage budget: the plan can't fix this without weakening the XI. Options: sell starter {opts}, or ask the board for a wage budget increase."
+                if starters_w else f"Still {money(short)}/wk over the wage budget: the plan can't fix this without weakening the XI. Option: ask the board for a wage budget increase.")
     verdict = ((f"{'Let go ' if all(g['act'] == 'run out' for g in req) else 'Sell or let go '}{names(req)} ({money(out_w)}/wk, {money(out_f)} in fees)" if req else "No one has to go")
-               + ("; " + (f"sign {names(picks)}" if picks else f"no signing beats the weakest starter by {BRIEF_MIN_GAIN:.1f} within the money") + ". ")
+               + ("; " + (f"sign {names(picks)}" if picks else "no signing fits the money after that") + ". ")
                + (f"Wage room {money(room)} → {money(room_after)}/wk" if room is not None else "")
                + (f", transfer budget {money(budget)} → {money(bud_after)}" if budget is not None else "")
                + (f", XI average {avg0:.2f} → {avg1:.2f}." if avg0 is not None else ".")
-               + (f" Still {money(short)}/wk over the wage budget with every player outside the XI and cover gone: the rest has to come from the first team." if short else ""))
+               + (" " + over if over else ""))
     brief = None
-    if req or picks:
+    if req or picks or short:
         how = lambda p: "pre-contract" if p["pre"] else "free agent" if p["free"] else money(p["fee"])
         sells, runs = [g for g in req if g["act"] == "sell"], [g for g in req if g["act"] == "run out"]
-        bits = ([f"sell {names(sells)}"] if sells else []) + ([f"let {names(runs)} run out"] if runs else [])
+        ncv = sum(1 for g in sells if g.get("cover"))
+        bits = ([f"let {names(runs)} run out"] if runs else []) + ([f"sell {names(sells)} ({'surplus' if not ncv else 'surplus and ' + str(ncv) + ' cover' if ncv < len(sells) else 'cover'})"] if sells else [])
         bits += ["sign " + ", ".join(f"{p['name']} ({how(p)})" for p in picks)] if picks else []
+        bits += [f"still {money(short)}/wk over"] if short else []
         brief = f"{win['name']} plan: " + "; ".join(bits)
     return {"kind": "summer", "pos": f"{win['name']} window plan", "window": win,
             "money": {"room": room, "payroll": bud.get("payroll"), "wageBudget": bud.get("wageBudget"), "transfer": budget,
                       "roomSource": bud.get("roomSource"), "transferSource": bud.get("transferSource")},
             "need": need, "short": short, "req": req, "opt": left[:8], "nOpt": len(left), "optWage": sum(g["wage"] for g in left), "optFee": sum(g["fee"] for g in left),
-            "falls": falls[:5], "renew": renew, "loan": loan[:6], "in": picks, "verdict": verdict, "brief": brief,
+            "falls": falls[:5], "renew": renew, "loan": loan[:6], "in": picks, "wif": wif, "over": over, "verdict": verdict, "brief": brief,
             "after": {"room": room_after, "transfer": bud_after, "avg0": avg0, "avg1": avg1, "outWage": out_w, "outFee": out_f},
             "bar": bar, "k": {"minGain": BRIEF_MIN_GAIN, "maxIn": SUMMER_MAX_SIGNINGS, "noFee": SUMMER_NOFEE_BONUS}}
 
