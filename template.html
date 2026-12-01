@@ -383,7 +383,7 @@ const FOOT = [[20, "Very Strong"], [15, "Strong"], [12, "Fairly Strong"], [9, "R
 const footWord = v => v == null ? null : FOOT.find(([lo]) => v >= lo)?.[1] ?? null;
 // Preferred foot (mirrors foot_pref in score.py: keep in step): [code, hover] from the left and right foot (1-20); no right foot: only a strong left shows
 const footPref = (l, r) => l == null ? [null, "foot not known"] : r == null ? [l >= 15 ? "L" : null, `left foot ${footWord(l)}; right foot not imported yet`]
-  : [l >= 15 && r >= 15 ? "L/R" : l > r ? "L" : r > l ? "R" : "L/R", `left foot ${footWord(l)} (${l}), right foot ${footWord(r)} (${r})`];
+  : [l >= 15 && r >= 15 ? "L/R" : l > r ? "L" : r > l ? "R" : null, `left foot ${footWord(l)} (${l}), right foot ${footWord(r)} (${r})`];
 const footPill = c => c && c.fcode ? ` <span class="fpill" title="${esc(c.ftip || "")}">${esc(c.fcode)}</span>` : "";
 const footNoteTag = c => c && c.footNote ? ` <span class="fpill fn" title="${esc(c.footNote)}: the foot rule took this off his score at the slot">foot ${esc(c.footNote.split(":")[0].replace("-", "\u2212"))}</span>` : "";
 const decodeAttrs = s => {  // "MKO-…": one letter per attribute, A = 1 … T = 20, - = unknown (the history overlay's object form)
@@ -1397,7 +1397,7 @@ function renderStats() {
     const xi = DATA.find(t => t.xi && t.slots);
     if (xi) {
       const st = xi.slots.filter(s => s.player), n = st.length || 1, weak = st.reduce((m, s) => !m || s.player.score < m.player.score ? s : m, null);
-      const thin = xi.slots.filter(s => (xiGap(s) ?? 0) > XI_THIN).length;
+      const thin = xi.slots.filter(s => s.player && (xiGap(s) ?? Infinity) > XI_THIN).length;  // no cover at all counts as thin
       const ends = xi.slots.flatMap(s => [s.player, s.backup]).filter(p => p && p.cdays != null && p.cdays <= 183).length;
       items = [stat((st.reduce((a, s) => a + s.player.score, 0) / n).toFixed(1), "best XI average score"), stat((st.reduce((a, s) => a + (s.player.age || 0), 0) / n).toFixed(1), "average age"),
         weak ? stat(`${weak.player.score.toFixed(1)}<small> ${esc(weak.slot)}</small>`, "weakest starter") : "",

@@ -1018,7 +1018,7 @@ def foot_pref(left, right):
         return None, "foot not known"
     if r is None:
         return ("L" if l >= FOOT_EITHER else None), f"left foot {foot_word(l)}; right foot not imported yet"
-    code = "L/R" if l >= FOOT_EITHER and r >= FOOT_EITHER else "L" if l > r else "R" if r > l else "L/R"
+    code = "L/R" if l >= FOOT_EITHER and r >= FOOT_EITHER else "L" if l > r else "R" if r > l else None
     return code, f"left foot {foot_word(l)} ({l}), right foot {foot_word(r)} ({r})"
 
 
@@ -3954,11 +3954,12 @@ EURO_SHRINK_K = 6  # a club's own European xG counts as n matches against K matc
 EURO_SHRINK_K_EST = 2  # the same for a club with no CA rating of its own (too few players in the world file): its results count for more
 EURO_FALLBACK_SLOPE = 0.02  # xG difference per CA point, used only when the fit has too little data or a nonsense sign
 EURO_XI = 11
+EURO_MIN_MATCHES = 4  # a league phase has every club playing at least this many matches (a cup round has 1)
 
 
 def euro_league_phase(fx, comp, year):
     """(stage id, fixtures) of the league phase of competition `comp` in season `year`: the stage with the most fixtures, if 24+ clubs play in
-    it and all play the same number of matches. None otherwise."""
+    it, all play the same number of matches and each plays at least EURO_MIN_MATCHES. None otherwise."""
     stages = {}
     for f in fx:
         if f["competition_id"] == comp and f["season_start_year"] == year:
@@ -3967,7 +3968,8 @@ def euro_league_phase(fx, comp, year):
         return None
     sid, fs = max(stages.items(), key=lambda kv: len(kv[1]))
     n = Counter(u for f in fs for u in (f["home_club_uid"], f["away_club_uid"]))
-    return (sid, fs) if len(n) >= 24 and len(set(n.values())) == 1 else None
+    # a real league phase: every club plays several matches (a domestic cup's first round has 1 each)
+    return (sid, fs) if len(n) >= 24 and len(set(n.values())) == 1 and min(n.values()) >= EURO_MIN_MATCHES else None
 
 
 def _pmf(m, cap=PROJ_CAP):
@@ -4000,6 +4002,8 @@ def europe_report(mdir, fx, me, managed, names, wrows, game_date, league_comp, c
     found = [(c, lp) for c, lp in found if lp and me in {u for f in lp[1] for u in (f["home_club_uid"], f["away_club_uid"])}]
     if not found:
         return None
+    # several candidates: a known European format first, then the biggest league phase (not the lowest id as a string)
+    found.sort(key=lambda cl: (not (cl[0].isdigit() and int(cl[0]) in EURO_FORMATS), -len(cl[1][1])))
     comp, (lp_stage, lp) = found[0]
     cid = int(comp) if comp.isdigit() else comp
     rule = EURO_FORMATS.get(cid, EURO_FORMAT)
@@ -4213,7 +4217,7 @@ def europe_report(mdir, fx, me, managed, names, wrows, game_date, league_comp, c
         else:
             ko = {"kind": "out", "text": f"{ordinal(place)}: out of the competition."}
     scout = None
-    nf = next((f for f in upcoming if f["competition_id"] == comp), None)
+    nf = next((f for f in upcoming if f["competition_id"] == comp and f["season_start_year"] == str(cur_year)), None)
     if nf is not None:
         home = nf["home_club_uid"] == me
         scout = euro_scout(nf["away_club_uid" if home else "home_club_uid"], me, managed, names, wrows, fx, comp, cur_year, mxg, lam,
@@ -4549,7 +4553,14 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
     # Europe: the league-phase table and its simulation, the knockout tie, the next European opponent (europe_report); the opponent tile shows him
     # when the very next match is European
     upcoming = sorted((f for f in mine if not played(f) and f["date"][:10] >= game_date), key=lambda f: (f["date"], f["home_club_uid"]))
-    europe = europe_report(mdir, fx, me, managed, names, wrows, game_date, comp, cur_year, upcoming)
+    # the game date's season (July start) when the European competition has fixtures in it (July qualifiers come before any league match), else
+    # the latest played league season
+    gy = int(game_date[:4]) if int(game_date[5:7]) >= 7 else int(game_date[:4]) - 1
+    europe = None
+    for ey in ([gy, cur_year] if gy > cur_year else [cur_year]):
+        europe = europe_report(mdir, fx, me, managed, names, wrows, game_date, comp, ey, upcoming)
+        if europe:
+            break
     if europe and europe["scout"] and europe["scout"]["first"]:
         opponents["euro"] = europe["scout"]
     # Season projection: the rest of this season's league fixtures, simulated (see season_projection). None once the season is over
@@ -5167,7 +5178,7 @@ def decision_brief(currency, game, xi, fin, youth, trends, vac, tactics):
         if nd:
             k = "top24" if nd["now"]["top24"] < 99.5 else "top8"
             lab = "top-24" if k == "top24" else "top-8"
-            f_ = lambda v: "0" if v is None else f"{v:.0f}"
+            f_ = lambda v: "–" if v is None else f"{v:.0f}"
             lines.append(f"Win vs {nd['opp']} ({'home' if nd['home'] else 'away'}, {_brief_date(nd['date'])}): {eu['name']} {lab} chance {f_(nd['now'][k])}% → {f_(nd[k]['W'])}%"
                          f" (draw {f_(nd[k]['D'])}%, loss {f_(nd[k]['L'])}%)")
         elif ko and ko["kind"] == "tie":
@@ -5591,22 +5602,85 @@ class _Job:
     def result(self):
         if self.future is not None:
             try:
-                value, out, err = self.future.result()
+                value, out, err, secs = self.future.result()
             except Exception:  # a worker that died, an argument or result that didn't pickle, the stage's own error: run it here
                 self.future = None
             else:
                 sys.stdout.write(out)
                 sys.stderr.write(err)
+                STAGE_TIMES.append((self.fn.__name__, secs))
                 return value
-        return self.fn(*self.args)
+        t0 = time.perf_counter()
+        value = self.fn(*self.args)
+        STAGE_TIMES.append((self.fn.__name__, time.perf_counter() - t0))
+        return value
+
+
+STAGE_TIMES = []  # (stage, seconds) of this process's build stages, for the timing line at the end of a run
+PHASES = []  # (phase, seconds) of this run, for the timing line at the end (`phase` below)
+
+
+_STATUS = {}  # what status.js says now: {"save", "state", "started", "step", ...} (empty: not writing one)
+
+
+def write_status(save, **fields):
+    """out/<save>/status.js: `window.FM_STATUS = {...}`, which every page polls (a <script> reload every few seconds, so it works from
+    file://) to show "updating... (started 22:15, reading the save)" while an import runs, then "updated 22:17 · reload" once new pages
+    are there. Fields given are merged into the last ones written by this run; written through a temp file so a page never reads half."""
+    _STATUS.update(fields)
+    out = ROOT / "out" / save
+    try:
+        out.mkdir(parents=True, exist_ok=True)
+        tmp = out / "status.js.tmp"
+        tmp.write_text("window.FM_STATUS=" + json.dumps(_STATUS) + ";", encoding="utf-8")
+        os.replace(tmp, out / "status.js")
+    except OSError:  # a page that can't read it just shows nothing
+        pass
+
+
+def status_begin(save):
+    """An update starts: the pages show it. Keeps the last build id and update time, so a page of that build isn't told to reload."""
+    _STATUS.update({"save": save, "state": "updating", "started": time.strftime("%H:%M"), "step": "starting", "msg": ""})
+    write_status(save)
+
+
+def status_error(save, msg):
+    write_status(save, state="error", msg=str(msg)[:300])
+
+
+class phase:
+    """`with phase("name"):` adds (name, seconds) to PHASES, and (while an update runs) the step the pages show."""
+    def __init__(self, name):
+        self.name = name
+
+    def __enter__(self):
+        self.t0 = time.perf_counter()
+        if _STATUS.get("state") == "updating":
+            write_status(_STATUS["save"], step=self.name)
+
+    def __exit__(self, *exc):
+        PHASES.append((self.name, time.perf_counter() - self.t0))
+
+
+def print_timing():
+    """One line with where the time went (phases, then the build stages' own seconds), and clears both."""
+    if PHASES:
+        line = "Timing: " + " | ".join(f"{n} {s:.0f}s" for n, s in PHASES) + f" | total {sum(s for _, s in PHASES):.0f}s"
+        slow = [(n, s) for n, s in sorted(STAGE_TIMES, key=lambda x: -x[1]) if s >= 1]
+        if slow:
+            line += "\n  stages (in parallel): " + ", ".join(f"{n.lstrip('_')} {s:.0f}s" for n, s in slow)
+        print(line)
+    PHASES.clear()
+    STAGE_TIMES.clear()
 
 
 def _in_worker(fn, args):
     import contextlib, io
     out, err = io.StringIO(), io.StringIO()
+    t0 = time.perf_counter()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         value = fn(*args)
-    return value, out.getvalue(), err.getvalue()
+    return value, out.getvalue(), err.getvalue(), time.perf_counter() - t0
 
 
 class _Stages:
@@ -5978,9 +6052,11 @@ def build_and_write(save, config):
         with _Stages() as stages:
             out.mkdir(parents=True, exist_ok=True)
             history = stages.submit(write_world_history, save, out)
-            cfg, pages, extras = build_cached(save)
+            with phase("build"):
+                cfg, pages, extras = build_cached(save)
             try:
-                return write_pages(save, config, cfg, pages, extras, history)
+                with phase("write pages"):
+                    return write_pages(save, config, cfg, pages, extras, history)
             finally:
                 finish_cache()
     finally:
@@ -6031,8 +6107,19 @@ def split_chart(data, out):
             "shared": sorted({p["division"] for p in players if p.get("ref") and p.get("division")}), "axis": axis}
 
 
+STATUS_SNIPPET = """<!--status--><div id="fmstatus" hidden></div><style>#fmstatus{position:fixed;right:12px;bottom:10px;z-index:50;font:12px system-ui,sans-serif;color:var(--fg2);background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:4px 12px}#fmstatus a{color:var(--accent);cursor:pointer;text-decoration:underline}#fmstatus.err{color:var(--red)}</style><script>(function(){var B="__BUILD__",el=document.getElementById("fmstatus");
+function show(){var st=window.FM_STATUS;if(!st)return;el.className="";
+if(st.state==="updating"){el.hidden=false;el.textContent="updating\u2026 (started "+st.started+(st.step?", "+st.step:"")+")"}
+else if(st.state==="error"){el.hidden=false;el.className="err";el.textContent="update failed: "+(st.msg||"see the console window")}
+else if(st.build&&st.build!==B){el.hidden=false;el.innerHTML="updated "+st.updated+" \u00b7 <a>reload</a>";el.querySelector("a").onclick=function(){location.reload()}}
+else el.hidden=true}
+function poll(){if(document.hidden)return;var o=document.getElementById("fmst");if(o)o.remove();var s=document.createElement("script");s.id="fmst";s.src="status.js?"+Date.now();s.onload=show;document.head.appendChild(s)}
+setInterval(poll,4000);poll()})()</script><!--/status-->"""
+
+
 def write_pages(save, config, cfg, pages, extras=None, history=None):
     out = ROOT / "out" / save
+    build_id = str(int(time.time()))  # this set of pages: the status line tells an open page when a newer one is there
     out.mkdir(parents=True, exist_ok=True)
     home = html.escape(cfg["short_name"])
     extras = extras or {}
@@ -6075,13 +6162,14 @@ def write_pages(save, config, cfg, pages, extras=None, history=None):
                      .replace("__PAGELIST__", pagelist)  # labels are escaped already
                      .replace("__EXTRAS__", dumps(extras.get(page, {})).replace("</", "<\\/"))
                      .replace("__COLS__", dumps(columns)).replace("__WEIGHTS__", weights).replace("__WIN__", win).replace("__PTS__", pts).replace("__DATA__", data))
-        (out / f"{page}.html").write_text(page_html, encoding="utf-8")
+        (out / f"{page}.html").write_text(page_html.replace("</body>", STATUS_SNIPPET.replace("__BUILD__", build_id) + "</body>"), encoding="utf-8")
     if history is not None:  # started by build_and_write, in a worker process
         history.result()
     else:
         write_world_history(save, out)
     write_player_stats(save, out)
     write_similar(out, extras.get("similar"))
+    write_status(save, state="idle", build=build_id, updated=time.strftime("%H:%M"), step="", msg="")  # last: pages and history are all there now
     print(f"[{save}] out/{save}/: " + ", ".join(f"{p} ({world_count(d) if isinstance(d, dict) and 'total' in d else len(d['rows']) if isinstance(d, dict) else sum(0 in r.get('batches', [0]) for r in d)})" for p, (_, d, *_) in pages.items()
                                                  if p not in (*TILE_PAGES, "charts", "tactics", "finance")))
     return out
@@ -6183,7 +6271,7 @@ def share_leagues(save):
 
 # --- reading the save file: fmsave (github.com/rhiever/fmsave, Python 3.12+) runs as its own program, so this stays stdlib ---
 
-FMSAVE_PYTHON = ["uvx", "--python", "3.12", "--with", "fmsave>=0.12.6", "python"]  # uv fetches fmsave and Python 3.12 itself
+FMSAVE_PYTHON = ["uvx", "--python", "3.14", "--with", "fmsave>=0.12.6", "python"]  # uv fetches fmsave and Python 3.14 itself (~12% faster than 3.12 on the save)
 DIVISIONS = ROOT / "leagues" / "divisions.toml"  # FM's database ids -> division and nation codes (ENG3, ESP)
 HIDDEN_ATTRS = {"consistency", "dirtiness", "important_matches", "injury_proneness", "versatility"}  # FM never shows these
 GK_ONLY = {"aerial_reach", "command_of_area", "communication", "eccentricity", "handling", "kicking", "one_on_ones", "punching",
@@ -6339,7 +6427,7 @@ def club_divisions(tmp, clubs):
         if db in codes["divisions"]:
             div.update({u: codes["divisions"][db] for u in uids})
         else:
-            cand[db] = {"uids": set(uids), "per": {}}
+            cand[db] = {"uids": set(uids), "per": {}, "table": True}
     # a coded league with no qualifying table (its season is over: FM drops or resets the table in the off-season) is read from its
     # fixtures: the club set of its latest season in the data (the next season's once FM has made them: promotion and relegation
     # are then applied). Only coded leagues, so a cup or a reserve competition is never read as a division.
@@ -6358,6 +6446,11 @@ def club_divisions(tmp, clubs):
         if db is not None and db not in codes["divisions"] and years:
             per = {str(u): n for u, n in years[max(years, key=int)]["per"].items()}
             cand[db] = {"uids": set(per), "per": per}
+    # a table is authoritative: a fixtures-shaped candidate whose clubs all sit in another competition's table (an 8-club championship group
+    # beside the 20-club league) would otherwise win the clubs they share, as a table candidate has no match counts
+    tabled_sets = [c["uids"] for c in cand.values() if c.get("table")]
+    for db in [db for db, c in cand.items() if not c.get("table") and any(c["uids"] < t for t in tabled_sets)]:
+        del cand[db]
     skip = {str(i) for i in codes.get("not_leagues", {}).get("ids", [])}  # league-shaped but not a national tier (Brazil's state championships)
     auto = auto_league_codes({db: c for db, c in cand.items() if db not in skip}, clubs, nations, codes["divisions"], div)
     for db, (code, uids) in auto.items():
@@ -6383,12 +6476,16 @@ def club_divisions(tmp, clubs):
             for u, d in div.items()}, nations, unnamed
 
 
+CANDIDATES_EVERY_DAYS = 30  # fmsave's staff_candidates (~33,500 unemployed people, 15 s of CPU and a process of their own) are re-read only every this many game days, or with --full
+
+
 def write_staff_world(tmp, save_dir, date, clubs, nations, rate, words):
     """world/<date>_staff.csv.gz: every staff member in the game, employed (staff.csv) and the rest of fmsave's candidates
     (free agents, and people with no club known: `status` says which). Attributes as FM's words, like staff/*.csv. Wage ×
     money_rate, in fmsave's unit (per week for players: staff not checked against FM)."""
     import gzip
-    staff, cands = read_csv(tmp / "staff.csv"), read_csv(tmp / "staff_candidates.csv")
+    fresh = (tmp / "staff_candidates.csv").exists()  # not read this time (CANDIDATES_EVERY_DAYS): the last import's unemployed carry over
+    staff, cands = read_csv(tmp / "staff.csv"), read_csv(tmp / "staff_candidates.csv") if fresh else []
     keys = sorted(k[11:] for k in (staff[0] if staff else cands[0] if cands else {}) if k.startswith("attributes_"))
     rows, seen = [], set()
     for s in staff:
@@ -6407,11 +6504,27 @@ def write_staff_world(tmp, save_dir, date, clubs, nations, rate, words):
                      s["employment"] if s["employment"] != "employed" else "unknown", s["ability_current"], s["ability_potential"],
                      *(staff_word(k, int(s[f"attributes_{k}"]), words) if s[f"attributes_{k}"] else "" for k in keys)])
     out = save_dir / "world" / f"{date}_staff.csv.gz"
+    header = ["uid", "name", "age", "club", "job", "nat", "wage", "contract_end", "status", "ca", "pa", *map(fm_name, keys)]
+    carried = 0
+    if not fresh:  # the people with no club, as the last import left them (anyone hired since is in staff.csv: `seen`)
+        prior = sorted(save_dir.glob("world/*_staff.csv.gz"))  # the same date's file, when re-importing, is read before it is replaced
+        if not prior:
+            raise SystemExit("No earlier world/*_staff.csv.gz to carry the unemployed staff over from: import with --full")
+        with gzip.open(prior[-1], "rt", newline="", encoding="utf-8") as g:
+            rd = csv.reader(g)
+            if next(rd) != header:
+                raise SystemExit(f"{prior[-1].name}'s columns differ from this save's: import with --full")
+            for r in rd:
+                if r[8] != "employed" and r[0] not in seen:
+                    rows.append(r)
+                    carried += 1
     with gzip.open(out, "wt", newline="", encoding="utf-8", compresslevel=6) as f:
         wr = csv.writer(f, lineterminator="\n")
-        wr.writerow(["uid", "name", "age", "club", "job", "nat", "wage", "contract_end", "status", "ca", "pa", *map(fm_name, keys)])
+        wr.writerow(header)
         wr.writerows(rows)
-    return f"world/{out.name} ({len(rows)})"
+    if fresh:
+        (save_dir / "world" / "staff_candidates.txt").write_text(date, encoding="utf-8")
+    return f"world/{out.name} ({len(rows)}{'' if fresh else f', {carried} unemployed carried over'})"
 
 
 def write_match(tmp, save_dir, date, players, divs, uid, reuse=None):
@@ -6513,7 +6626,22 @@ def write_finance(tmp, save_dir, date, clubs, uid, managed, rate):
     return f"finance/{date} ({len(fin)} months, {len(sp)} sponsorships{', ground' if ground else ''})"
 
 
-def import_save(save, config, save_file=None, match=True, finance=True):
+def _write_match_finance(tmp, save_dir, date, divs, uid, reuse, match, finance, clubs, managed, rate):
+    """The match/ and finance/ write-ups of an import (a worker process runs this beside the players' world file): (match note, finance note)."""
+    return (write_match(tmp, save_dir, date, [], divs, uid, reuse) if match else "",
+            write_finance(tmp, save_dir, date, clubs, uid, managed, rate) if finance else "")
+
+
+def candidates_since(save_dir):
+    """The game date the staff candidates (the people with no club) were last read, or None (never, or no staff world file to carry on from)."""
+    try:
+        marker = (save_dir / "world" / "staff_candidates.txt").read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    return marker if re.fullmatch(r"\d{4}-\d{2}-\d{2}", marker) and any(save_dir.glob("world/*_staff.csv.gz")) else None
+
+
+def import_save(save, config, save_file=None, match=True, finance=True, full=False):
     """Read the FM save file with fmsave. The managed club's players and staff become a squad screen and a staff screen
     would (obs/<date>_<club>-save_{outfield,gk}.csv, staff/<date>_<club>-save.csv); every player in the game goes to
     world/<date>.csv.gz for the players page. All dated the game date."""
@@ -6535,11 +6663,18 @@ def import_save(save, config, save_file=None, match=True, finance=True):
     managed, currency, rate = cfg["managed_club"], config.get("currency", "£"), float(config.get("money_rate", 1))
     words = load_weights(cfg["weights"]).get("staff_words", {})
 
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp = Path(tmp)
+    tmp_dir = tempfile.TemporaryDirectory()
+    stages = _Stages()  # the staff / match / finance write-ups run in worker processes beside the players' world file
+    try:
+        tmp = Path(tmp_dir.name)
         t0 = time.time()
         copy = tmp / "save.fm"  # FM may be writing the real one
-        shutil.copyfile(path, copy)
+        with phase("copy save"):
+            before = path.stat()
+            shutil.copyfile(path, copy)
+            after = path.stat()
+        if (before.st_mtime, before.st_size) != (after.st_mtime, after.st_size):
+            raise SystemExit(f"{path.name} changed while it was being copied (FM is saving): try again in a few seconds")
         def has_rows(f):  # an empty history (an import that came out empty) must not be reused
             if not f.exists():
                 return False
@@ -6549,10 +6684,16 @@ def import_save(save, config, save_file=None, match=True, finance=True):
         flags = ["--no-match"] if not match else [f"--reuse-history={prior[-1].name}"] if prior else []  # last season's history doesn't change
         if not finance:
             flags.append("--no-finance")
-        r = subprocess.run([*cmd, "-I", str(ROOT / "fmsave_read.py"), str(copy), str(tmp), *flags], capture_output=True, text=True, encoding="utf-8")
+        since = None if full else candidates_since(save_dir)
+        if since:
+            flags.append(f"--candidates-since={since}")  # fmsave_read skips the unemployed staff while they are under CANDIDATES_EVERY_DAYS old
+        with phase("fmsave"):
+            r = subprocess.run([*cmd, "-I", str(ROOT / "fmsave_read.py"), str(copy), str(tmp), *flags, f"--candidates-every={CANDIDATES_EVERY_DAYS}"],
+                               capture_output=True, text=True, encoding="utf-8")
         if r.returncode:
             raise SystemExit(f"Reading the save failed:\n{r.stderr.strip()[-2000:]}")
         read_secs = time.time() - t0
+        post_t0 = time.perf_counter()
         if r.stdout.strip():
             print(r.stdout.strip())  # fmsave_read's per-task seconds: the slowest one is what the import waits for
         info = json.loads((tmp / "info.json").read_text(encoding="utf-8"))
@@ -6568,111 +6709,123 @@ def import_save(save, config, save_file=None, match=True, finance=True):
             print(f"fmsave reads FM build {info.get('build')} with its nearest known layout: worth checking a few values against FM")
         clubs = {c["uid"]: c for c in read_csv(tmp / "clubs.csv")}
         divs, nations, unnamed = club_divisions(tmp, clubs)
+        uid = club["club_uid"]
+        (save_dir / "world").mkdir(exist_ok=True)
+        slim = {u: {"gender": c["gender"], "short_name": c["short_name"]} for u, c in clubs.items()}  # all the workers read of a club
+        reuse_dir = prior[-1] if prior and json.loads((tmp / "reused_history.json").read_text()) else None
+        job_staff = stages.submit(write_staff_world, tmp, save_dir, date, slim, nations, rate, words)
+        job_mf = stages.submit(_write_match_finance, tmp, save_dir, date, divs, uid, reuse_dir, match, finance, slim, managed, rate)
         players, staff = read_csv(tmp / "players.csv"), read_csv(tmp / "staff.csv")
         season = {}  # this season's minutes and average rating, all competitive matches ("overall"), over all of a player's teams
         with open(tmp / "player_season_stats.csv", newline="", encoding="utf-8") as f:
-            for s in csv.DictReader(f):
-                if s["kind"] == "overall":
-                    m = season.setdefault(s["player_uid"], [0, 0, 0.0])
-                    n = int(s["rated_appearances"] or 0)
-                    m[0] += int(s["minutes"] or 0)
+            rd = csv.reader(f)  # (not DictReader: 430k rows, twice as fast by position)
+            head = next(rd)
+            i_kind, i_uid, i_apps, i_min, i_rating = (head.index(c) for c in ("kind", "player_uid", "rated_appearances", "minutes", "average_rating"))
+            for s in rd:
+                if s[i_kind] == "overall":
+                    m = season.setdefault(s[i_uid], [0, 0, 0.0])
+                    n = int(s[i_apps] or 0)
+                    m[0] += int(s[i_min] or 0)
                     m[1] += n
-                    m[2] += float(s["average_rating"]) * n if n and s["average_rating"] else 0
-        uid = club["club_uid"]
-        (save_dir / "world").mkdir(exist_ok=True)
-        staff_note = write_staff_world(tmp, save_dir, date, clubs, nations, rate, words)
-        match_note = write_match(tmp, save_dir, date, players, divs, uid, prior[-1] if prior and json.loads((tmp / "reused_history.json").read_text()) else None) if match else ""
-        finance_note = write_finance(tmp, save_dir, date, clubs, club["club_uid"], managed, rate) if finance else ""
+                    m[2] += float(s[i_rating]) * n if n and s[i_rating] else 0
+        rating = lambda p: f"{season[p['uid']][2] / season[p['uid']][1]:.2f}" if season.get(p["uid"], [0, 0])[1] else ""
+        minutes = lambda p: season.get(p["uid"], [0])[0]
+        attrs = sorted(k[11:] for k in (players[0] if players else {}) if k.startswith("attributes_") and k[11:] not in HIDDEN_ATTRS)
+        keeper = lambda p: "GK" in p["natural_positions"].split(";")
+        # transfer value: "ok" is a number, "zero" FM's £0; anything else (a placeholder: FM shows Not for Sale) none
+        value = lambda p: float(p["transfer_value"] or 0) if p["transfer_value_state"] in ("ok", "zero") else None
+        slug = re.sub(r"[^a-z0-9]+", "-", managed.lower()).strip("-") + "-save"
+        written = []
 
-    uid = club["club_uid"]
-    rating = lambda p: f"{season[p['uid']][2] / season[p['uid']][1]:.2f}" if season.get(p["uid"], [0, 0])[1] else ""
-    minutes = lambda p: season.get(p["uid"], [0])[0]
-    attrs = sorted(k[11:] for k in (players[0] if players else {}) if k.startswith("attributes_") and k[11:] not in HIDDEN_ATTRS)
-    keeper = lambda p: "GK" in p["natural_positions"].split(";")
-    # transfer value: "ok" is a number, "zero" FM's £0; anything else (a placeholder: FM shows Not for Sale) none
-    value = lambda p: float(p["transfer_value"] or 0) if p["transfer_value_state"] in ("ok", "zero") else None
-    slug = re.sub(r"[^a-z0-9]+", "-", managed.lower()).strip("-") + "-save"
-    written = []
+        # The managed club, as a squad screen (players out on loan included, as FM lists them)
+        squad = [p for p in players if p["club_uid"] == uid or (p["on_loan"] == "true" and p["loan_parent_club_uid"] == uid)]
+        for view, skip in (("outfield", GK_ONLY), ("gk", OUTFIELD_ONLY)):
+            keys = [k for k in attrs if k not in skip]
+            rows = []
+            for p in sorted(squad, key=lambda p: p["name"]):
+                if keeper(p) != (view == "gk"):
+                    continue
+                loan = ("out" if p["loan_parent_club_uid"] == uid else "in") if p["on_loan"] == "true" else ""
+                rows.append([p["name"], managed, p["age"], foot_word(p["left_foot"]),
+                             fm_money(fm_round(float(p["contract_wage"]) * rate, WAGE_STEPS), currency, " p/w") if float(p["contract_wage"] or 0) else "N/A",  # no contract yet
+                             fm_money(fm_round(value(p) * rate, VALUE_STEPS), currency) if value(p) is not None else "",
+                             loan, minutes(p), rating(p), *(p[f"attributes_{k}"] for k in keys)])
+            if rows:
+                out = save_dir / "obs" / f"{date}_{slug}_{view}.csv"
+                with open(out, "w", newline="", encoding="utf-8") as f:
+                    wr = csv.writer(f, lineterminator="\n")
+                    wr.writerow(["Name", "Club", "Age", "Left Foot", "Wage", "Transfer Value", "Loan", "Minutes", "Rating", *map(fm_name, keys)])
+                    wr.writerows(rows)
+                written.append(f"obs/{out.name} ({len(rows)})")
 
-    # The managed club, as a squad screen (players out on loan included, as FM lists them)
-    squad = [p for p in players if p["club_uid"] == uid or (p["on_loan"] == "true" and p["loan_parent_club_uid"] == uid)]
-    for view, skip in (("outfield", GK_ONLY), ("gk", OUTFIELD_ONLY)):
-        keys = [k for k in attrs if k not in skip]
-        rows = []
-        for p in sorted(squad, key=lambda p: p["name"]):
-            if keeper(p) != (view == "gk"):
-                continue
-            loan = ("out" if p["loan_parent_club_uid"] == uid else "in") if p["on_loan"] == "true" else ""
-            rows.append([p["name"], managed, p["age"], foot_word(p["left_foot"]),
-                         fm_money(fm_round(float(p["contract_wage"]) * rate, WAGE_STEPS), currency, " p/w") if float(p["contract_wage"] or 0) else "N/A",  # no contract yet
-                         fm_money(fm_round(value(p) * rate, VALUE_STEPS), currency) if value(p) is not None else "",
-                         loan, minutes(p), rating(p), *(p[f"attributes_{k}"] for k in keys)])
+        # The club's staff, as a staff screen
+        staff_keys = sorted(k[11:] for k in (staff[0] if staff else {}) if k.startswith("attributes_"))
+        rows = [[s["name"], managed, s["age"], "" if s["job"] in ("", "unknown") else fm_name(s["job"]), "", s.get("team_slot", ""),  # an older fmsave has no team_slot
+                 *(staff_word(k, int(s[f"attributes_{k}"]), words) if s[f"attributes_{k}"] else "" for k in staff_keys)]
+                for s in sorted(staff, key=lambda s: s["name"]) if s["club_uid"] == uid
+                if s["is_human_manager"] != "true" and s["job"] not in BOARD_JOBS and any(s[f"attributes_{k}"] for k in staff_keys)]
         if rows:
-            out = save_dir / "obs" / f"{date}_{slug}_{view}.csv"
+            out = save_dir / "staff" / f"{date}_{slug}.csv"
             with open(out, "w", newline="", encoding="utf-8") as f:
                 wr = csv.writer(f, lineterminator="\n")
-                wr.writerow(["Name", "Club", "Age", "Left Foot", "Wage", "Transfer Value", "Loan", "Minutes", "Rating", *map(fm_name, keys)])
+                wr.writerow(["Name", "Club", "Age", "Job", "Personality", "Team Slot", *map(fm_name, staff_keys)])
                 wr.writerows(rows)
-            written.append(f"obs/{out.name} ({len(rows)})")
+            written.append(f"staff/{out.name} ({len(rows)})")
 
-    # The club's staff, as a staff screen
-    staff_keys = sorted(k[11:] for k in (staff[0] if staff else {}) if k.startswith("attributes_"))
-    rows = [[s["name"], managed, s["age"], "" if s["job"] in ("", "unknown") else fm_name(s["job"]), "", s.get("team_slot", ""),  # an older fmsave has no team_slot
-             *(staff_word(k, int(s[f"attributes_{k}"]), words) if s[f"attributes_{k}"] else "" for k in staff_keys)]
-            for s in sorted(staff, key=lambda s: s["name"]) if s["club_uid"] == uid
-            if s["is_human_manager"] != "true" and s["job"] not in BOARD_JOBS and any(s[f"attributes_{k}"] for k in staff_keys)]
-    if rows:
-        out = save_dir / "staff" / f"{date}_{slug}.csv"
-        with open(out, "w", newline="", encoding="utf-8") as f:
+        # Every player in the game (men's football), for the players page: one gzipped file per import, so history builds up
+        rows, nameless = [], 0
+        for p in players:
+            c = clubs.get(p["club_uid"])
+            if c and c["gender"] == "women":
+                continue
+            if not p["name"] or not p["age"]:  # fmsave couldn't read who they are: no use for a search in FM
+                nameless += 1
+                continue
+            rows.append([p["uid"], p["name"], p["age"], managed if p["club_uid"] == uid else c["short_name"] if c else "",
+                         divs.get(p["club_uid"], ""), nations.get(p["nation_id"], ""), p["reputation_current"], p["left_foot"],
+                         round(float(p["contract_wage"]) * rate) if p["contract_wage"] else "",
+                         round(value(p) * rate) if value(p) is not None else "",
+                         1 if keeper(p) else "", minutes(p) or "", rating(p), p["club_reputation"] if c else "",
+                         p["contract_squad_status"], 1 if p["on_loan"] == "true" else "",
+                         "".join(chr(64 + int(p[f"positions_{k}"] or 1)) for k in FM_POSITIONS),
+                         clubs[p["loan_parent_club_uid"]]["short_name"] if p["on_loan"] == "true" and p["loan_parent_club_uid"] in clubs else "",
+                         p["contract_end"], p["ability_current"], p["ability_potential"],
+                         p["ability_potential_range_code"], p["attributes_consistency"], p["attributes_important_matches"],
+                         p["attributes_injury_proneness"], p["personality_professionalism"], p["personality_ambition"], p.get("team_slot", ""),  # an older fmsave has no team_slot
+                         p.get("right_foot", ""),
+                         *(p[f"attributes_{k}"] for k in attrs)])
+        (save_dir / "world").mkdir(exist_ok=True)
+        out = save_dir / "world" / f"{date}.csv.gz"
+        with gzip.open(out, "wt", newline="", encoding="utf-8", compresslevel=6) as f:
             wr = csv.writer(f, lineterminator="\n")
-            wr.writerow(["Name", "Club", "Age", "Job", "Personality", "Team Slot", *map(fm_name, staff_keys)])
+            wr.writerow([*WORLD_META, *map(fm_name, attrs)])
             wr.writerows(rows)
-        written.append(f"staff/{out.name} ({len(rows)})")
+        written.append(f"world/{out.name} ({len(rows)}{f'; {nameless} without a name left out' if nameless else ''})")
+        staff_note = job_staff.result()
+        match_note, finance_note = job_mf.result()
+        written += [x for x in (staff_note, match_note, finance_note) if x]
+        for db, code, names in unnamed:
+            print(f"League {db} ({', '.join(names)}, …) is not in leagues/divisions.toml: coded {code} by mean club reputation; "
+                      + (f"to fix it, add `{db} = \"{code}\"` to [divisions]" if str(db).isdigit() else "it has no database id, so it can't be pinned (coded on every import)"))
 
-    # Every player in the game (men's football), for the players page: one gzipped file per import, so history builds up
-    rows, nameless = [], 0
-    for p in players:
-        c = clubs.get(p["club_uid"])
-        if c and c["gender"] == "women":
-            continue
-        if not p["name"] or not p["age"]:  # fmsave couldn't read who they are: no use for a search in FM
-            nameless += 1
-            continue
-        rows.append([p["uid"], p["name"], p["age"], managed if p["club_uid"] == uid else c["short_name"] if c else "",
-                     divs.get(p["club_uid"], ""), nations.get(p["nation_id"], ""), p["reputation_current"], p["left_foot"],
-                     round(float(p["contract_wage"]) * rate) if p["contract_wage"] else "",
-                     round(value(p) * rate) if value(p) is not None else "",
-                     1 if keeper(p) else "", minutes(p) or "", rating(p), p["club_reputation"] if c else "",
-                     p["contract_squad_status"], 1 if p["on_loan"] == "true" else "",
-                     "".join(chr(64 + int(p[f"positions_{k}"] or 1)) for k in FM_POSITIONS),
-                     clubs[p["loan_parent_club_uid"]]["short_name"] if p["on_loan"] == "true" and p["loan_parent_club_uid"] in clubs else "",
-                     p["contract_end"], p["ability_current"], p["ability_potential"],
-                     p["ability_potential_range_code"], p["attributes_consistency"], p["attributes_important_matches"],
-                     p["attributes_injury_proneness"], p["personality_professionalism"], p["personality_ambition"], p.get("team_slot", ""),  # an older fmsave has no team_slot
-                     p.get("right_foot", ""),
-                     *(p[f"attributes_{k}"] for k in attrs)])
-    (save_dir / "world").mkdir(exist_ok=True)
-    out = save_dir / "world" / f"{date}.csv.gz"
-    with gzip.open(out, "wt", newline="", encoding="utf-8", compresslevel=6) as f:
-        wr = csv.writer(f, lineterminator="\n")
-        wr.writerow([*WORLD_META, *map(fm_name, attrs)])
-        wr.writerows(rows)
-    written.append(f"world/{out.name} ({len(rows)}{f'; {nameless} without a name left out' if nameless else ''})")
-    written += [x for x in (staff_note, match_note, finance_note) if x]
-    for db, code, names in unnamed:
-        print(f"League {db} ({', '.join(names)}, …) is not in leagues/divisions.toml: coded {code} by mean club reputation; "
-                  + (f"to fix it, add `{db} = \"{code}\"` to [divisions]" if str(db).isdigit() else "it has no database id, so it can't be pinned (coded on every import)"))
+        # a new squad screen and staff screen: whoever's gone, joined or come back since the last one is now in the files
+        text = (save_dir / "save.toml").read_text(encoding="utf-8")
+        for key in ("released", "signed", "recalled", "staff_released"):
+            text = set_toml_key(text, key, "[]")
+        (save_dir / "save.toml").write_text(text, encoding="utf-8")
+        PHASES.append(("import post", time.perf_counter() - post_t0))
+        print(f"[{save}] {date}, from {path.name}: " + ", ".join(written) + f" (reading the save {read_secs:.0f}s, all {time.time() - t0:.0f}s)")
+    finally:
+        stages.__exit__(None, None, None)
+        tmp_dir.cleanup()
 
-    # a new squad screen and staff screen: whoever's gone, joined or come back since the last one is now in the files
-    text = (save_dir / "save.toml").read_text(encoding="utf-8")
-    for key in ("released", "signed", "recalled", "staff_released"):
-        text = set_toml_key(text, key, "[]")
-    (save_dir / "save.toml").write_text(text, encoding="utf-8")
-    print(f"[{save}] {date}, from {path.name}: " + ", ".join(written) + f" (reading the save {read_secs:.0f}s, all {time.time() - t0:.0f}s)")
+
+WATCH_POLL, WATCH_STABLE = 1.0, 3.0  # seconds: how often the save file is looked at, and how long it must stay unchanged before it is read
 
 
 def watch(save, config, args):
-    """Poll the save file every 10 s; when it changes and then stays the same for 10 s (FM has finished saving), import and rebuild."""
+    """Look at the save file every WATCH_POLL s; when it changes and then stays the same for WATCH_STABLE s (FM has finished saving), import and
+    rebuild. A save read half-written fails in fmsave (or changes while it is copied), so it is simply tried again at the next change."""
     sys.stdout.reconfigure(line_buffering=True)  # show each message as it happens, even into a pipe
     cfg = load_save_toml(ROOT / "saves" / save / "save.toml")
     path = Path(args.file or cfg.get("save_file") or "").expanduser()
@@ -6683,27 +6836,36 @@ def watch(save, config, args):
     print(f"Watching {path.name} for [{save}]: save in Football Manager and the pages update by themselves. Ctrl+C to stop.")
     try:
         while True:
-            time.sleep(10)
+            time.sleep(WATCH_POLL)
             try:
                 now = stamp()
             except OSError:
                 continue  # FM is replacing the file
             if now == last or now == failed:
                 continue
-            time.sleep(10)
+            quiet = time.time()  # changed: wait until it has stayed the same for WATCH_STABLE s
+            while time.time() - quiet < WATCH_STABLE:
+                time.sleep(WATCH_POLL)
+                try:
+                    cur = stamp()
+                except OSError:
+                    quiet = time.time()
+                    continue
+                if cur != now:
+                    now, quiet = cur, time.time()
+            print(f"{time.strftime('%H:%M:%S')}  {path.name} changed: updating\u2026")
+            status_begin(save)
             try:
-                if stamp() != now:
-                    continue  # still being written: look again in 10 s
-            except OSError:
-                continue
-            print(f"{time.strftime('%H:%M:%S')}  {path.name} changed: updating…")
-            try:
-                import_save(save, config, args.file, not args.no_match, not args.no_finance)
+                import_save(save, config, args.file, not args.no_match, not args.no_finance, args.full)
                 out = build_and_write(save, config)
+                print_timing()
                 print(f"{time.strftime('%H:%M:%S')}  Done: {out}. Watching again.")
                 last = now
-            except SystemExit as e:  # a message for people (wrong save, FM still writing…): keep watching
+            except SystemExit as e:  # a message for people (wrong save, FM still writing\u2026): keep watching
                 print(f"{time.strftime('%H:%M:%S')}  Not updated: {e}\nWatching again.")
+                status_error(save, e)
+                PHASES.clear()
+                STAGE_TIMES.clear()
                 failed = now
     except KeyboardInterrupt:
         print("Stopped.")
@@ -6739,10 +6901,12 @@ def main():
     ip.add_argument("--file", help="the .fm save file, if not save.toml's save_file")
     ip.add_argument("--no-match", action="store_true", help="skip the match data (match/<date>/): quicker")
     ip.add_argument("--no-finance", action="store_true", help="skip the finance data (finance/<date>/)")
+    ip.add_argument("--full", action="store_true", help=f"also re-read the staff candidates (the people with no club; otherwise only every {CANDIDATES_EVERY_DAYS} game days)")
     wp = sub.add_parser("watch", help="keep watching the save file: import and rebuild each time FM saves (Ctrl+C to stop)")
     wp.add_argument("--file", help="the .fm save file, if not save.toml's save_file")
     wp.add_argument("--no-match", action="store_true", help="skip the match data: quicker")
     wp.add_argument("--no-finance", action="store_true", help="skip the finance data")
+    wp.add_argument("--full", action="store_true", help=f"also re-read the staff candidates every time (otherwise only every {CANDIDATES_EVERY_DAYS} game days)")
     args = ap.parse_args()
     for stream in (sys.stdout, sys.stderr):  # a Windows console can't print every name (ğ): don't stop for that
         if hasattr(stream, "reconfigure"):
@@ -6759,8 +6923,14 @@ def main():
     if args.command == "watch":
         return watch(save, config, args)
     if args.command == "import":
-        import_save(save, config, args.file, not args.no_match, not args.no_finance)
+        status_begin(save)
+        try:
+            import_save(save, config, args.file, not args.no_match, not args.no_finance, args.full)
+        except SystemExit as e:
+            status_error(save, e)
+            raise
     out = build_and_write(save, config)
+    print_timing()
     if args.open:
         webbrowser.open((out / f"{args.open}.html").resolve().as_uri())
 
