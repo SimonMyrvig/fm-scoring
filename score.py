@@ -928,6 +928,16 @@ def world_count(d):
     return f"{len(d['rows']):,} of {d['total']:,}"
 
 
+def leaving(r, game):
+    """(new club, start date, new weekly wage or None) when a world row has an agreed move that starts after the game date (future_club / future_date,
+    from fmsave's contract chain: a completed transfer whose window has not opened, or a pre-contract), else None. Only meaningful for the managed club's
+    own players: they are still at the club in the save but are sold."""
+    d = r.get("future_date")
+    if not d or d <= game or not r.get("future_club"):
+        return None
+    return r["future_club"], d, int(r["future_wage"]) if r.get("future_wage") else None
+
+
 def days_left(r, game):
     """Days from the game date (YYYY-MM-DD) to a world row's contract end; None without a contract."""
     end = r.get("contract_end")
@@ -1543,7 +1553,7 @@ def youth_tile(rows, mine, slots, sc, pick, xi, managed, score, trainable=lambda
     # or out on loan; a player already in the first team is not "promoted". Without team_slot (older world files) the squad status decides.
     academy = lambda r: (r.get("team_slot") or "") != "0" if (r.get("team_slot") or "") != "" else STATUS_GROUP.get(r.get("status"), "") == "young"
     kids = [r for r in rows if r["age"] and int(r["age"]) <= YOUTH_MAX_AGE
-            and ((r["club"] == managed and not r.get("loan") and academy(r)) or r.get("loan_from") == managed)]
+            and ((r["club"] == managed and not r.get("loan") and academy(r) and not leaving(r, game or "")) or r.get("loan_from") == managed)]
     starting = {sl["player"]["name"]: sl["slot"] for sl in xi if sl["player"]}  # in the XI: listed in a note, not as rows
     backup_at = {}  # first reserve of a slot: name -> slots
     for sl in xi:
@@ -1758,7 +1768,8 @@ def xi_page(save_dir, w, cfg, managed, core=False):
     game = files[-1].name[:10]
     fit = None if core else wage_fit(files[-1])  # (the signings' wage estimates and the tile's fit note: the core tiles don't use them)
     groups = {"GK": w["gk"], **w["outfield"]}
-    mine = [r for r in rows if r["club"] == managed]  # loan-ins too; players out on loan are at their borrower
+    sold = [r for r in rows if r["club"] == managed and not r.get("loan") and leaving(r, game)]  # sold, the move not started (the other window is shut): gone
+    mine = [r for r in rows if r["club"] == managed and r not in sold]  # loan-ins too; players out on loan are at their borrower
     my_rep = next((int(r["club_rep"]) for r in mine if r.get("club_rep")), None)
     my_div = Counter(r["div"] for r in mine).most_common(1)[0][0] if mine else ""
     home = home_nations(my_div)
@@ -1862,6 +1873,9 @@ def xi_page(save_dir, w, cfg, managed, core=False):
                    "backup": xi_player(mine[k], sc[i][k], slot) if k is not None else None})
 
     bud = club_budgets(save_dir, cfg, managed)
+    if sold and bud.get("room") is not None:  # sold players' wages are in the payroll until their move starts: count them as freed (a copy: club_budgets is memoised)
+        bud = {**bud, "roomRaw": bud["room"], "room": bud["room"] + sum(int(r["wage"] or 0) for r in sold),
+               "roomSource": f"{bud.get('roomSource') or 'wage room'} + wages of {len(sold)} sold, not yet gone"}
     budget, wages = bud["transfer"], bud["room"]
     out = [{"xi": True, "pos": "Best XI", "name": cfg.get("xi_name"), "n": len(mine), "slots": xi, "budget": budget, "wages": wages, "reliable": TACTICS_RELIABLE,
             "fit": {"r2": round(fit["r2"], 3), "n": fit["n"], "rmse": round(fit["rmse"], 2)} if fit else None}]
@@ -2013,7 +2027,7 @@ def xi_page(save_dir, w, cfg, managed, core=False):
                 "window": transfer_window(cfg, my_nation, game), "best": bests, "bestF": bests_f, "dupes": dupes, "dupesF": dupes_f,
                 "fit": {"r2": round(fit["r2"], 3), "n": fit["n"], "rmse": round(fit["rmse"], 2)} if fit else None})
     if plan := summer_plan(cfg, game, my_nation, bud, mine, xi, sell, out[1], [(label(grp[3]), grp[3], grp[4], orig[g], slots[grp[3][0]]) for g, grp in enumerate(found)],
-                           youth_slopes(rows, slots, score), growth_model(save_dir), rows, bar, sc, pick):
+                           youth_slopes(rows, slots, score), growth_model(save_dir), rows, bar, sc, pick, sold):
         out.append(plan)  # the signings page's first tile (the plan page leaves it out)
     groups_ = [(label(idx), slots[idx[0]]) for idx in seen.values()]
     young = []
@@ -2076,7 +2090,7 @@ def next_window(cfg, nation, game):
     return {"name": "Summer" if 5 <= int(start[5:7]) <= 8 else "Winter", "start": start, "end": end, "open": w["open"], "approx": w["approx"]}
 
 
-def summer_plan(cfg, game, nation, bud, mine, xi, sell, youth, groups, slopes, gm, rows, bar, sc, pick):
+def summer_plan(cfg, game, nation, bud, mine, xi, sell, youth, groups, slopes, gm, rows, bar, sc, pick, sold=()):
     """The signings page's first tile, kind "summer": one plan for the coming transfer window (next_window), worked out from what xi_page already
     holds, so serial and parallel builds match. Money now (wage room, transfer budget); who goes; who comes; money and XI after.
     Who goes: contracts ending by the window's close are let run out (no fee, the wage goes) unless he is a starter, cover or prospect (renew,
@@ -2097,6 +2111,10 @@ def summer_plan(cfg, game, nation, bud, mine, xi, sell, youth, groups, slopes, g
     gd = datetime.date.fromisoformat(game)
     end_days = (datetime.date.fromisoformat(win["end"]) - gd).days
     room, budget = bud.get("room"), bud.get("transfer")
+    # players already sold whose move has not started (their wages are in the payroll until it does): their wages count as freed now, they are no one's Goes candidate
+    already = sorted(({"name": r["name"], "to": leaving(r, game)[0], "date": leaving(r, game)[1], "wage": int(r["wage"] or 0), "role": "sold"} for r in sold), key=lambda x: (-x["wage"], x["name"]))
+    sold_w = sum(x["wage"] for x in already)
+    room_raw = bud.get("roomRaw", room)  # `room` already includes sold_w (xi_page adjusts the budgets)
     role = {}  # name -> (role, slot) for the XI's starters and cover
     for s in xi:
         for key, nm in (("player", "starter"), ("backup", "cover")):
@@ -2244,7 +2262,8 @@ def summer_plan(cfg, game, nation, bud, mine, xi, sell, youth, groups, slopes, g
         opts = " or ".join(f"{s['name']} ({s['slot']}, frees {money(s['wage'])}/wk)" for s in starters_w)
         over = (f"Still {money(short)}/wk over the wage budget: the plan can't fix this without weakening the XI. Options: sell starter {opts}, or ask the board for a wage budget increase."
                 if starters_w else f"Still {money(short)}/wk over the wage budget: the plan can't fix this without weakening the XI. Option: ask the board for a wage budget increase.")
-    verdict = ((f"{'Let go ' if all(g['act'] == 'run out' for g in req) else 'Sell or let go '}{names(req)} ({money(out_w)}/wk, {money(out_f)} in fees)" if req else "No one has to go")
+    sold_txt = (f"Already sold: {names(already)} (frees {money(sold_w)}/wk on {min(x['date'] for x in already)}). " if already else "")
+    verdict = (sold_txt + (f"{'Let go ' if all(g['act'] == 'run out' for g in req) else 'Sell or let go '}{names(req)} ({money(out_w)}/wk, {money(out_f)} in fees)" if req else "No one has to go")
                + ("; " + (f"sign {names(picks)}" if picks else "no signing fits the money after that") + ". ")
                + (f"Wage room {money(room)} → {money(room_after)}/wk" if room is not None else "")
                + (f", transfer budget {money(budget)} → {money(bud_after)}" if budget is not None else "")
@@ -2260,7 +2279,8 @@ def summer_plan(cfg, game, nation, bud, mine, xi, sell, youth, groups, slopes, g
         bits += [f"still {money(short)}/wk over"] if short else []
         brief = f"{win['name']} plan: " + "; ".join(bits)
     return {"kind": "summer", "pos": f"{win['name']} window plan", "window": win,
-            "money": {"room": room, "payroll": bud.get("payroll"), "wageBudget": bud.get("wageBudget"), "transfer": budget,
+            "already": already, "alreadyWage": sold_w,  # sold, move not started: wages counted as freed in money.room (roomRaw is the finance figure)
+            "money": {"room": room, "roomRaw": room_raw, "payroll": bud.get("payroll"), "wageBudget": bud.get("wageBudget"), "transfer": budget,
                       "roomSource": bud.get("roomSource"), "transferSource": bud.get("transferSource")},
             "need": need, "short": short, "req": req, "opt": left[:8], "nOpt": len(left), "optWage": sum(g["wage"] for g in left), "optFee": sum(g["fee"] for g in left),
             "falls": falls[:5], "renew": renew, "loan": loan[:6], "in": picks, "wif": wif, "over": over, "verdict": verdict, "brief": brief,
@@ -4995,7 +5015,7 @@ def contract_alerts(save_dir, managed, squad_rows, xi=None):
     out = []
     for r in squad_rows:
         days = r.get("cdays")
-        if days is None or days > CONTRACT_ALERT_DAYS or r.get("loan") == "in":
+        if days is None or days > CONTRACT_ALERT_DAYS or r.get("loan") == "in" or r.get("leaving"):
             continue
         age, ca, pa = r["age"], r.get("ca"), r.get("pa")
         hint = None
@@ -5049,6 +5069,8 @@ def squad_world_info(save_dir, managed, rows):
         r["statusRank"] = STATUS_ORDER.index(r["status"]) if r["status"] else None
         r["warn"] = warnings(x)  # hidden-attribute flags (injury-prone / inconsistent), shown by the name
         r.update(foot_fields(x))  # preferred foot pill (fcode, ftip)
+        lv = leaving(x, game) if x["club"] == managed and not x.get("loan") else None
+        r["leaving"] = f"{lv[0]}, {lv[1]}" if lv else None  # sold, the move has not started: shown with a "leaving" tag, left out of the XI, cover, alerts and plans
         r["uid"] = int(x["uid"])  # the history overlay's shard and season stats are keyed by it
         r["_grow"] = (x.get("professionalism"), x.get("ambition"))  # for squad_projections (taken off again there)
         # team_slot: his registered team in the club's team list (0 first team); out on loan: the borrower's team, so -1 (not the club's own)
@@ -6031,10 +6053,12 @@ def wage_room(save_dir, w, cfg, managed, payroll, wage_budget):
         rows.append({"name": r["name"], "wage": int(r["wage"]) if r["wage"] else 0, "age": int(r["age"]) if r["age"] else None,
                      "ca": int(r["ca"]) if r.get("ca") else None, "cend": r.get("contract_end") or None, "cdays": cd,
                      "soon": cd is not None and cd <= PRE_CONTRACT_DAYS,
-                     "role": None if not tile else "starter" if r["name"] in starters else "first reserve" if r["name"] in reserves else "not in XI"})
+                     "role": "sold" if leaving(r, game) else None if not tile else "starter" if r["name"] in starters else "first reserve" if r["name"] in reserves else "not in XI",
+                     "to": leaving(r, game)[0] if leaving(r, game) else None})
     rows.sort(key=lambda x: (-x["wage"], x["name"]))
-    gap = payroll - wage_budget
-    out = {"payroll": payroll, "budget": wage_budget, "gap": gap, "over": gap > 0, "rows": rows, "sum": sum(x["wage"] for x in rows), "date": game, "suggest": None}
+    sold_w = sum(x["wage"] for x in rows if x["role"] == "sold")  # sold, move not started: still in the payroll, already freed
+    gap = payroll - wage_budget - sold_w
+    out = {"payroll": payroll, "budget": wage_budget, "gap": gap, "over": gap > 0, "rows": rows, "sum": sum(x["wage"] for x in rows), "date": game, "suggest": None, "soldWage": sold_w}
     if gap > 0 and tile:
         # the same players as the plan page's sell list: in no XI slot nor cover, minus the young ones (YOUNG_AGE or less) whose PA reaches
         # the XI's median CA (prospects are kept, never sold for wages)
@@ -6288,8 +6312,9 @@ def _build(save, stages):
     # Until then they're candidates, not the squad: only last shows them, unless kept (`intake_kept`)
     kept = set(cfg.get("intake_kept", []))
     signed_up = [r for r in squad if r["name"] not in intake - kept]
-    jobs_sim = [stages.submit(similar_players, save_dir, w, cfg, managed, signed_up, (i, SIMILAR_PARTS)) for i in range(SIMILAR_PARTS)]  # not a page: write_pages puts it in history/similar.js
-    job_trends = stages.submit(_dev_trends, save_dir, w, managed, signed_up)  # the plan page's risers, fallers and decline watch
+    stay = [r for r in signed_up if not r.get("leaving")]  # a sold player (move not started) has no replacement to find and no trend to watch; the squad page still lists him
+    jobs_sim = [stages.submit(similar_players, save_dir, w, cfg, managed, stay, (i, SIMILAR_PARTS)) for i in range(SIMILAR_PARTS)]  # not a page: write_pages puts it in history/similar.js
+    job_trends = stages.submit(_dev_trends, save_dir, w, managed, stay)  # the plan page's risers, fallers and decline watch
 
     roles = w.get("staff", {})
     staff = load_staff(save_dir / "staff", w.get("staff_words", {}))
@@ -6754,13 +6779,16 @@ BOARD_JOBS = {"chairperson", "director"}  # the board: not in FM's staff screens
 WORLD_META = ["uid", "name", "age", "club", "div", "nat", "rep", "foot", "wage", "value", "keeper", "minutes", "rating",
               "club_rep", "status", "loan", "positions", "loan_from",
               "contract_end", "ca", "pa", "pa_range", "consistency", "important_matches", "injury_proneness", "professionalism",
-              "ambition", "team_slot", "right_foot"]  # then attributes (older files end at rating, loan, positions or loan_from)
+              "ambition", "team_slot", "right_foot", "future_club", "future_date", "future_wage"]  # then attributes (older files end at rating, loan, positions or loan_from)
 # contract_end: YYYY-MM-DD or empty. ca / pa: FM's current and potential ability, 1–200 (true values; FM shows stars). pa_range: fmsave's
 # `ability_potential_range_code` for a potential FM stores as a range (empty in every player of the one save checked: pa is then the number).
 # consistency, important_matches, injury_proneness: FM's hidden attributes, 1–20; professionalism, ambition: personality, 1–20.
 # team_slot (from 2030-11-28): the player's registered team's place in his club's team list, 0 for the first team (fmsave's `team_slot`,
 # unconfirmed; which side each other slot is isn't stored, so save.toml's `team_names` names them). Empty when unresolved. On loan: the lending side's team isn't kept.
 # right_foot: fmsave's `right_foot`, 1-20 like `foot` (the left foot); files from before it was imported lack it, and the foot pills then show only a strong left foot.
+# future_club / future_date / future_wage (from 2032-07-14): an agreed move that has not started: fmsave's contract chain holds a record starting after the game date at another club
+# (a pre-contract, or a completed transfer whose window has not opened); the club's short name, the start date (YYYY-MM-DD) and the new weekly wage. Empty for everyone else.
+# `leaving()` reads it: a managed-club player with a future_date after the world file's date is treated as gone.
 FM_POSITIONS = ["gk", "sw", "dl", "dc", "dr", "dm", "ml", "mc", "mr", "aml", "amc", "amr", "stc", "wbl", "wbr"]  # world's positions: FM's 1–20 ratings, one letter each (template.html POS_CODES)
 
 
@@ -7186,6 +7214,7 @@ def import_save(save, config, save_file=None, match=True, finance=True, full=Fal
         job_staff = stages.submit(write_staff_world, tmp, save_dir, date, slim, nations, rate, words)
         job_mf = stages.submit(_write_match_finance, tmp, save_dir, date, divs, uid, reuse_dir, match, finance, slim, managed, rate)
         players, staff = read_csv(tmp / "players.csv"), read_csv(tmp / "staff.csv")
+        future = {r["player_uid"]: r for r in read_csv(tmp / "future.csv")} if (tmp / "future.csv").exists() else {}  # agreed moves not started yet
         season = {}  # this season's minutes and average rating, all competitive matches ("overall"), over all of a player's teams
         with open(tmp / "player_season_stats.csv", newline="", encoding="utf-8") as f:
             rd = csv.reader(f)  # (not DictReader: 430k rows, twice as fast by position)
@@ -7263,6 +7292,8 @@ def import_save(save, config, save_file=None, match=True, finance=True, full=Fal
                          p["ability_potential_range_code"], p["attributes_consistency"], p["attributes_important_matches"],
                          p["attributes_injury_proneness"], p["personality_professionalism"], p["personality_ambition"], p.get("team_slot", ""),  # an older fmsave has no team_slot
                          p.get("right_foot", ""),
+                         *((clubs[f["club_uid"]]["short_name"] if f["club_uid"] in clubs else f["club_name"], f["start"], round(float(f["wage"]) * rate) if f["wage"] else "")
+                           if (f := future.get(p["uid"])) else ("", "", "")),
                          *(p[f"attributes_{k}"] for k in attrs)])
         (save_dir / "world").mkdir(exist_ok=True)
         out = save_dir / "world" / f"{date}.csv.gz"

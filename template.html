@@ -49,7 +49,7 @@ __THEME__
   tr.currow td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
   td.cur { outline: 1px solid var(--accent); outline-offset: -1px; border-radius: 4px; }
   td.text { color: var(--purple); }
-  .loan { font-size: 12px; margin-left: 6px; user-select: none; } .loan.in { color: var(--blue); } .loan.out { color: var(--red); } .loan.trial { color: var(--yellow); }
+  .loan { font-size: 12px; margin-left: 6px; user-select: none; } .loan.in { color: var(--blue); } .loan.out { color: var(--red); } .loan.trial { color: var(--yellow); } .leaving { font-size: 12px; margin-left: 6px; user-select: none; color: var(--orange); }
   .team { font-size: 12px; margin-left: 6px; user-select: none; color: var(--green); }  /* youth team: U18 */
   td.dim, .sub { color: var(--dim); }
   ol.brief { margin: 0; padding-left: 22px; line-height: 1.7; } ol.brief a { white-space: nowrap; font-size: 12px; margin-left: 4px; color: var(--dim); } ol.brief a:hover { color: var(--blue); }
@@ -773,7 +773,7 @@ function render(again = true) {
     if (c.fmt === "f1" || c.fmt === "score") return `<td class="num${at}" data-sort="${v}">${scoreChip(v)}</td>`;
     if (c.fmt) return `<td class="num ${c.dimUnder && (r[c.dimUnder[0]] ?? 0) < c.dimUnder[1] ? "dim" : tier(v, RANGE[c.fmt])}${at}">${FMT[c.fmt](v)}</td>`;  // dimUnder: [minutes key, minutes]: too few to trust
     if (c.key === "posText") return `<td class="${at}">${r.posHtml}</td>`;
-    if (c.key === "name") return `<td class="${at}">${v}${WORLD && r instanceof WorldRow ? nonEuTag(r) : ""}${r.warn ? warnTags(r) : ""}${r.team ? `<span class="team">${esc(r.team)}</span>` : ""}${r.loan ? `<span class="loan ${r.loan}"${r.loanFrom ? ` title="on loan from ${esc(r.loanFrom)}"` : ""}>${loanLabel(r)}</span>` : ""}</td>`;
+    if (c.key === "name") return `<td class="${at}">${v}${WORLD && r instanceof WorldRow ? nonEuTag(r) : ""}${r.warn ? warnTags(r) : ""}${r.team ? `<span class="team">${esc(r.team)}</span>` : ""}${r.loan ? `<span class="loan ${r.loan}"${r.loanFrom ? ` title="on loan from ${esc(r.loanFrom)}"` : ""}>${loanLabel(r)}</span>` : ""}${r.leaving ? `<span class="leaving" title="sold to ${esc(r.leaving)}: still in the save until the move starts; left out of the XI, cover, contract alerts and the window plan">leaving</span>` : ""}</td>`;
     return `<td class="${c.num ? "num" : "text"}${at}">${v}</td>`;
   }).join("") + "</tr>"; }).join("");
   const mainEl = document.getElementById("main");
@@ -1345,6 +1345,7 @@ function playerCard(r, i) {
   (r.warn || []).forEach(([t, tip]) => tags.push(`<span class="xtag ${t === "injury-prone" ? "red" : "yellow"}" title="${esc(tip)}">${t === "injury-prone" ? "⚠ " : ""}${esc(t)}</span>`));
   if (r.loan) tags.push(`<span class="xtag ${r.loan === "out" ? "orange" : "accent"}" title="${r.loanFrom ? "on loan from " + esc(r.loanFrom) : r.at ? "on loan at " + esc(r.at) : ""}">${loanLabel(r)}${r.at ? " · " + esc(r.at) : ""}</span>`);
   if (r.team) tags.push(`<span class="xtag green">${esc(r.team)}</span>`);
+  if (r.leaving) tags.push(`<span class="xtag orange" title="sold to ${esc(r.leaving)}: still in the save until the move starts; left out of the XI, cover, contract alerts and the window plan">leaving</span>`);
   if (r.fcode) tags.push(`<span class="xtag" title="${esc(r.ftip || "")}">${esc(r.fcode)} foot</span>`);
   if (r.cdays != null && r.cdays <= 183) tags.push(`<span class="xtag red" title="contract ends ${esc(r.cend || "")}">expiring · ${leftTxt(r.cdays)}</span>`);
   const rel = (r.minutes || 0) >= 450;
@@ -1710,6 +1711,7 @@ TILE_RENDER.summer = f => {
   const sec = (title, n, rows, tip) => n ? `<details class="sp-more"><summary title="${esc(tip)}">${title} (${n})</summary>${rows}</details>` : "";
   return `<details class="tile xi summer" id="t-summer" open><summary><span class="ttitle">${esc(f.pos)}</span> <span class="sub">· ${w.open ? "open now until" : ""} ${d(w.start)} – ${d(w.end)}${w.approx ? " (approximate dates)" : ""}</span></summary>
   <div class="verdict">${esc(f.verdict)}</div>
+  ${(f.already || []).length ? `<div class="sub" title="sold, the move starts when the other club's window opens: still in the save and the payroll, so their wages are counted as freed in the wage room below (finance figure ${m.roomRaw == null ? "–" : moneyS(m.roomRaw)}/wk)">Already sold: ${f.already.map(x => `<b>${esc(x.name)}</b> to ${esc(x.to)} (${M(x.wage)}/wk, ${esc(d(x.date))})`).join(", ")}. Not counted in the XI, cover or Goes.</div>` : ""}
   <div class="sp-stats">
     ${stat("Wage room a week", m.room == null ? "<b>not set</b>" : arrow(m.room, a.room, moneyS, `now ${moneyS(m.room)} (${m.wageBudget != null ? "budget " + M(m.wageBudget) + " minus payroll " + M(m.payroll) : "save.toml override"}; ${m.roomSource || "no source"}); after: plus the wages of the players going (${M(a.outWage)}/wk) minus what the signings ask`))}
     ${stat("Transfer budget", m.transfer == null ? "<b>not set</b>" : arrow(m.transfer, a.transfer, moneyS, `now ${M(m.transfer)} (${m.transferSource || "no source"}); after: plus the fees of the players sold (${M(a.outFee)}, their value) minus the fees of the signings`))}
