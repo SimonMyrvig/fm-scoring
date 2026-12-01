@@ -5361,8 +5361,9 @@ def print_timing():
     """One line with where the time went (phases, then the build stages' own seconds), and clears both."""
     if PHASES:
         line = "Timing: " + " | ".join(f"{n} {s:.0f}s" for n, s in PHASES) + f" | total {sum(s for _, s in PHASES):.0f}s"
-        if STAGE_TIMES:
-            line += "\n  build stages (in parallel): " + ", ".join(f"{n.lstrip('_')} {s:.0f}s" for n, s in sorted(STAGE_TIMES, key=lambda x: -x[1]) if s >= 1)
+        slow = [(n, s) for n, s in sorted(STAGE_TIMES, key=lambda x: -x[1]) if s >= 1]
+        if slow:
+            line += "\n  stages (in parallel): " + ", ".join(f"{n.lstrip('_')} {s:.0f}s" for n, s in slow)
         print(line)
     PHASES.clear()
     STAGE_TIMES.clear()
@@ -6406,13 +6407,16 @@ def import_save(save, config, save_file=None, match=True, finance=True, full=Fal
         players, staff = read_csv(tmp / "players.csv"), read_csv(tmp / "staff.csv")
         season = {}  # this season's minutes and average rating, all competitive matches ("overall"), over all of a player's teams
         with open(tmp / "player_season_stats.csv", newline="", encoding="utf-8") as f:
-            for s in csv.DictReader(f):
-                if s["kind"] == "overall":
-                    m = season.setdefault(s["player_uid"], [0, 0, 0.0])
-                    n = int(s["rated_appearances"] or 0)
-                    m[0] += int(s["minutes"] or 0)
+            rd = csv.reader(f)  # (not DictReader: 430k rows, twice as fast by position)
+            head = next(rd)
+            i_kind, i_uid, i_apps, i_min, i_rating = (head.index(c) for c in ("kind", "player_uid", "rated_appearances", "minutes", "average_rating"))
+            for s in rd:
+                if s[i_kind] == "overall":
+                    m = season.setdefault(s[i_uid], [0, 0, 0.0])
+                    n = int(s[i_apps] or 0)
+                    m[0] += int(s[i_min] or 0)
                     m[1] += n
-                    m[2] += float(s["average_rating"]) * n if n and s["average_rating"] else 0
+                    m[2] += float(s[i_rating]) * n if n and s[i_rating] else 0
         rating = lambda p: f"{season[p['uid']][2] / season[p['uid']][1]:.2f}" if season.get(p["uid"], [0, 0])[1] else ""
         minutes = lambda p: season.get(p["uid"], [0])[0]
         attrs = sorted(k[11:] for k in (players[0] if players else {}) if k.startswith("attributes_") and k[11:] not in HIDDEN_ATTRS)
