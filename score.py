@@ -786,24 +786,40 @@ def squad_bar(mine, xi=None):
     return cas[len(cas) // 2] if cas else None
 
 
-def xi_bars(mine, xi, w, attrs):
-    """{weights position: the weakest XI starter's plain position score} from the best XI tile (xi_page's first tile): the players page's
-    Gain is a player's Score at a position he can play minus this. The plain score (the position's weights, no slot roles), whatever the
-    slot asks of the starter, so it's comparable with the page's Score column. None without a best XI."""
+def xi_bars(mine, xi, w, attrs, cfg):
+    """The players page's Gain bars, one per slot group (slots sharing score position, FM positions and roles: the signings page's groups, `xi_page`):
+    [{pos, slot, label, own, neigh, need, bar}], bar = the weakest starter's plain position score plus the foot rule at his own slot (`foot_adj`; the
+    signings page's bar has the slot's role weights on top, which the page doesn't have), own / neigh = the FM position indexes `zone()` of the group's
+    positions (no FM positions: both empty, full factor), need = `slot_foot` of the group's first slot (the signings page scores a group by it), slot =
+    that slot's name (for the foot note). The page's Gain = his plain score at a group's position x familiarity + `footAdj` - bar, the best over groups
+    (template.html gainOf: keep in step). None without a best XI."""
     tile = next((t for t in xi or [] if t.get("xi")), None)
     if not tile:
         return None
     by_name = {r["name"]: r for r in mine}
     gk_groups = {"GK": w["gk"]}
-    bars = {}
-    for slot in tile["slots"]:
+    cfg_slots = [{**s, "fneed": slot_foot(s)} for s in cfg.get("xi", [])]
+    groups = {}
+    for slot, cs in zip(tile["slots"], cfg_slots):
+        g = groups.setdefault((cs["score"], tuple(cs.get("fm", [])), tuple(cs.get("roles", []))), {"first": cs, "bar": None, "labels": []})
+        g["labels"].append(cs["slot"])
         r = by_name.get(slot["player"]["name"]) if slot.get("player") else None
         if r is None:
             continue
-        sc = weighted({k: INTS[r[k]] for k in attrs if r[k]}, gk_groups if slot["pos"] == "GK" else w["outfield"]).get(slot["pos"])
-        if sc is not None and (slot["pos"] not in bars or sc < bars[slot["pos"]]):
-            bars[slot["pos"]] = sc
-    return {k: round(v, 3) for k, v in bars.items()} or None
+        sc = weighted({k: INTS[r[k]] for k in attrs if r[k]}, gk_groups if cs["score"] == "GK" else w["outfield"]).get(cs["score"])
+        if sc is None:
+            continue
+        sc += foot_adj(r, cs)[0]
+        if g["bar"] is None or sc < g["bar"]:
+            g["bar"] = sc
+    out = []
+    for (pos, fm, _), g in groups.items():
+        if g["bar"] is None:
+            continue
+        own, neigh = zone(fm)
+        out.append({"pos": pos, "slot": g["first"]["slot"], "label": " · ".join(g["labels"]), "own": list(own), "neigh": list(neigh),
+                    "need": list(g["first"]["fneed"]) if g["first"]["fneed"] else None, "bar": round(g["bar"], 3)})
+    return out or None
 
 
 def grow_pers(r):
@@ -823,7 +839,7 @@ def growth_page(model):
             "adjAge": GROWTH_ADJ_AGE, "adjGap": GROWTH_ADJ_GAP}
 
 
-def world_page(save_dir, w, managed, xi=None):
+def world_page(save_dir, w, managed, xi=None, cfg=None):
     """The players page from the latest world file: compact rows the page decodes and scores itself (those who could be
     targets: see WORLD_CA_MARGIN), and the reputation cap and division the page's toggles start from. None without a world file."""
     files = world_files(save_dir)
@@ -846,7 +862,7 @@ def world_page(save_dir, w, managed, xi=None):
 
     pers = lambda r: None if (p := persuadable(r, my_rep, home, parents)) is None else round(p * 100)
     bar = squad_bar(mine, xi)
-    bars = xi_bars(mine, xi, w, attrs)
+    bars = xi_bars(mine, xi, w, attrs, cfg or {})
     covered = my_div[:3] in ("ENG", "SCO", "")  # the persuadable model was fitted on English and Scottish clubs
 
     def keep(r):  # could he be a target? (no bar or no CA: yes)
@@ -870,7 +886,8 @@ def world_page(save_dir, w, managed, xi=None):
             int(r["right_foot"]) if r.get("right_foot") else None]  # last: the right foot (1-20; `foot` above is the left)
            for r, s in zip(rows, strings) if r["club"] != managed and r.get("loan_from") != managed and keep(r)]  # your own players, and those you've loaned out: the squad page
     data = {"world": True, "total": len(rows), "bar": bar,"date": files[-1].name[:10], "attrs": attrs, "clubs": list(clubs), "divs": list(divs), "rows": out,
-            "cap": PERSUADE_CAP * my_rep if my_rep else None, "bars": bars, "myRep": my_rep, "myDiv": my_div, "myNat": my_div[:3] or "ENG", "managed": managed,
+            "cap": PERSUADE_CAP * my_rep if my_rep else None, "bars": bars, "footRule": {"fine": FOOT_DEF_FINE, "okAt": FOOT_DEF_OK_AT, "ok": FOOT_DEF_OK, "weak": FOOT_DEF_WEAK, "wide": FOOT_WIDE, "wideAt": FOOT_WIDE_AT},
+            "myRep": my_rep, "myDiv": my_div, "myNat": my_div[:3] or "ENG", "managed": managed,
             "growth": growth_page(growth_model(save_dir)),
             "regionOf": REGION_OF, "regionLabels": REGION_LABELS, "euEea": EU_EEA, "nonEuNotes": NON_EU_NOTES,
             "shards": WORLD_SHARDS, "scoring": {"win": w.get("win", {}), "gk_pts": w.get("gk_pts", {}), "age": w["age_benchmark"]}}
@@ -894,8 +911,9 @@ def world_page(save_dir, w, managed, xi=None):
     extra = [{"key": "score", "label": "Score", "num": True, "fmt": "score", "title": "the best position's score, on FM's 1–20 scale"}]
     if bars:
         extra.append({"key": "gain", "label": "Gain", "num": True, "fmt": "gain",
-                      "title": "his Score at the position he can play where he beats your weakest XI starter by most (his score there, with position familiarity, minus that "
-                               "starter's score at it; position scores only, no slot roles: the signings page has those); positive = better than your weakest starter there"})
+                      "title": "his Score at the XI slot he can play where he beats your weakest starter by most: his position score there, with position familiarity and the foot rule "
+                               "(a weak foot for the slot's side costs 0.1 / 0.3), minus that starter's score at it (same rule); position scores only, no slot roles: the signings "
+                               "page has those, so its gains differ a little; positive = better than your weakest starter there"})
     extra[-1 if bars else 0]["default"] = True  # sorted on first: Gain, else Score
     extra.append({"key": "maybe", "sortKey": "maybeSort", "label": "Maybe", "num": True, "fmt": "maybe", "more": not covered,
                   "title": (f"chance he'd consider a transfer to {managed} (FM's \"Player's interest\": Persuadable); free = a free agent; – = unknown. A player out on loan is judged by his "
@@ -6203,7 +6221,7 @@ def _stage_players(save_dir, w, cfg, managed):
     """(the players page, the loan tiles, the tactics page): they need only the first two tiles of xi_page (the best XI, the youth
     pathway), so they don't wait for the signings."""
     xi = xi_page(save_dir, w, cfg, managed, core=True) or []
-    return world_page(save_dir, w, managed, xi), _dev_loans(save_dir, managed, xi), tactics_page(save_dir, w, cfg, managed, xi)
+    return world_page(save_dir, w, managed, xi, cfg), _dev_loans(save_dir, managed, xi), tactics_page(save_dir, w, cfg, managed, xi)
 
 
 def build(save):

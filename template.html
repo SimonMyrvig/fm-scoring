@@ -409,13 +409,16 @@ const POS_IDX = Object.fromEntries(Object.entries(POS_FM).map(([k, cs]) => {  //
   const neigh = [...new Set(cs.flatMap(c => FM_NEIGH[c] || []).map(c => POS_CODES.indexOf(c)))].filter(i => !own.includes(i)).sort((a, b) => a - b);
   return [k, [own, neigh]];
 }));
+const zoneBand = (own, neigh, pos) => {  // the best band over FM position indexes own, and neigh one band lower (score.py zone_band); null with no ratings
+  if (!pos || pos.length < POS_CODES.length) return null;
+  let b = 0;
+  for (const i of own) b = Math.max(b, bandOf(pos.charCodeAt(i) - 64));
+  if (b < 5) for (const i of neigh) b = Math.max(b, bandOf(pos.charCodeAt(i) - 64) - 1);
+  return b;
+};
 const posBand = (k, pos) => {  // the band of weights position k; null with no ratings or no mapping (counts as full)
   const z = POS_IDX[k];
-  if (!pos || pos.length < POS_CODES.length || !z) return null;
-  let b = 0;
-  for (const i of z[0]) b = Math.max(b, bandOf(pos.charCodeAt(i) - 64));
-  if (b < 5) for (const i of z[1]) b = Math.max(b, bandOf(pos.charCodeAt(i) - 64) - 1);
-  return b;
+  return z ? zoneBand(z[0], z[1], pos) : null;
 };
 const famFactor = b => b == null ? 1 : FAMILIARITY[b] ?? null;  // null: can't play it
 const canPlay = (k, pos) => famFactor(posBand(k, pos)) != null;
@@ -488,7 +491,7 @@ const posInfo = (r, o) => {  // into o (the row itself, or a world row's scores)
 class WorldRow {
   constructor(uid, name, pos, loanFrom, club, div, nat, age, foot, wage, value, rep, keeper, minutes, rating, s, pers, cdays, ca, pa, clubRep, prof, amb, rfoot) {
     this.prof = prof ?? null; this.amb = amb ?? null;
-    [this.fcode, this.ftip] = footPref(foot, rfoot ?? null);
+    this.rfoot = rfoot ?? null; [this.fcode, this.ftip] = footPref(foot, rfoot ?? null);
     this.clubRep = clubRep ?? null;
     this.uid = uid; this.name = name; this.pos = pos; this.loan = loanFrom ? "in" : null; this.loanFrom = typeof loanFrom === "string" ? loanFrom : null;
     this.club = club; this.div = div; this.nat = nat; this.age = age; this.foot = foot; this.wage = wage; this.value = value; this.valueLo = value; this.rep = rep;
@@ -499,18 +502,30 @@ class WorldRow {
     this.sc = null;
   }
 }
-// Gain (players page, with a best XI): his Score at the position he can play where he beats your weakest XI starter by most (WORLD.bars: score.py xi_bars,
-// the starter's plain position score), his score there including position familiarity. null: no XI, or no scored position that has a slot in the XI
+// Foot rule (mirrors score.py foot_adj: keep in step; the constants come from WORLD.footRule): [score change, note] for a slot's foot need
+// ([kind, hand] = slot_foot: "def" CB / FB / WB slots want the foot of their side, "wide" the role's foot), [0, null] with no need or no foot data.
+const footAdj = (left, right, need, slot) => {
+  if (!need) return [0, null];
+  const F = WORLD.footRule, [kind, hand] = need, v = hand === "L" ? left : right;
+  if (!v) return [0, null];
+  const d = kind === "def" ? (v >= F.fine ? 0 : v >= F.okAt ? F.ok : F.weak) : (v <= F.wideAt ? F.wide : 0);
+  return d ? [d, `${d < 0 ? "-" : "+"}${Math.abs(d).toFixed(1)}: ${footWord(v).toLowerCase()} ${hand === "L" ? "left" : "right"} foot at ${slot}`] : [0, null];
+};
+// Gain (players page, with a best XI; score.py xi_bars): per slot group of the XI (same position, FM positions and roles as the signings page's
+// groups), his plain position score there x familiarity (the group's FM positions) + the foot rule, minus the weakest starter's (plain score + the
+// foot rule at his slot); the best over groups. The signings page also adds the slot's role weights, which this page doesn't have, so its gain
+// differs by that. Sets o.gainTip (which slot, any foot deduction). null: no XI, or no group he can play.
 const gainOf = (r, o) => {
   const bars = WORLD.bars;
   if (!bars) return null;
   let g = null;
-  for (const k of r.keeper ? SCORE.gk : SCORE.outfield) {
-    if (bars[k] == null || o[k] == null) continue;
-    const f = r.keeper ? 1 : famFactor(posBand(k, r.pos));
+  for (const b of bars) {
+    if ((b.pos === "GK") !== r.keeper || o[b.pos] == null) continue;
+    const f = r.keeper || !b.own.length ? 1 : famFactor(zoneBand(b.own, b.neigh, r.pos));
     if (f == null) continue;
-    const x = o[k] * f - bars[k];
-    if (g == null || x > g) g = x;
+    const [d, note] = footAdj(r.foot, r.rfoot, b.need, b.slot);
+    const x = o[b.pos] * f + d - b.bar;
+    if (g == null || x > g) { g = x; o.gainTip = `at ${b.label} (${b.pos}): his score ${(o[b.pos] * f + d).toFixed(1)}${note ? ` (foot ${note})` : ""} against your weakest starter's ${b.bar.toFixed(1)}`; }
   }
   return g;
 };
@@ -753,6 +768,7 @@ function render(again = true) {
     if (c.fmt === "cdate") return `<td class="num ${v <= 6 ? "t0" : v <= 12 ? "t2" : ""}${at}" title="${esc(r.cend || cdateFull(r.cdays))}: ${v} months left">${r.cend ? MONTHS[+r.cend.slice(5, 7) - 1] + " " + r.cend.slice(2, 4) : cdateShort(r.cdays)}</td>`;
     if (c.fmt === "proj") { const p = projCA(r); return `<td class="num${at}" title="CA in 12 months: ${p[0]}–${p[2]} (10th–90th percentile), median ${p[1]}. No momentum.">${p[1]}</td>`; }
     if (c.fmt === "yesno") return `<td class="${v === "yes" ? "t4" : "dim"}${at}">${v}</td>`;
+    if (c.fmt === "gain" && r.sc?.gainTip) return `<td class="num ${tier(v, RANGE.gain)}${at}" title="${esc(r.sc.gainTip)}">${FMT.gain(v)}</td>`;
     if (c.fmt === "f1" && r.pos) { const fc = famCell(c.key, r.pos); if (fc) return `<td class="num${fc[0]}${at}" title="${fc[1]}">${scoreChip(v)}</td>`; }
     if (c.fmt === "f1" || c.fmt === "score") return `<td class="num${at}" data-sort="${v}">${scoreChip(v)}</td>`;
     if (c.fmt) return `<td class="num ${c.dimUnder && (r[c.dimUnder[0]] ?? 0) < c.dimUnder[1] ? "dim" : tier(v, RANGE[c.fmt])}${at}">${FMT[c.fmt](v)}</td>`;  // dimUnder: [minutes key, minutes]: too few to trust
