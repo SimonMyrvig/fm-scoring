@@ -788,10 +788,10 @@ def squad_bar(mine, xi=None):
 
 def xi_bars(mine, xi, w, attrs, cfg):
     """The players page's Gain bars, one per slot group (slots sharing score position, FM positions and roles: the signings page's groups, `xi_page`):
-    [{pos, slot, label, own, neigh, need, bar}], bar = the weakest starter's plain position score plus the foot rule at his own slot (`foot_adj`; the
+    [{pos, slots, label, own, neigh, needs, bar}], bar = the weakest starter's plain position score plus the foot rule at his own slot (`foot_adj`; the
     signings page's bar has the slot's role weights on top, which the page doesn't have), own / neigh = the FM position indexes `zone()` of the group's
-    positions (no FM positions: both empty, full factor), need = `slot_foot` of the group's first slot (the signings page scores a group by it), slot =
-    that slot's name (for the foot note). The page's Gain = his plain score at a group's position x familiarity + `footAdj` - bar, the best over groups
+    positions (no FM positions: both empty, full factor), needs = `slot_foot` of each slot of the group and slots their names (a candidate is judged at
+    the slot that suits his feet best, `foot_best`). The page's Gain = his plain score at a group's position x familiarity + the best `footAdj` - bar, the best over groups
     (template.html gainOf: keep in step). None without a best XI."""
     tile = next((t for t in xi or [] if t.get("xi")), None)
     if not tile:
@@ -801,8 +801,9 @@ def xi_bars(mine, xi, w, attrs, cfg):
     cfg_slots = [{**s, "fneed": slot_foot(s)} for s in cfg.get("xi", [])]
     groups = {}
     for slot, cs in zip(tile["slots"], cfg_slots):
-        g = groups.setdefault((cs["score"], tuple(cs.get("fm", [])), tuple(cs.get("roles", []))), {"first": cs, "bar": None, "labels": []})
+        g = groups.setdefault((cs["score"], tuple(cs.get("fm", [])), tuple(cs.get("roles", []))), {"first": cs, "bar": None, "labels": [], "needs": []})
         g["labels"].append(cs["slot"])
+        g["needs"].append(cs["fneed"])
         r = by_name.get(slot["player"]["name"]) if slot.get("player") else None
         if r is None:
             continue
@@ -818,7 +819,7 @@ def xi_bars(mine, xi, w, attrs, cfg):
             continue
         own, neigh = zone(fm)
         out.append({"pos": pos, "slot": g["first"]["slot"], "label": " · ".join(g["labels"]), "own": list(own), "neigh": list(neigh),
-                    "need": list(g["first"]["fneed"]) if g["first"]["fneed"] else None, "bar": round(g["bar"], 3)})
+                    "needs": [list(n) if n else None for n in g["needs"]], "slots": g["labels"], "bar": round(g["bar"], 3)})
     return out or None
 
 
@@ -1088,6 +1089,18 @@ def foot_adj(r, slot):
     if not d:
         return 0.0, None
     return d, f"{d:+.1f}: {foot_word(v).lower()} {'left' if hand == 'L' else 'right'} foot at {slot['slot']}"
+
+
+def foot_best(r, group):
+    """(score change, note) of the slot in `group` (slot dicts of one slot group: the same weights, so only the side differs) that suits world row r's
+    feet best, the least negative foot_adj, the first on a tie: a right-footed centre-back in "WCB (L) / WCB (R)" is judged at the (R) slot. The note
+    names that slot. template.html gainOf takes the same best over the group's needs."""
+    best = (0.0, None)
+    for i, sl in enumerate(group):
+        a = foot_adj(r, sl)
+        if i == 0 or a[0] > best[0]:
+            best = a
+    return best
 
 
 def foot_fields(r):
@@ -1832,13 +1845,13 @@ def xi_page(save_dir, w, cfg, managed, core=False):
         b = band(r, slot)
         return BAND_NAMES[b] if b in (2, 3) else None
 
-    def player(r, s, slot=None):
+    def player(r, s, slot=None, fadj=None):  # fadj: the foot rule's (change, note) when it's a group's best slot rather than `slot`
         out = {"name": r["name"], "age": int(r["age"]) if r["age"] else None, "score": s,
                "ca": int(r["ca"]) if r.get("ca") else None, "pa": int(r["pa"]) if r.get("pa") else None}
         if slot is not None and (t := trainable(r, slot)):
             out["fam"] = t
         out.update(foot_fields(r))
-        if slot is not None and (n := foot_adj(r, slot)[1]):
+        if slot is not None and (n := (fadj or foot_adj(r, slot))[1]):
             out["footNote"] = n
         return out
 
@@ -1944,6 +1957,7 @@ def xi_page(save_dir, w, cfg, managed, core=False):
         weakest = min(starters) if starters else None
         cands = []
         slot = slots[idx[0]]
+        gslots = [slots[i] for i in idx]
         fmi, (own, neigh) = slot["fmi"], slot["zone"]
         for r, value, wage, rating, pre, est in pool[slot["keeper"]]:
             f = 1.0
@@ -1955,12 +1969,13 @@ def xi_page(save_dir, w, cfg, managed, core=False):
                 s = 0
                 for v, x in zip(vals, slot["ws"]):  # a plain running sum, not sum(): the same floats as before
                     s += v * x
-                s = s / slot["tot"] * f + foot_adj(r, slot)[0]
+                fa = foot_best(r, gslots)  # the group's slot that suits his feet best
+                s = s / slot["tot"] * f + fa[0]
                 if weakest is None or s >= weakest + XI_MIN_GAIN:
                     p = persuadable(r, my_rep, home, parents)
                     cost = signing_cost(value, wage, est, pre, not r["club"])
                     gain = s - (weakest or 0)
-                    cands.append({**player(r, s, slot), **abil(r), "gain": gain, "cost": cost, "vfm": gain / (max(cost, VFM_MIN_COST) / 1e6),
+                    cands.append({**player(r, s, slot, fa), **abil(r), "gain": gain, "cost": cost, "vfm": gain / (max(cost, VFM_MIN_COST) / 1e6),
                                   "fee": 0 if pre or not r["club"] else value, "ask": max(wage or 0, est or 0),
                                   "club": r["club"] or "Free agent", "div": r["div"], "nat": r["nat"],
                                   "wage": wage or None, "est": est, "value": value, "pers": None if p is None else round(p * 100), "uid": int(r["uid"]),
@@ -2029,7 +2044,7 @@ def xi_page(save_dir, w, cfg, managed, core=False):
     if plan := summer_plan(cfg, game, my_nation, bud, mine, xi, sell, out[1], [(label(grp[3]), grp[3], grp[4], orig[g], slots[grp[3][0]]) for g, grp in enumerate(found)],
                            youth_slopes(rows, slots, score), growth_model(save_dir), rows, bar, sc, pick, sold):
         out.append(plan)  # the signings page's first tile (the plan page leaves it out)
-    groups_ = [(label(idx), slots[idx[0]]) for idx in seen.values()]
+    groups_ = [(label(idx), slots[idx[0]], [slots[i] for i in idx]) for idx in seen.values()]
     young = []
     gm = growth_model(save_dir)
     cpool = signing_pool(rows, managed, game, fit, my_rep, *budget_caps(bud))  # the young talents keep the budget caps (transfer budget; the wage room while there is one)
@@ -2038,7 +2053,7 @@ def xi_page(save_dir, w, cfg, managed, core=False):
             if not r["age"] or int(r["age"]) > YOUNG_AGE or not r.get("pa") or int(r["pa"]) < (bar or 0):
                 continue
             best = None
-            for label, slot in groups_:
+            for label, slot, gslots in groups_:
                 if slot["keeper"] != keeper:
                     continue
                 f = 1.0
@@ -2049,18 +2064,19 @@ def xi_page(save_dir, w, cfg, managed, core=False):
                     t = 0
                     for v, x in zip(vals, slot["ws"]):
                         t += v * x
-                    t = t / slot["tot"] * f + foot_adj(r, slot)[0]
+                    fa = foot_best(r, gslots)
+                    t = t / slot["tot"] * f + fa[0]
                     if best is None or t > best[0]:
-                        best = (t, label, slot)
+                        best = (t, label, slot, fa)
             if best:
                 pr = {m: project_ca(grow_input(r, gm), gm, m) for m in (12, 24)}
                 pr = pr if all(pr.values()) else None
                 young.append((int(r["pa"]), int(r["ca"] or 0), r, value, wage, pre, est, best, pr))
     young.sort(key=lambda y: (-y[0], -(y[8][24][1] if y[8] else y[1]), -y[1]))  # PA, then the median CA in 24 months, then CA
     rows_ = []
-    for pa, ca, r, value, wage, pre, est, (t, label, slot), pr in young[:YOUNG_LIST]:
+    for pa, ca, r, value, wage, pre, est, (t, label, slot, fa), pr in young[:YOUNG_LIST]:
         p = persuadable(r, my_rep, home, parents)
-        rows_.append({**player(r, t, slot), **abil(r), "proj": pr and {str(m): list(v) for m, v in pr.items()}, "slot": label, "club": r["club"] or "Free agent", "div": r["div"], "nat": r["nat"], "wage": wage or None, "est": est,
+        rows_.append({**player(r, t, slot, fa), **abil(r), "proj": pr and {str(m): list(v) for m, v in pr.items()}, "slot": label, "club": r["club"] or "Free agent", "div": r["div"], "nat": r["nat"], "wage": wage or None, "est": est,
                       "value": value, "pre": pre, "pers": None if p is None else round(p * 100), "warn": warnings(r),
                       "cost": signing_cost(value, wage, est, pre, not r["club"])})
     out.insert(2, {"young": True, "pos": "Young talents", "n": len(young), "rows": rows_,
