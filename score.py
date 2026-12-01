@@ -2105,13 +2105,17 @@ def summer_plan(cfg, game, nation, bud, mine, xi, sell, youth, groups, slopes, g
         r_, slot = role.get(nm, (None, None))
         if r_ is None and nm in prospects:
             r_ = "prospect"
+        ts = r.get("team_slot") if r.get("team_slot") not in (None, "") else r.get("tslot")
+        academy = str(ts if ts is not None else "").isdigit() and int(ts) > 0  # registered to a youth / reserve team
         if cd is not None and cd <= end_days:
             if r_:
                 renew.append({**base, "role": r_, "slot": slot})
+            elif academy:  # academy players never go in the plan (Simon): their wages free next to nothing
+                pass
             else:
                 goes.append({**base, "act": "run out", "fee": 0, "why": f"contract ends {base['cend']} and he is in no XI slot or cover: let it run out"})
             continue
-        if nm in sold and r_ != "prospect":
+        if nm in sold and r_ != "prospect" and not academy:
             goes.append({**base, "act": "sell", "fee": value, "why": f"{sold[nm]['note']} (in no XI slot or cover)"})
         elif r_ in ("starter", "cover") and age is not None and age >= SUMMER_FALL_AGE and value and base["proj"] is not None and ca is not None and base["proj"] <= ca - SUMMER_FALL_DROP:
             falls.append({**base, "act": "sell", "fee": value, "role": r_, "slot": slot,
