@@ -87,10 +87,10 @@ function render() {
     <div class="tile"><div class="ttitle">${esc(T.managed)} · ${esc(S.label)} at a glance</div>${tac}
       <ul class="notes">${T.notes.map(n => `<li>${esc(n)}</li>`).join("")}</ul>
       ${T.curN < 5 ? `<div class="sub">This season (${esc(T.curLabel)}): only ${T.curN} league match${T.curN === 1 ? "" : "es"} so far; it shows here from 5${newS ? ", the table and projection are under the " + esc(newS.label) + " tab" : ""}.</div>` : ""}</div>
-    ${euroTile()}
     ${incompleteNote()}${newS ? "" : nextTile()}
     <div id="opp">${oppTile()}</div>
     ${leagueTile(S)}
+    ${euroTile()}${cupTile()}
     <div class="grid">
       <div class="tile"><div class="ttitle">Chances for and against</div><div class="sub">xG for per match (right = more) against xG against (up = fewer). Top right is best.</div><div id="scatter"></div></div>
       <div class="tile"><div class="ttitle">Recent matches</div><div class="sub">League, cup and playoff, newest first. xG, Pts and xPts (points the chances deserved) for league matches whose stats were kept.</div>${recent()}</div>
@@ -131,10 +131,10 @@ function renderNew(N) {
       <div class="sub">${played}.${nm} The numbers tiles (form, xG, splits, ranks) need matches: until ${esc(X.label)} has ${5}, they are in the ${esc(T.seasons[0].label)} tab.</div>
       ${P.note ? `<div style="margin:6px 0">${esc(P.note)}</div>` : X.inLeague ? "" : `<div class="sub">${esc(T.managed)} are not in this league's ${esc(X.label)} fixtures.</div>`}
       <div class="sub">${esc(X.basis)}</div></div>
-    ${euroTile()}
     ${incompleteNote()}
     <div id="opp">${oppTile()}</div>
     ${leagueTile(N)}
+    ${euroTile()}${cupTile()}
     <div class="tile"><div class="ttitle">Last season, ${esc(T.seasons[0].label)}</div><div class="sub">Final table, outcome and every number tile are in the ${esc(T.seasons[0].label)} tab above.</div></div>
     <div class="tile"><div class="ttitle">Recent matches</div><div class="sub">League, cup and playoff, newest first.</div>${recent()}</div>
     ${det("starters", "Your starters against their position", startersSum(), `<div class="sub">Your best XI, per 90 minutes, against the league's players at the same position; ${esc(X.label)} has no minutes yet, so last season's numbers carry it.</div>${starters()}`)}`;
@@ -228,6 +228,21 @@ function rankTile(S) {
 
 // ---- Next-opponent report: the latest season's numbers for any club, against the managed club's ----
 let oppUid = null;
+// ---- Cup: this season's domestic cup, match by match (score.py cup_report) ----
+function cupTile() {
+  const C = T.cup;
+  if (!C) return "";
+  const cls = { won: "t4", in: "t4", out: "t0", lost: "t0", level: "t2" }[C.state] || "";
+  const sc = r => !r.played ? `<span class="dim">–</span>` : `${r.gf}–${r.ga}${r.agg ? ` <span class="sub" title="aggregate over both legs">agg ${r.agg}</span>` : ""}`;
+  const xg = r => r.xgf == null ? `<span class="dim">–</span>` : `${r.xgf.toFixed(1)}–${r.xga.toFixed(1)}`;
+  const rows = C.rows.map(r => `<tr class="${r.played && r.gf < r.ga ? "" : ""}"><td data-sort="${esc(r.date)}">${esc(r.date)}</td><td class="l">${esc(r.round.charAt(0).toUpperCase() + r.round.slice(1))}${r.leg ? ` <span class="sub">leg ${r.leg}</span>` : ""}</td><td class="l">${esc(r.opp)}</td><td>${r.home ? "H" : "A"}</td>
+    <td class="${r.played ? (r.gf > r.ga ? "t4" : r.gf < r.ga ? "t0" : "") : ""}">${sc(r)}</td><td>${xg(r)}</td></tr>`).join("");
+  const prio = T.priority ? T.priority.indexOf("cup") + 1 : 0;
+  return `<div class="tile" id="cup"><div class="ttitle">Cup · ${esc(C.name)} ${esc(C.label)}${prio ? ` <span class="sub">· priority ${prio} of ${T.priority.length}</span>` : ""}</div>
+    <div style="margin:6px 0"><b class="${cls}">${esc(C.status)}</b></div>
+    <table><thead><tr><th title="match date">Date</th><th class="l" title="cup round; a two-leg tie shows its legs and the aggregate. The round is the word FM stores, the data has no round names beyond it">Round</th><th class="l" title="opponent">Opponent</th><th title="home or away">H/A</th><th title="goals for – against, your goals first; extra time and penalties are not in the data">Score</th><th title="expected goals for – against, where the match stats were kept">xG</th></tr></thead><tbody>${rows}</tbody></table>
+    <div class="sub" style="margin-top:6px">Only the first team's matches in the domestic cup; the reserve cup is not shown.</div></div>`;
+}
 // ---- Europe: the league phase of the European competition (score.py europe_report) ----
 function euroRows(E, all) {
   const T_ = E.table, mi = T_.findIndex(r => r.me), sims = E.sims > 0;
@@ -421,7 +436,7 @@ function leagueTile(S) {
     const c = S.clubs.find(c => c.uid === t.uid), x = c?.vals.xgd, q = pm[t.uid], n = P ? P.clubs.length : 0;
     return `<tr class="${t.me ? "me" : ""}"${S.split && i > 0 && t.grp !== S.table[i - 1].grp ? ' style="border-top:2px solid var(--fg, currentColor)"' : ""}><td>${i + 1}</td><td class="l">${esc(t.name)}</td><td>${t.p}</td><td>${t.w}</td><td>${t.d}</td><td>${t.l}</td><td>${t.gf}</td><td>${t.ga}</td><td>${t.gf - t.ga >= 0 ? "+" : ""}${t.gf - t.ga}</td><td><b>${t.pts}</b></td><td>${x == null ? "–" : (x >= 0 ? "+" : "") + x.toFixed(2)}</td>${c ? `<td>${c.tot.xpts.toFixed(1)}</td><td><span class="z ${zc((c.tot.pts - c.tot.xpts) / 3)}"${c.n < t.p ? ` title="over ${c.n} of ${t.p} matches (the rest have no stats)"` : ""}>${sg(c.tot.pts - c.tot.xpts, 1)}</span></td>` : "<td>–</td><td>–</td>"}${P ? (q ? `<td data-sort="${q.mean}"><b>${q.mean.toFixed(1)}</b></td>${top6 ? pcell(pc(q.champ), "") : ""}${pcell(eu ? pc(q.europe) : pc(sum(q, 0, 3)), "")}${pcell(pc(sum(q, n - 2, n)), "")}` : `<td>–</td>${top6 ? "<td>–</td>" : ""}<td>–</td><td>–</td>`) : ""}</tr>`; }).join("");
   const tab = `<table><thead><tr><th>#</th><th class="l">Club</th><th>P</th><th>W</th><th>D</th><th>L</th><th>GF</th><th>GA</th><th>GD</th><th>Pts</th><th title="xG difference per match">xGD</th><th title="expected points: each match replayed from both teams' xG (Poisson), over the matches with stats">xPts</th><th title="points minus xPts over the matches with stats: positive = more points than the chances deserved">Pts−xPts</th>${P ? `<th title="mean final points over the simulated rest of the season">Proj pts</th>${top6 ? `<th title="chance of finishing the regular season in the top ${P.split.groups[0]}, the championship group">Top ${P.split.groups[0]}</th>` : ""}${eu ? `<th title="chance of a European place: finishing in the top ${P.playoff.direct} (direct places) or winning the one-match European playoff. The cup winner's place is not modelled.">Europe</th>` : `<th title="chance of finishing in the top 3 (stands in for the European places)">Top 3</th>`}<th title="chance of finishing in the bottom 2 (${eu ? "relegated" : "stands in for relegation"})">Bottom 2</th>` : ""}</tr></thead><tbody>${body}</tbody></table>`;
-  return `<div class="tile"><div class="ttitle">Table · ${esc(S.label)}</div>${S.X && !S.X.nPlayed ? `<div class="sub">No match played yet: every club on 0, listed by projected final place. Proj pts and the columns after it are the projection.</div>` : ""}${S.split ? `<div class="sub">Shown by group, as after the split: the top ${S.split.groups[0]} (title group) first, then the other ${S.split.groups[1]}; points carried over from the ${S.split.after} regular rounds.</div>` : ""}${tab}${S.playoff ? `<div class="sub" style="margin-top:6px"><b>${esc(S.playoff.line)}</b></div>` : ""}${S.outcome ? `<div class="sub" style="margin-top:4px">${esc(S.label)} is over. ${esc(S.outcome)}</div>` : ""}${P ? projDetails(P) : ""}</div>`;
+  return `<div class="tile" id="league"><div class="ttitle">Table · ${esc(S.label)}</div>${S.X && !S.X.nPlayed ? `<div class="sub">No match played yet: every club on 0, listed by projected final place. Proj pts and the columns after it are the projection.</div>` : ""}${S.split ? `<div class="sub">Shown by group, as after the split: the top ${S.split.groups[0]} (title group) first, then the other ${S.split.groups[1]}; points carried over from the ${S.split.after} regular rounds.</div>` : ""}${tab}${S.playoff ? `<div class="sub" style="margin-top:6px"><b>${esc(S.playoff.line)}</b></div>` : ""}${S.outcome ? `<div class="sub" style="margin-top:4px">${esc(S.label)} is over. ${esc(S.outcome)}</div>` : ""}${P ? projDetails(P) : ""}</div>`;
 }
 function projDetails(P) {
   const N = P.clubs.length, nm = esc(T.managed);
