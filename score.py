@@ -1850,7 +1850,7 @@ def xi_page(save_dir, w, cfg, managed, core=False):
     out.append(youth_tile(rows, mine, slots, sc, pick, xi, managed, score, trainable, growth_model(save_dir), game))
     if core:
         return out
-    if rot := rotation_tile(save_dir, managed, game, files, xi, mine, pick):
+    if rot := rotation_tile(save_dir, managed, game, files, xi, mine, pick, cfg):
         out.append(rot)
     # Signings: per group of like slots (the same position, FM positions and roles), anyone beating its weakest starter
     # The sell list: squad players in no slot's XI nor in the second XI (the cover; loan-ins aren't yours to sell), by wage (the saving), then value.
@@ -4060,6 +4060,74 @@ def euro_scout(opp, me, managed, names, wrows, fx, comp, cur_year, mxg, lam, nxt
             "results": res[-6:], "notes": notes}
 
 
+def cup_report(mine, kinds, names, match_stats, me, game_date, seasons):
+    """The cup tile's data: the first team's matches in this season's domestic cup (competition kind "cup": the Danish cup, 645), None when the cup has
+    no fixtures in the season. `mine` = the first team's fixtures (dicts), `kinds` = competition_kinds(), `match_stats(f)` = (home row, away row) of
+    team_match_stats or None, `seasons` = the seasons to try in order (the game date's season, then the latest played league season). Rows per match:
+    date, round, leg (1 / 2 of a two-leg tie), home, opp, played, gf, ga, xgf, xga (None without stats), agg (the tie's aggregate on its last
+    leg). fmsave gives only stage ids and a round word (`third_round`, `quarter_final`, `final`), so a round is that word with spaces; a round with
+    no word (`unknown` / empty) is "Round n" by order. Extra time and penalties are not in the data. `state`: won (the final won), lost (the final
+    lost), in (a fixture is left, or the last tie was won and no later round is in the data), out (the last tie lost), level (level on aggregate: the
+    shootout is not in the data). `status` is one plain sentence; `next` the first unplayed fixture from the game date."""
+    for year in seasons:
+        fs = sorted((f for f in mine if kinds.get(f["competition_id"]) == "cup" and f["season_start_year"] == str(year)), key=lambda f: (f["date"], f["home_club_uid"]))
+        if fs:
+            break
+    else:
+        return None
+    comp = Counter(f["competition_id"] for f in fs).most_common(1)[0][0]
+    fs = [f for f in fs if f["competition_id"] == comp]
+    played = lambda f: f["played"] == "true" and f["home_goals"] != ""
+    per_round = Counter(f["round"] for f in fs)
+    seen, order = Counter(), {}
+    for f in fs:
+        order.setdefault(f["round"], len(order) + 1)
+    rows, ties = [], {}
+    for f in fs:
+        home = f["home_club_uid"] == me
+        opp = f["away_club_uid"] if home else f["home_club_uid"]
+        r = f["round"] if f["round"] not in ("", "unknown") else ""
+        seen[f["round"]] += 1
+        row = {"date": f["date"][:10], "round": r.replace("_", " ") if r else f"Round {order[f['round']]}", "leg": seen[f["round"]] if per_round[f["round"]] > 1 else None,
+               "home": home, "opp": names.get(opp, opp), "played": played(f), "gf": None, "ga": None, "xgf": None, "xga": None, "agg": None}
+        if row["played"]:
+            hg, ag = int(f["home_goals"]), int(f["away_goals"])
+            row["gf"], row["ga"] = (hg, ag) if home else (ag, hg)
+            ms = match_stats(f)
+            if ms:
+                row["xgf"], row["xga"] = (round(fnum(ms[0 if home else 1]["expected_goals"]), 2), round(fnum(ms[1 if home else 0]["expected_goals"]), 2))
+        rows.append(row)
+        ties.setdefault(f["round"], []).append(row)
+    for legs in ties.values():  # the aggregate shows on the last leg of a two-leg tie once both are played
+        if len(legs) > 1 and all(l["played"] for l in legs):
+            legs[-1]["agg"] = f"{sum(l['gf'] for l in legs)}\u2013{sum(l['ga'] for l in legs)}"
+    nxt = next((r for r in rows if not r["played"] and r["date"] >= game_date), None)
+    last = [r for r in rows if r["played"]]
+    state, status = "in", ""
+    if last:
+        tie = ties[next(f["round"] for f in reversed(fs) if played(f))]
+        done = all(l["played"] for l in tie)
+        gf, ga = sum(l["gf"] for l in tie if l["played"]), sum(l["ga"] for l in tie if l["played"])
+        rname, opp = tie[-1]["round"], tie[-1]["opp"]
+        score = f"{gf}\u2013{ga}" + (" on aggregate" if len(tie) > 1 else "")
+        if nxt:
+            status = f"Still in: next is the {nxt['round']}{' (leg ' + str(nxt['leg']) + ')' if nxt['leg'] else ''} against {nxt['opp']}, {'home' if nxt['home'] else 'away'}, {nxt['date']}."
+        elif not done:
+            status = f"The {rname} against {opp} is not finished: {score} so far."
+        elif gf > ga:
+            state = "won" if rname == "final" else "in"
+            status = f"Won the cup: beat {opp} {score} in the final." if state == "won" else f"Through the {rname} against {opp} ({score}); the next round is not in the data yet."
+        elif gf < ga:
+            state = "lost" if rname == "final" else "out"
+            status = f"Lost the final to {opp} ({score})." if state == "lost" else f"Out in the {rname}: lost to {opp} ({score})."
+        else:
+            state = "level"
+            status = f"Level against {opp} in the {rname} ({score}); extra time and penalties are not in the data."
+    elif nxt:
+        status = f"No cup match played yet; the first is the {nxt['round']} against {nxt['opp']}, {'home' if nxt['home'] else 'away'}, {nxt['date']}."
+    return {"name": ROT_COMP_NAMES.get(comp, "Cup"), "label": season_label(year), "year": year, "rows": rows, "state": state, "status": status, "next": nxt}
+
+
 def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
     """The tactics page's data: how the managed club's team and starters compare with its league, from the latest
     match/<date>/ (written by `import`). None without it."""
@@ -4071,7 +4139,7 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
     mdir = dirs[-1]
     fx = list(read_gz_rows(mdir / "fixtures.csv.gz", ["competition_id", "stage_id", "date", "season_start_year", "home_team_id", "away_team_id", "home_club_uid",
                                                       "away_club_uid", "home_club_short_name", "away_club_short_name", "home_goals", "away_goals", "played",
-                                                      "home_team_slot", "away_team_slot"]))
+                                                      "home_team_slot", "away_team_slot", "round"]))
     me = next((f["home_club_uid"] for f in fx if f["home_club_short_name"] == managed), None) \
         or next((f["away_club_uid"] for f in fx if f["away_club_short_name"] == managed), None)
     if not me:
@@ -4356,6 +4424,17 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
             break
     if europe and europe["scout"] and europe["scout"]["first"]:
         opponents["euro"] = europe["scout"]
+    # Competitions: each match's kind (league / europe / cup), the next fixture of each kind from the game date, and the cup tile (cup_report)
+    kinds = competition_kinds(fx, mine, comp)
+    comps = {}
+    for f in upcoming:
+        k = kinds.get(f["competition_id"])
+        if k and k not in comps:
+            home = f["home_club_uid"] == me
+            opp = f["away_club_uid"] if home else f["home_club_uid"]
+            comps[k] = {"kind": k, "comp": ROT_COMP_NAMES.get(f["competition_id"], COMP_KIND_NAMES[k]) if k != "league" else "League", "date": f["date"][:10], "home": home,
+                        "opp": names.get(opp, opp), "round": f["round"].replace("_", " ") if f["round"] not in ("", "unknown") else ""}
+    cup = cup_report(mine, kinds, names, match_stats, me, game_date, [gy, cur_year] if gy > cur_year else [cur_year])
     # Season projection: the rest of this season's league fixtures, simulated (see season_projection). None once the season is over
     # (no league fixture left and the playoff, if the league has one, played): the table then carries the outcome line instead.
     proj = None
@@ -4424,7 +4503,7 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
             "groups": {g: {"name": GROUP_NAMES[g], "stats": ks} for g, ks in PLAYER_GROUPS.items()},
             "min": TACTICS_MIN, "pool": TACTICS_POOL, "perfMin": TACTICS_PERF_MIN, "reliable": TACTICS_RELIABLE, "possAdj": list(TACTICS_POSS_ADJ),
             "perfSrc": {str(y): d for y, d in perf_src.items()}, "incomplete": incomplete,
-            "opp": opponents, "europe": europe, "proj": proj, "next": nxt, "seasons": seasons, "recent": recent, "starters": starters, "perf": {str(y): v for y, v in perf.items()}, "notes": notes}
+            "opp": opponents, "europe": europe, "cup": cup, "comps": comps, "priority": competition_priority(cfg), "proj": proj, "next": nxt, "seasons": seasons, "recent": recent, "starters": starters, "perf": {str(y): v for y, v in perf.items()}, "notes": notes}
 
 
 def squad_changes(squad, w):
@@ -4853,10 +4932,10 @@ BRIEF_MIN_GAIN = 0.5  # a signing is worth a line when he beats the weakest star
 BRIEF_LINES = 7  # at most this many lines
 BRIEF_LINKS = {  # where each line's evidence is (page, tile id); the one place to change when pages move
     "money": "finance.html", "contracts": "plan.html", "signings": "signings.html", "youth": "plan.html#t-youth",
-    "decline": "plan.html#t-decline", "staff": "staff.html#t-vacancies", "europe": "tactics.html#europe", "next": "tactics.html#opp"}
+    "decline": "plan.html#t-decline", "staff": "staff.html#t-vacancies", "league": "tactics.html#league", "europe": "tactics.html#europe", "cup": "tactics.html#cup"}
 
 BRIEF_LABELS = {"money": "wage room", "contracts": "best XI", "signings": "signings", "youth": "youth pathway", "decline": "decline watch",
-                "staff": "vacancies", "europe": "Europe", "next": "opponent"}  # the link's text
+                "staff": "vacancies", "league": "league", "europe": "Europe", "cup": "cup"}  # the link's text
 
 
 def _brief_date(iso, year=False):
@@ -4868,13 +4947,66 @@ def _brief_date(iso, year=False):
         return iso or ""
 
 
-def decision_brief(currency, game, xi, fin, youth, trends, vac, tactics):
+def competition_lines(tactics, priority=None):
+    """The brief's competition lines: [(kind, text)], at most one per kind (league, europe, cup), only for a competition with a match to come (the
+    tactics page's `comps`; Europe also while its knockout draw is pending), ordered by `priority` (competition_priority(): highest first) then the
+    next match's date. League: the next match, the table place and the season projection. Europe: what the next league-phase match decides, the
+    knockout tie, or the playoff draw, else the next fixture. Cup: the round, the opponent and the venue."""
+    if not isinstance(tactics, dict):
+        return []
+    priority = priority or COMP_PRIORITY
+    comps = tactics.get("comps") or {}
+    venue = lambda c: f"{'home' if c['home'] else 'away'}, {_brief_date(c['date'])}"
+    lines = []
+    lg = comps.get("league")
+    if lg:
+        text = f"League: {lg['opp']} next ({venue(lg)})"
+        seasons = tactics.get("seasons") or []
+        season = max(seasons, key=lambda s: s.get("year", 0)) if seasons else {}
+        table = season.get("table") or []
+        place = next((i for i, t in enumerate(table, 1) if t.get("me")), None)
+        if place and not season.get("finished"):
+            text += f"; you are {ordinal(place)} of {len(table)}"
+        pj = tactics.get("proj") or (tactics.get("next") or {}).get("proj")
+        mc = next((c for c in (pj or {}).get("clubs", []) if c.get("me")), None)
+        if mc and mc.get("left", 1):
+            text += f", projected {ordinal(mc['pmed'])} on {mc['mean']:.0f} points"
+        lines.append(("league", lg["date"], text))
+    eu = tactics.get("europe")
+    eun = comps.get("europe")
+    if eu or eun:
+        nd, ko, text = (eu or {}).get("need"), (eu or {}).get("ko"), None
+        f_ = lambda v: "–" if v is None else f"{v:.0f}"
+        if nd:
+            k = "top24" if nd["now"]["top24"] < 99.5 else "top8"
+            text = (f"Win vs {nd['opp']} ({'home' if nd['home'] else 'away'}, {_brief_date(nd['date'])}): {eu['name']} {'top-24' if k == 'top24' else 'top-8'} chance "
+                    f"{f_(nd['now'][k])}% → {f_(nd[k]['W'])}% (draw {f_(nd[k]['D'])}%, loss {f_(nd[k]['L'])}%)")
+        elif ko and ko["kind"] == "tie" and not all(l["played"] for l in ko["legs"]):
+            prev = ko.get("past") or []
+            after = f" (after beating {prev[-1]['opp']} {prev[-1]['gf']}–{prev[-1]['ga']})" if prev and prev[-1]["gf"] > prev[-1]["ga"] else ""
+            text = (f"{eu['name']} tie vs {ko['opp']}: {ko['through']:.0f}% to go through" if ko.get("through") is not None else f"{eu['name']} tie vs {ko['opp']}") + after
+        elif ko and ko["kind"] == "draw":
+            c = ko["cands"]
+            text = f"{eu['name']}: {ordinal(eu['place'])}, knockout playoff next vs {' or '.join(x['name'] for x in c)} ({' / '.join(str(round(x['through'])) + '%' for x in c)} to go through)"
+        elif eun:
+            text = f"{eun['comp']}: {eun['opp']} next ({venue(eun)})"
+        if text:
+            lines.append(("europe", (eun or {}).get("date") or (eu or {}).get("date") or "9999", text))
+    cp = comps.get("cup")
+    if cp:
+        cup = tactics.get("cup") or {}
+        rnd = cp["round"].capitalize() if cp.get("round") else "next round"
+        lines.append(("cup", cp["date"], f"{cup.get('name') or cp['comp']}: {rnd} vs {cp['opp']} ({venue(cp)})"))
+    return [(k, t) for k, d_, t in sorted(lines, key=lambda x: (priority_rank(x[0], priority), x[1]))]
+
+
+def decision_brief(currency, game, xi, fin, youth, trends, vac, tactics, priority=None):
     """The squad page's first tile, kind "brief": at most BRIEF_LINES lines, each one decision with the number behind it and a link (BRIEF_LINKS).
     Fixed order, no common score: money (over the wage budget), contracts (best-XI starters and cover with a year or less), signings
-    (BRIEF_MIN_GAIN+), youth, decline, staff, Europe, the next match. Every number is read from what the stages already made: `xi` (xi_page's tiles),
+    (BRIEF_MIN_GAIN+), youth, decline, staff, then one line per competition with a match to come (competition_lines, by `priority` then date). Every number is read from what the stages already made: `xi` (xi_page's tiles),
     `fin` (finance_page's dict), `youth` (its youth tile), `trends` (the decline tile among them), `vac` (staff_vacancies' tiles) and
     `tactics` (tactics_page's dict); a source that is None or empty gives no line. Each category's first line goes in first, then the extra
-    lines in category order up to the cap. [] when there is nothing to say."""
+    lines in category order up to the cap, which leaves room for the competition lines (they sit last and are never cut). [] when there is nothing to say."""
     cats = []  # (category, [lines])
 
     def add(cat, lines):
@@ -4961,49 +5093,17 @@ def decision_brief(currency, game, xi, fin, youth, trends, vac, tactics):
     if len(rows) > 2 and lines:
         lines[0] += f"; {len(rows) - 2} more staff jobs open"
     add("staff", lines)
-    # 7. Europe: the next league-phase match (what a win does to the chances), else the knockout tie or the playoff draw
-    eu = tactics.get("europe") if isinstance(tactics, dict) else None
-    if eu:
-        nd, ko, lines = eu.get("need"), eu.get("ko"), []
-        if nd:
-            k = "top24" if nd["now"]["top24"] < 99.5 else "top8"
-            lab = "top-24" if k == "top24" else "top-8"
-            f_ = lambda v: "–" if v is None else f"{v:.0f}"
-            lines.append(f"Win vs {nd['opp']} ({'home' if nd['home'] else 'away'}, {_brief_date(nd['date'])}): {eu['name']} {lab} chance {f_(nd['now'][k])}% → {f_(nd[k]['W'])}%"
-                         f" (draw {f_(nd[k]['D'])}%, loss {f_(nd[k]['L'])}%)")
-        elif ko and ko["kind"] == "tie":
-            prev = ko.get("past") or []
-            after = f" (after beating {prev[-1]['opp']} {prev[-1]['gf']}–{prev[-1]['ga']})" if prev and prev[-1]["gf"] > prev[-1]["ga"] else ""
-            if all(l["played"] for l in ko["legs"]):  # the last tie is over
-                lines.append(f"{eu['name']}: {'through against' if ko.get('through') == 100 else 'out against' if ko.get('through') == 0 else 'tie decided against'} {ko['opp']}{after}")
-            else:
-                lines.append((f"{eu['name']} tie vs {ko['opp']}: {ko['through']:.0f}% to go through" if ko.get("through") is not None else f"{eu['name']} tie vs {ko['opp']}") + after)
-        elif ko and ko["kind"] == "draw":
-            c = ko["cands"]
-            pcts = " / ".join(str(round(x["through"])) + "%" for x in c)
-            lines.append(f"{eu['name']}: {ordinal(eu['place'])}, knockout playoff next vs {' or '.join(x['name'] for x in c)} ({pcts} to go through)")
-        elif ko:
-            lines.append(f"{eu['name']}: {ko['text']}")
-        add("europe", lines)
-    # 8. the next match (informational)
-    opp = tactics.get("opp") if isinstance(tactics, dict) else None
-    if opp and opp.get("mode") == "fixture" and not opp.get("euro") and opp.get("default") in (opp.get("next") or {}):  # (a European next match has its own line)
-        nm = opp["next"][opp["default"]]
-        season = max(tactics.get("seasons") or [{}], key=lambda s: s.get("year", 0))
-        table = season.get("table") or []
-        name = next((t["name"] for t in table if t["uid"] == opp["default"]), None)
-        place = next((i for i, t in enumerate(table, 1) if t.get("me")), None)
-        if name:
-            add("next", [f"Next match: {name} ({nm['kind']}, {'home' if nm['home'] else 'away'}, {_brief_date(nm['date'])})"
-                         + (f"; you are {ordinal(place)} of {len(table)} in the table" if place else "")])
+    # 7. competitions: at most one line each (league, Europe, cup) for those with a match to come, ordered by priority then date, kept after the other lines
+    comp_lines = competition_lines(tactics, priority)
     picked = [(i, 0, ls[0]) for i, (c, ls) in enumerate(cats)]
-    spare = BRIEF_LINES - len(picked)
+    cap = BRIEF_LINES - len(comp_lines)
+    spare = cap - len(picked)
     for i, (c, ls) in enumerate(cats):
         for j, extra in enumerate(ls[1:], 1):
-            if spare > 0 and c != "next":
+            if spare > 0:
                 picked.append((i, j, extra))
                 spare -= 1
-    out = [x[2] for x in sorted(picked, key=lambda x: x[:2])][:BRIEF_LINES]
+    out = [x[2] for x in sorted(picked, key=lambda x: x[:2])][:cap] + [{"text": t, "to": BRIEF_LINKS[k], "label": BRIEF_LABELS[k]} for k, t in comp_lines]
     if not out:
         return []
     return [{"kind": "brief", "pos": "What to do now" + (f" · {_brief_date(game, year=True)}" if game else ""), "lines": out}]
@@ -5028,14 +5128,57 @@ ROT_HEAVY = 0.85         # a starter who played this share of the possible minut
 ROT_COMP_NAMES = {"645": "Danish cup", "8203": "Friendly", **{str(k): v for k, v in EURO_NAMES.items()}}  # competitions fixtures.csv.gz names only by FM database id
 
 
-def first_team_fixtures(save_dir, managed):
-    """The first team's fixtures [{date, comp, home, opp, round, played}] sorted by date, from the latest match/<date>/fixtures.csv.gz; None
+COMP_KINDS = ("league", "europe", "cup")  # the kinds that carry a priority; anything else ("other": friendlies) ranks last
+COMP_PRIORITY = ["league", "europe", "cup"]  # default priority, highest first; save.toml `competition_priority` overrides
+COMP_KIND_NAMES = {"league": "League", "europe": "Europe", "cup": "Cup", "other": "Other"}
+COMP_CUP_IDS = {"645"}  # the Danish cup (a reserve cup, 6946, is another team's)
+COMP_OTHER_IDS = {"8203"}  # friendlies
+
+
+def competition_priority(cfg):
+    """The competition kinds, highest priority first: save.toml `competition_priority` (any order of "league", "europe", "cup"; unknown words and
+    repeats are dropped, kinds left out go after the listed ones in the default order), else COMP_PRIORITY."""
+    given = [k for k in ((cfg or {}).get("competition_priority") or []) if k in COMP_KINDS]
+    out = list(dict.fromkeys(given))
+    return out + [k for k in COMP_PRIORITY if k not in out]
+
+
+def priority_rank(kind, priority):
+    """1 = the highest priority; a kind with none (friendlies) ranks after all of them."""
+    return priority.index(kind) + 1 if kind in priority else len(priority) + 1
+
+
+def competition_kinds(fx, mine, league):
+    """{competition id: "league" | "europe" | "cup" | "other"} for the competitions the first team plays. `fx` = every fixture of match/<date>/ (dicts
+    with competition_id, stage_id, season_start_year, club uids), `mine` = the first team's fixtures (with `round`), `league` = the league's
+    competition id. A competition is Europe when its id is in EURO_NAMES, it has a league phase (euro_league_phase), or all the first team's
+    fixtures in it have round "unknown" / empty (qualifying rounds: the domestic cup's rounds are named, e.g. third_round). The Danish cup
+    (COMP_CUP_IDS) is a cup; friendlies (COMP_OTHER_IDS) are "other"; any other competition counts as a cup."""
+    out = {}
+    for c in {f["competition_id"] for f in mine}:
+        years = {f["season_start_year"] for f in fx if f["competition_id"] == c}
+        if c == league:
+            out[c] = "league"
+        elif c in COMP_OTHER_IDS:
+            out[c] = "other"
+        elif c in COMP_CUP_IDS:
+            out[c] = "cup"
+        elif (c.isdigit() and int(c) in EURO_NAMES) or any(euro_league_phase(fx, c, y) for y in years) \
+                or all(f.get("round", "") in ("", "unknown") for f in mine if f["competition_id"] == c):
+            out[c] = "europe"
+        else:
+            out[c] = "cup"
+    return out
+
+
+def first_team_fixtures(save_dir, managed, cfg=None):
+    """The first team's fixtures [{date, comp, kind, prio, home, opp, round, played}] sorted by date, from the latest match/<date>/fixtures.csv.gz; None
     without it. The first team is the club's team id with the most fixtures (as tactics_page), so a reserve team's competitions (e.g. the
-    second-team cup) don't count."""
+    second-team cup) don't count. `kind` is league / europe / cup / other (competition_kinds), `prio` its rank in competition_priority(cfg) (1 = highest)."""
     dirs = sorted(d for d in (save_dir / "match").glob("*") if (d / "fixtures.csv.gz").exists()) if (save_dir / "match").is_dir() else []
     if not dirs:
         return None
-    fx = list(read_gz_rows(dirs[-1] / "fixtures.csv.gz", ["competition_id", "date", "home_team_id", "away_team_id", "home_club_uid", "away_club_uid",
+    fx = list(read_gz_rows(dirs[-1] / "fixtures.csv.gz", ["competition_id", "stage_id", "season_start_year", "date", "home_team_id", "away_team_id", "home_club_uid", "away_club_uid",
                                                           "home_club_short_name", "away_club_short_name", "round", "played", "home_goals"]))
     me = next((f["home_club_uid"] for f in fx if f["home_club_short_name"] == managed), None) or next((f["away_club_uid"] for f in fx if f["away_club_short_name"] == managed), None)
     if not me:
@@ -5045,32 +5188,56 @@ def first_team_fixtures(save_dir, managed):
     team = min(n, key=lambda t: (-n[t], int(t) if t.isdigit() else 0))
     mine = [f for f in mine if team in (f["home_team_id"], f["away_team_id"]) and f["date"]]
     league = Counter(f["competition_id"] for f in mine).most_common(1)[0][0]
-    out = [{"date": f["date"], "comp": "League" if f["competition_id"] == league else ROT_COMP_NAMES.get(f["competition_id"], "Cup"),
+    kinds = competition_kinds(fx, mine, league)
+    prio = competition_priority(cfg)
+    out = [{"date": f["date"], "comp": "League" if f["competition_id"] == league else ROT_COMP_NAMES.get(f["competition_id"], COMP_KIND_NAMES[kinds[f["competition_id"]]]),
+            "kind": kinds[f["competition_id"]], "prio": priority_rank(kinds[f["competition_id"]], prio),
             "home": f["home_club_uid"] == me, "opp": f["away_club_short_name"] if f["home_club_uid"] == me else f["home_club_short_name"],
             "round": f["round"].replace("_", " "), "played": f["played"] == "true" and f["home_goals"] != ""} for f in mine]
     out.sort(key=lambda f: (f["date"], f["comp"], f["opp"]))
     return out
 
 
-def rotation_schedule(fixtures, game):
-    """The next ROT_WEEKS weeks of unplayed matches from the game date (rows: date, comp, round, opp, home, rest days since the previous match, why),
-    congested ones flagged (rest under ROT_CONGEST_REST days, or 3 matches within ROT_CONGEST_SPAN days, counting the last matches played), and a
-    plain `note` (the next match when none is in the window; a break after the last one shown). {rows, note, congested}."""
+def rotation_schedule(fixtures, game, priority=None):
+    """The next ROT_WEEKS weeks of unplayed matches from the game date (rows: date, comp, kind, prio, round, opp, home, rest days since the previous match,
+    why, rotate), congested ones flagged (rest under ROT_CONGEST_REST days, or 3 matches within ROT_CONGEST_SPAN days, counting the last matches played),
+    and a plain `note` (the next match when none is in the window; a break after the last one shown). The matches a flag involves (the two on a short rest,
+    or the three in the span) form a window; an unplayed match in it whose competition ranks below the best one in the window (`priority`,
+    competition_priority(); `prio` 1 = highest) is the one to rest starters in: `rotate` = {"vs": the competition it gives way to, "kind", "date", "when":
+    "before" / "after" it}, the nearest match of the best rank. Equal ranks mark nothing. `rest` is one line saying where to rest starters. {rows, note,
+    congested, rest, priority}."""
+    priority = priority or COMP_PRIORITY
     g = datetime.date.fromisoformat(game)
     d = datetime.date.fromisoformat
     allf = sorted((f for f in fixtures if f["played"] or d(f["date"]) >= g), key=lambda f: f["date"])
-    flags = []
+    prio = lambda f: priority_rank(f.get("kind", "cup"), priority)  # from the kind, so a priority passed here always wins
+    flags, give = [], {}  # give: index -> the match it gives way to
     for i, f in enumerate(allf):
         rest = (d(f["date"]) - d(allf[i - 1]["date"])).days if i else None
-        why = []
+        why, win = [], set()
         if rest is not None and rest < ROT_CONGEST_REST:
             why.append("same day" if not rest else f"{rest} {'day' if rest == 1 else 'days'} rest")
+            win |= {i - 1, i}
         if i >= 2 and (span := (d(f["date"]) - d(allf[i - 2]["date"])).days + 1) <= ROT_CONGEST_SPAN:
             why.append(f"3 matches in {span} days")
+            win |= {i - 2, i - 1, i}
         flags.append((rest, why))
+        if win:
+            best = min(prio(allf[j]) for j in win)
+            for j in win:
+                if not allf[j]["played"] and prio(allf[j]) > best:
+                    anchor = min((k for k in win if prio(allf[k]) == best), key=lambda k: (abs((d(allf[k]["date"]) - d(allf[j]["date"])).days), k))
+                    if j not in give or (prio(allf[anchor]), abs((d(allf[anchor]["date"]) - d(allf[j]["date"])).days)) < (prio(allf[give[j]]), abs((d(allf[give[j]]["date"]) - d(allf[j]["date"])).days)):
+                        give[j] = anchor
     end = g + datetime.timedelta(weeks=ROT_WEEKS)
-    rows = [{"date": f["date"], "comp": f["comp"], "round": f["round"], "opp": f["opp"], "home": f["home"], "rest": flags[i][0], "why": flags[i][1]}
-            for i, f in enumerate(allf) if not f["played"] and g <= d(f["date"]) <= end]
+    rows = []
+    for i, f in enumerate(allf):
+        if f["played"] or not g <= d(f["date"]) <= end:
+            continue
+        a = allf[give[i]] if i in give else None
+        rows.append({"date": f["date"], "comp": f["comp"], "kind": f.get("kind", "cup"), "prio": prio(f), "round": f["round"], "opp": f["opp"], "home": f["home"],
+                     "rest": flags[i][0], "why": flags[i][1],
+                     "rotate": {"vs": a["comp"], "kind": a.get("kind", "cup"), "date": a["date"], "when": "before" if d(a["date"]) > d(f["date"]) else "after"} if a else None})
     later = [f for f in allf if not f["played"] and d(f["date"]) > end]
     note = None
     if not rows and later:
@@ -5079,16 +5246,28 @@ def rotation_schedule(fixtures, game):
         note = "No match left on the calendar."
     elif (nxt := next((f for f in allf if not f["played"] and d(f["date"]) > d(rows[-1]["date"])), None)) and (d(nxt["date"]) - d(rows[-1]["date"])).days >= ROT_BREAK_DAYS:
         note = f"Then a break: after {rows[-1]['date']} the next match is {nxt['date']}, {(d(nxt['date']) - d(rows[-1]['date'])).days} days later."
-    return {"rows": rows, "note": note, "congested": sum(1 for r in rows if r["why"])}
+    marked = [r for r in rows if r["rotate"]]
+    congested = sum(1 for r in rows if r["why"])
+    if marked:
+        parts = [f"{r['comp']} on {_brief_date(r['date'])} ({r['rotate']['when']} {r['rotate']['vs']} on {_brief_date(r['rotate']['date'])})" for r in marked[:3]]
+        rest_line = "Rest starters in: " + "; ".join(parts) + (f"; and {len(marked) - 3} more" if len(marked) > 3 else "") \
+            + f". Priority: {' > '.join(priority)}."
+    elif congested:
+        rest_line = "Matches are bunched but the competitions involved rank equal (" + " > ".join(priority) + "): use the slot verdicts below."
+    elif rows:
+        rest_line = f"No bunched matches in the next {ROT_WEEKS} weeks: nothing to rest for. Priority: {' > '.join(priority)}."
+    else:
+        rest_line = ""
+    return {"rows": rows, "note": note, "congested": congested, "rest": rest_line, "priority": priority}
 
 
-def rotation_tile(save_dir, managed, game, files, xi, mine, picks):
+def rotation_tile(save_dir, managed, game, files, xi, mine, picks, cfg=None):
     """The plan page's fixture congestion and rotation tile: the schedule (rotation_schedule), per XI slot the starter's load, the cover, the score
     gap and a verdict (rotate freely / with care / don't). Load = minutes since the previous world file (the import before the latest) against the
     90-minute matches the first team played in that span: fmsave gives no per-match player minutes, so this is the difference of two season totals,
     an average over the span and not the last few matches; None when the season rolled over between the files or there is no earlier file.
     `xi`: xi_page's slots, `mine` the squad's world rows, `picks` the starter's index in `mine` per slot. None without fixtures."""
-    fixtures = first_team_fixtures(save_dir, managed)
+    fixtures = first_team_fixtures(save_dir, managed, cfg)
     if not fixtures:
         return None
     since = possible = days = prev = None
@@ -5119,7 +5298,7 @@ def rotation_tile(save_dir, managed, game, files, xi, mine, picks):
                       "mins": pl["mins"] if pl else None, "cover": bk["name"] if bk else None, "coverMins": bk["mins"] if bk else None, "gap": gap, "verdict": verdict})
     n = sum(1 for s in slots if s["verdict"])
     summary = f"{free} of {n} slots can rotate freely" + (f"; thin at {', '.join(thin)}" if thin else "") if n else "No best XI to rotate."
-    return {"kind": "rotation", "pos": "Fixture congestion & rotation", "schedule": rotation_schedule(fixtures, game), "slots": slots, "summary": summary,
+    return {"kind": "rotation", "pos": "Fixture congestion & rotation", "schedule": rotation_schedule(fixtures, game, competition_priority(cfg)), "slots": slots, "summary": summary,
             "free": free, "n": n, "heavy": ROT_HEAVY, "load": {"from": prev.name[:10], "days": days, "possible": possible} if since is not None else None}
 
 
@@ -5674,7 +5853,7 @@ def _build(save, stages):
     }
     ss = job_ss.result()
     wf = world_files(save_dir)
-    brief = decision_brief(load_config().get("currency", "£"), wf[-1].name[:10] if wf else None, xi, fin, next((t for t in xi if t.get("youth")), None), trends, vac, tactics)
+    brief = decision_brief(load_config().get("currency", "£"), wf[-1].name[:10] if wf else None, xi, fin, next((t for t in xi if t.get("youth")), None), trends, vac, tactics, competition_priority(cfg))
     extras = {
         "squad": {"top": [*brief, *contract_alerts(save_dir, managed, signed_up, xi)], "teams": squad_teams(cfg, signed_up),
                   # the stat strip's numbers that need Python: the club's money (the rest is counted in the page)
