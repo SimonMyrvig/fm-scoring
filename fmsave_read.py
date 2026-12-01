@@ -80,6 +80,28 @@ def task_managed(s, out):
 
 def task_players(s, out):
     write_players(s.players(), out / "players.csv")
+    write_future(s, out / "future.csv")
+
+
+def write_future(s, path):
+    """future.csv: every player with an agreed move that has not started yet (a contract-chain record starting after the game date at another
+    club than his contract in effect: a pre-contract, or a completed transfer whose window has not opened, e.g. a sale to a Saudi club).
+    One row per player: uid, the new club's uid and name, start, end, weekly wage (the save's base currency). The contracts table shares
+    the players' decode, so this is cheap. A missing table or an older fmsave without chain records writes the header only."""
+    gd = s.info.game_date
+    rows = []
+    try:
+        for c in s.contracts():
+            fut = [e for e in c.chain if e.start and e.start > gd and e.club_uid is not None and e.club_uid != c.club_uid]
+            if fut:
+                e = min(fut, key=lambda e: e.start)
+                rows.append([c.player_uid, e.club_uid, e.club_name or "", e.start.isoformat(), e.end.isoformat() if e.end else "", e.wage or ""])
+    except (AttributeError, TypeError):
+        rows = []
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f, lineterminator="\n")
+        w.writerow(["player_uid", "club_uid", "club_name", "start", "end", "wage"])
+        w.writerows(rows)
 
 
 def task_stats(s, out):

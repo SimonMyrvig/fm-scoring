@@ -117,12 +117,12 @@ function wageRoom() {
     sug = `<div class="sug">No best XI in save.toml, so no suggestion.</div>`;
   }
   const ex = T.wageExplain;
-  const row = x => `<tr class="${pick.has(x.name) ? "cut" : ""}"><td class="l">${esc(x.name)}</td><td>${money(x.wage)}</td><td class="l">${esc(x.role ?? "–")}</td><td>${x.ca ?? "–"}</td><td>${x.age ?? "–"}</td>
+  const row = x => `<tr class="${pick.has(x.name) ? "cut" : ""}"><td class="l">${esc(x.name)}</td><td>${money(x.wage)}</td><td class="l">${x.role === "sold" ? `<span class="soon" title="sold, the move starts later: his wage is still in the payroll but counted as freed">sold to ${esc(x.to)}</span>` : esc(x.role ?? "–")}</td><td>${x.ca ?? "–"}</td><td>${x.age ?? "–"}</td>
       <td title="${x.cdays == null ? "" : x.cdays + " days from " + esc(r.date)}">${esc(x.cend ?? "–")}${x.soon ? ' <span class="soon">under 6 mo</span>' : ""}</td><td class="l">${pick.has(x.name) ? "suggested" : ""}</td></tr>`;
   const head_ = `<thead><tr><th class="l">Player</th><th>Wage /wk</th><th class="l">Role</th><th>CA</th><th>Age</th><th>Contract ends</th><th class="l">Cut?</th></tr></thead>`;
   const shown = r.rows.filter((x, i) => i < WR_TOP || pick.has(x.name)), rest = r.rows.filter((x, i) => i >= WR_TOP && !pick.has(x.name));
   return `<div class="tile"><div class="ttitle">Wage room</div><div class="big">${head}</div>
-    <div class="sub">Payroll ${money(r.payroll)}/wk against a wage budget of ${money(r.budget)}/wk. Players on loan from other clubs are left out.</div>${sug}
+    <div class="sub">Payroll ${money(r.payroll)}/wk against a wage budget of ${money(r.budget)}/wk. Players on loan from other clubs are left out.${r.soldWage ? ` Already-sold players' wages (${money(r.soldWage)}/wk) are counted as freed.` : ""}</div>${sug}
     ${ex ? `<div class="sub">Wage bill ${money(ex.bill)} over the last 12 months (players + staff + bonuses) is a different figure from the payroll: ${money(ex.payWeek)}/wk = ${money(ex.payYear)}/yr, the weekly figure FM holds against the wage budget.${r.sum < r.payroll ? ` The players listed below add up to ${money(r.sum)}/wk; the other ${money(r.payroll - r.sum)}/wk is not in this list (staff or players out on loan, not checked).` : ""}</div>` : ""}
     <table>${head_}<tbody>${shown.map(row).join("")}</tbody></table>
     ${rest.length ? `<details><summary class="sub">The other ${rest.length} players (${money(rest.reduce((t, x) => t + x.wage, 0))}/wk)</summary><table>${head_}<tbody>${rest.map(row).join("")}</tbody></table></details>` : ""}</div>`;
