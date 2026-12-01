@@ -4637,13 +4637,14 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
         opponents["euro"] = europe["scout"]
     # Competitions: each match's kind (league / europe / cup), the next fixture of each kind from the game date, and the cup tile (cup_report)
     kinds = competition_kinds(fx, mine, comp)
+    _LP_CACHE.clear()
     comps = {}
     for f in upcoming:
         k = kinds.get(f["competition_id"])
         if k and k not in comps:
             home = f["home_club_uid"] == me
             opp = f["away_club_uid"] if home else f["home_club_uid"]
-            comps[k] = {"kind": k, "comp": ROT_COMP_NAMES.get(f["competition_id"], COMP_KIND_NAMES[k]) if k != "league" else "League", "date": f["date"][:10], "home": home,
+            comps[k] = {"kind": k, "ko": k == "europe" and europe_ko(fx, kinds, f), "comp": ROT_COMP_NAMES.get(f["competition_id"], COMP_KIND_NAMES[k]) if k != "league" else "League", "date": f["date"][:10], "home": home,
                         "opp": names.get(opp, opp), "round": f["round"].replace("_", " ") if f["round"] not in ("", "unknown") else ""}
     cup = cup_report(mine, kinds, names, match_stats, me, game_date, [gy, cur_year] if gy > cur_year else [cur_year])
     # Season projection: the rest of this season's league fixtures, simulated (see season_projection). None once the season is over
@@ -5203,13 +5204,14 @@ def competition_lines(tactics, priority=None):
         elif eun:
             text = f"{eun['comp']}: {eun['opp']} next ({venue(eun)})"
         if text:
-            lines.append(("europe", (eun or {}).get("date") or (eu or {}).get("date") or "9999", text))
+            ko_ = (eun or {}).get("ko") or bool(ko and ko.get("kind") in ("tie", "draw"))
+            lines.append(("europe_ko" if ko_ else "europe", (eun or {}).get("date") or (eu or {}).get("date") or "9999", text))
     cp = comps.get("cup")
     if cp:
         cup = tactics.get("cup") or {}
         rnd = cp["round"].capitalize() if cp.get("round") else "next round"
         lines.append(("cup", cp["date"], f"{cup.get('name') or cp['comp']}: {rnd} vs {cp['opp']} ({venue(cp)})"))
-    return [(k, t) for k, d_, t in sorted(lines, key=lambda x: (priority_rank(x[0], priority), x[1]))]
+    return [("europe" if k == "europe_ko" else k, t) for k, d_, t in sorted(lines, key=lambda x: (priority_rank(x[0], priority), x[1]))]
 
 
 def decision_brief(currency, game, xi, fin, youth, trends, vac, tactics, priority=None):
@@ -5343,9 +5345,12 @@ ROT_HEAVY = 0.85         # a starter who played this share of the possible minut
 ROT_COMP_NAMES = {"645": "Danish cup", "8203": "Friendly", **{str(k): v for k, v in EURO_NAMES.items()}}  # competitions fixtures.csv.gz names only by FM database id
 
 
-COMP_KINDS = ("league", "europe", "cup")  # the kinds that carry a priority; anything else ("other": friendlies) ranks last
-COMP_PRIORITY = ["league", "europe", "cup"]  # default priority, highest first; save.toml `competition_priority` overrides
-COMP_KIND_NAMES = {"league": "League", "europe": "Europe", "cup": "Cup", "other": "Other"}
+COMP_KINDS = ("europe_ko", "league", "europe", "cup")  # the kinds that carry a priority; anything else ("other": friendlies) ranks last
+# default priority, highest first; save.toml `competition_priority` overrides. europe_ko = a European match outside the league phase (qualifier,
+# playoff, knockout round): one tie decides the season's European run (and its money), so it outranks a league match; a league-phase match doesn't
+COMP_PRIORITY = ["europe_ko", "league", "europe", "cup"]
+COMP_KIND_NAMES = {"league": "League", "europe": "Europe", "europe_ko": "Europe", "cup": "Cup", "other": "Other"}
+kind_word = lambda k: k.replace("_ko", " knockout")  # how a kind reads on the page
 COMP_CUP_IDS = {"645"}  # the Danish cup (a reserve cup, 6946, is another team's)
 COMP_OTHER_IDS = {"8203"}  # friendlies
 
@@ -5355,7 +5360,23 @@ def competition_priority(cfg):
     repeats are dropped, kinds left out go after the listed ones in the default order), else COMP_PRIORITY."""
     given = [k for k in ((cfg or {}).get("competition_priority") or []) if k in COMP_KINDS]
     out = list(dict.fromkeys(given))
+    if "europe" in out and "europe_ko" not in out:  # an older list without europe_ko: knockout ties sit just above Europe's league phase
+        out.insert(out.index("europe"), "europe_ko")
     return out + [k for k in COMP_PRIORITY if k not in out]
+
+
+def europe_ko(fx, kinds, f):
+    """True when fixture `f` is a European match outside its competition's league phase that season (qualifier, playoff, knockout round)."""
+    if kinds.get(f["competition_id"]) != "europe":
+        return False
+    key = (f["competition_id"], f["season_start_year"])
+    if key not in _LP_CACHE:
+        lp = euro_league_phase(fx, *key)
+        _LP_CACHE[key] = lp[0] if lp else None
+    return f.get("stage_id") != _LP_CACHE[key]
+
+
+_LP_CACHE = {}
 
 
 def priority_rank(kind, priority):
@@ -5405,8 +5426,10 @@ def first_team_fixtures(save_dir, managed, cfg=None):
     league = Counter(f["competition_id"] for f in mine).most_common(1)[0][0]
     kinds = competition_kinds(fx, mine, league)
     prio = competition_priority(cfg)
+    _LP_CACHE.clear()
+    kind = lambda f: "europe_ko" if europe_ko(fx, kinds, f) else kinds[f["competition_id"]]
     out = [{"date": f["date"], "comp": "League" if f["competition_id"] == league else ROT_COMP_NAMES.get(f["competition_id"], COMP_KIND_NAMES[kinds[f["competition_id"]]]),
-            "kind": kinds[f["competition_id"]], "prio": priority_rank(kinds[f["competition_id"]], prio),
+            "kind": kind(f), "prio": priority_rank(kind(f), prio),
             "home": f["home_club_uid"] == me, "opp": f["away_club_short_name"] if f["home_club_uid"] == me else f["home_club_short_name"],
             "round": f["round"].replace("_", " "), "played": f["played"] == "true" and f["home_goals"] != ""} for f in mine]
     out.sort(key=lambda f: (f["date"], f["comp"], f["opp"]))
@@ -5466,11 +5489,11 @@ def rotation_schedule(fixtures, game, priority=None):
     if marked:
         parts = [f"{r['comp']} on {_brief_date(r['date'])} ({r['rotate']['when']} {r['rotate']['vs']} on {_brief_date(r['rotate']['date'])})" for r in marked[:3]]
         rest_line = "Rest starters in: " + "; ".join(parts) + (f"; and {len(marked) - 3} more" if len(marked) > 3 else "") \
-            + f". Priority: {' > '.join(priority)}."
+            + f". Priority: {' > '.join(map(kind_word, priority))}."
     elif congested:
-        rest_line = "Matches are bunched but the competitions involved rank equal (" + " > ".join(priority) + "): use the slot verdicts below."
+        rest_line = "Matches are bunched but the competitions involved rank equal (" + " > ".join(map(kind_word, priority)) + "): use the slot verdicts below."
     elif rows:
-        rest_line = f"No bunched matches in the next {ROT_WEEKS} weeks: nothing to rest for. Priority: {' > '.join(priority)}."
+        rest_line = f"No bunched matches in the next {ROT_WEEKS} weeks: nothing to rest for. Priority: {' > '.join(map(kind_word, priority))}."
     else:
         rest_line = ""
     return {"rows": rows, "note": note, "congested": congested, "rest": rest_line, "priority": priority}
