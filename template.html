@@ -191,6 +191,17 @@ __THEME__
   .brief .lk { flex: none; font-size: 12px; text-decoration: none; padding: 0 9px; line-height: 22px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); white-space: nowrap; margin-top: 1px; }
   .brief .lk:hover { background: color-mix(in srgb, var(--accent) 22%, transparent); }
   .brief .more { display: none; margin-top: 8px; }
+  /* the window plan (signings page, TILE_RENDER.summer): stats strip, two columns (goes / comes), collapsed extras */
+  details.summer { padding: 18px 22px; margin-bottom: 16px; } details.summer > summary { cursor: pointer; list-style: none; } details.summer > summary::-webkit-details-marker { display: none; }
+  details.summer > summary .ttitle { font-size: 18px; letter-spacing: -.01em; } details.summer > summary .ttitle::before { content: "▾ "; color: var(--dim); font-size: 12px; } details.summer:not([open]) > summary .ttitle::before { content: "▸ "; }
+  .summer .verdict { margin: 8px 0 12px; line-height: 1.5; } .summer .sp-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .summer .sp-stat { background: var(--surface-2); border-radius: 10px; padding: 8px 12px; min-width: 0; } .summer .sp-stat small { display: block; color: var(--dim); font-size: 12px; }
+  .summer .sp-stat b { font-size: 15px; font-variant-numeric: tabular-nums; } .summer .sp-stat .arrow { color: var(--dim); padding: 0 4px; }
+  .summer .sp-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 28px; } .summer h3 { font-size: 13px; margin: 0 0 4px; color: var(--fg2); font-weight: 600; }
+  .summer .sp-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 8px 0; border-top: 1px solid var(--hair); align-items: baseline; }
+  .summer .sp-row .n { font-weight: 600; overflow-wrap: anywhere; } .summer .sp-row .m { grid-column: 1 / -1; color: var(--dim); font-size: 12px; } .summer .sp-row .v { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .summer details.sp-more { margin-top: 10px; border-top: 1px solid var(--hair); padding-top: 8px; } .summer details.sp-more > summary { cursor: pointer; color: var(--fg2); font-size: 13px; }
+  @media (max-width: 760px) { .summer .sp-cols { grid-template-columns: minmax(0, 1fr); } .summer .sp-stats { grid-template-columns: minmax(0, 1fr); } details.summer { padding: 14px 16px; } }
   details.collapse > summary .sub { margin-left: 6px; }
   /* the plan page: pitch beside the side panels */
   .plancols { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
@@ -1667,6 +1678,35 @@ function xiCandsTile(f0) {
       ${all.length > show ? `<button class="xibtn" data-more="${esc(f.pos)}">${open ? `show ${show}` : `show ${all.length}`}</button>` : ""}</div>${body}
     <div class="sub bybudget" title="the best gain over your weakest starter among everyone who would cost at most that in fees (free = free agents and pre-contracts), whatever your budget; wages not tested, see Cost/wk">Best gain by budget: ${f.steps.map((x, i) => `${stepName(signSum().stepAt[i], i)} ${x ? `<b class="${tier(x.gain, [0, 2])}" title="${esc(x.name)}, ${esc(x.club)}">+${x.gain.toFixed(1)}</b>` : "–"}`).join(" · ")}</div></div>`;
 }
+// The window plan (summer_plan() in score.py): money now, who goes, who comes, money and the XI after; every number's source is its hover text
+TILE_RENDER.summer = f => {
+  const m = f.money, a = f.after, w = f.window, M = FMT.money;
+  const d = iso => { const [y, mo, dd] = iso.split("-"); return +dd + " " + MONTHS[+mo - 1] + " " + y; };
+  const arrow = (x, y, fmt, tip) => `<b title="${esc(tip)}">${x == null ? "–" : fmt(x)}<span class="arrow">→</span><span class="${y != null && x != null && y > x ? "t4" : ""}">${y == null ? "–" : fmt(y)}</span></b>`;
+  const stat = (label, body) => `<div class="sp-stat"><small>${label}</small>${body}</div>`;
+  const out = g => `<div class="sp-row"><span class="n">${esc(g.name)}<span class="sub"> ${g.age ?? ""}</span>${caTag(g)} <span class="xtag ${g.act === "sell" ? "orange" : ""}" title="${esc(g.why)}">${g.act}</span></span>
+    <span class="v" title="${g.wage ? "wage " + M(g.wage) + " a week, freed" : "no wage on record"}${g.fee ? "; fee = his value " + M(g.fee) + " (FM's number, shown rounded)" : "; no fee"}">${g.wage ? M(g.wage) + "/wk" : "–"}${g.fee ? ` · ${M(g.fee)}` : ""}</span><span class="m">${esc(g.why)}${g.cend ? " · ends " + cShort(g.cend) : ""}</span></div>`;
+  const inn = p => `<div class="sp-row"><span class="n">${esc(p.name)}<span class="sub"> ${p.age ?? ""} · ${esc(p.club)}</span> <span class="xtag accent" title="the slot group he replaces the weakest starter of">${esc(p.slot)}</span>${p.pre ? ` <span class="xtag green" title="contract ends within 6 months: pre-contract, no fee">pre-contract</span>` : p.free ? ` <span class="xtag green" title="free agent: no fee">free agent</span>` : ""}</span>
+    <span class="v" title="gain over your weakest starter in the group (${p.weakest != null ? p.weakest.toFixed(1) : "–"}): his score ${p.score.toFixed(1)}"><b class="up">+${p.gain.toFixed(1)}</b></span>
+    <span class="m" title="CA / PA now and the median CA in 12 months (the growth model: project_ca in score.py); fee is his value, none for a free agent or pre-contract; the weekly wage is the larger of his wage and the estimate (what a club of your reputation might pay)">CA ${p.ca ?? "?"}/${p.pa ?? "?"}${p.proj != null ? ` → ${p.proj} in 12m` : ""} · fee ${p.fee ? M(p.fee) : "none"} · asks ~${M(p.ask)}/wk${p.pers != null ? ` · maybe ${p.pers}%` : ""}</span></div>`;
+  const ren = r => `<div class="sp-row"><span class="n">${esc(r.name)}<span class="sub"> ${r.age ?? ""}</span> <span class="xtag ${r.role === "starter" ? "accent" : ""}">${esc(r.role)}${r.slot ? " " + esc(r.slot) : ""}</span></span><span class="v">ends ${cShort(r.cend)}</span><span class="m" title="median CA in 12 months, growth model">renew: CA ${r.ca ?? "?"}${r.proj != null ? ` → ${r.proj} in 12m` : ""} · wage ${M(r.wage)}/wk</span></div>`;
+  const sec = (title, n, rows, tip) => n ? `<details class="sp-more"><summary title="${esc(tip)}">${title} (${n})</summary>${rows}</details>` : "";
+  return `<details class="tile xi summer" id="t-summer" open><summary><span class="ttitle">${esc(f.pos)}</span> <span class="sub">· ${w.open ? "open now until" : ""} ${d(w.start)} – ${d(w.end)}${w.approx ? " (approximate dates)" : ""}</span></summary>
+  <div class="verdict">${esc(f.verdict)}</div>
+  <div class="sp-stats">
+    ${stat("Wage room a week", m.room == null ? "<b>not set</b>" : arrow(m.room, a.room, moneyS, `now ${moneyS(m.room)} (${m.wageBudget != null ? "budget " + M(m.wageBudget) + " minus payroll " + M(m.payroll) : "save.toml override"}; ${m.roomSource || "no source"}); after: plus the wages of the players going (${M(a.outWage)}/wk) minus what the signings ask`))}
+    ${stat("Transfer budget", m.transfer == null ? "<b>not set</b>" : arrow(m.transfer, a.transfer, moneyS, `now ${M(m.transfer)} (${m.transferSource || "no source"}); after: plus the fees of the players sold (${M(a.outFee)}, their value) minus the fees of the signings`))}
+    ${stat("XI average score", a.avg0 == null ? "<b>–</b>" : arrow(a.avg0, a.avg1, v => v.toFixed(2), "the mean of the starters' scores now; after: each signing replaces the weakest starter of his slot group"))}
+  </div>
+  <div class="sp-cols"><div><h3 title="the fewest players outside the XI and cover, highest wage first, whose wages bring the wage room to 0 or more${f.need ? " (" + M(f.need) + "/wk needed)" : " (it is not over budget, so no one has to go)"}">Goes (${f.req.length})</h3>${f.req.map(out).join("") || `<div class="dim sp-row"><span>no one has to go</span></div>`}
+    ${f.short ? `<div class="sub t1">${M(f.short)}/wk still over the wage budget with everyone outside the XI and cover gone</div>` : ""}</div>
+  <div><h3 title="at most ${f.k.maxIn} signings, one per slot group, each beating the weakest starter by ${f.k.minGain}+, within the budget after the sales; ranked on gain plus his projected CA in 12 months, free agents and pre-contracts ${f.k.noFee} higher">Comes (${f.in.length})</h3>${f.in.map(inn).join("") || `<div class="dim sp-row"><span>no signing fits</span></div>`}</div></div>
+  ${sec("Optional: could also go", f.nOpt, f.opt.map(out).join("") + (f.nOpt > f.opt.length ? `<div class="sub">and ${f.nOpt - f.opt.length} more</div>` : "") + `<div class="sub">${f.nOpt} players, ${M(f.optWage)}/wk and ${M(f.optFee)} in fees together</div>`, "outside the XI and cover, not needed to get the wage room to 0")}
+  ${sec("Sell while value holds", f.falls.length, f.falls.map(out).join(""), "XI starters and cover aged 30+ whose median CA falls 3+ in 12 months: not counted in the plan, they need a replacement")}
+  ${sec("Contracts to renew", f.renew.length, f.renew.map(ren).join(""), "starters, cover and prospects whose contract ends by the window's close")}
+  ${sec("Loan out", f.loan.length, f.loan.map(l => `<div class="sp-row"><span class="n">${esc(l.name)}<span class="sub"> ${l.age ?? ""}</span></span><span class="v">${l.proj24 != null ? "CA " + l.proj24 + " in 24m" : ""}</span><span class="m">${esc(l.why)}</span></div>`).join(""), "youth with no first-team path: the save has no loan wage data, so nothing here is counted")}
+  </details>`;
+};
 // The signings page's summary: budget, wage room, the wage-estimate fit, and the best gain per 1M in each group (xi_page() in score.py)
 TILE_RENDER.signsum = f => {
   const b = f.bud, src = x => x ? ` <span class="dim">(${esc(x === "save.toml (override)" ? "from save.toml (override)" : "from " + x)})</span>` : "";
