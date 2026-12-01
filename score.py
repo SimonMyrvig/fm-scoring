@@ -3940,8 +3940,9 @@ def next_season(league, played, match_stats, names, me, game_date, top, split_ru
 
 # --- European competitions: the league-phase table, a simulation of what is left, the knockout tie and the next opponent ---
 
-EURO_NAMES = {2945: "Conference League"}  # competition names are empty in the save. Champions League and Europa League ids have not appeared in
-# any import (the first team only plays the Conference League, and fmsave_read keeps only competitions it plays in): add them here when seen
+EURO_NAMES = {637: "Champions League", 2945: "Conference League"}  # competition names are empty in the save. 637 is verified (Kolding IF's Champions League
+# qualifying, 2032: the league phase of 2031 is stage 4109, 144 fixtures, 36 clubs x 8); the Europa League id has not appeared (fmsave_read keeps only
+# competitions the first team plays in): add it here when seen. A competition not listed still gets a league-phase tile (generic name) but no qualifying tile
 EURO_FORMAT = {  # the UEFA format since 2024-25, applied to any competition whose league phase is detected (EURO_FORMATS has per-id overrides)
     "clubs": 36,      # one table of 36 clubs
     "direct": 8,      # 1-8 go straight to the round of 16
@@ -3952,7 +3953,7 @@ EURO_FORMAT = {  # the UEFA format since 2024-25, applied to any competition who
 # groups, no split), which the data shows. The cut lines (8, 24), the playoff pots and the tiebreaks are UEFA's rules and are NOT in the save
 # (fixtures carry no table or progression rule): unverified. The league phase is detected as the stage of the competition with the most fixtures
 # when 24+ clubs play in it, all the same number of matches (euro_league_phase), so a Champions League or Europa League league phase is found too.
-EURO_FORMATS = {2945: EURO_FORMAT}
+EURO_FORMATS = {2945: EURO_FORMAT, 637: {**EURO_FORMAT, "matches": 8}}
 EURO_SIMS = 10000
 EURO_SHRINK_K = 6  # a club's own European xG counts as n matches against K matches of its CA rating (the same shrink as PROJ_SHRINK_K)
 EURO_SHRINK_K_EST = 2  # the same for a club with no CA rating of its own (too few players in the world file): its results count for more
@@ -3993,27 +3994,11 @@ def tie_through(la, lb, ga=0, gb=0):
     return win + draw / 2
 
 
-def europe_report(mdir, fx, me, managed, names, wrows, game_date, league_comp, cur_year, upcoming):
-    """The Europe tile's data (None when the first team plays no competition with a league phase this season). `fx` = every fixture of
-    match/<date>/ (dicts), `wrows` = the latest world file's rows, `upcoming` = the first team's unplayed fixtures from the game date, in order.
-    League-phase table (tiebreaks: EURO_FORMAT), the managed club's place, a simulation of the matches left (Poisson goals; club strength = mean CA
-    of its best 11 first-team players, turned into expected goals by a fit on every first-team match with stats in the data, moved toward the club's
-    own European xG as matches come in), what the next match decides, the knockout tie when it is scheduled, and the next opponent scouted."""
+def _euro_model(mdir, fx, names, wrows, comp, cur_year, lp_names):
+    """What the Europe tile's numbers rest on, shared by the league phase and the qualifying tie: club ratings (mean CA of the best EURO_XI
+    first-team players in the latest world file; a club with fewer than 8 players there starts at the mean rating of the rated clubs among
+    `lp_names` and is in `est`), the xG fit over every first-team match with stats, and `lam(home, away)`, the expected goals of a match."""
     played = lambda f: f["played"] == "true" and f["home_goals"] != ""
-    mine_comps = {f["competition_id"] for f in fx if f["season_start_year"] == str(cur_year) and f["competition_id"] != league_comp
-                  and me in (f["home_club_uid"], f["away_club_uid"])}
-    found = [(c, euro_league_phase(fx, c, str(cur_year))) for c in sorted(mine_comps)]
-    found = [(c, lp) for c, lp in found if lp and me in {u for f in lp[1] for u in (f["home_club_uid"], f["away_club_uid"])}]
-    if not found:
-        return None
-    # several candidates: a known European format first, then the biggest league phase (not the lowest id as a string)
-    found.sort(key=lambda cl: (not (cl[0].isdigit() and int(cl[0]) in EURO_FORMATS), -len(cl[1][1])))
-    comp, (lp_stage, lp) = found[0]
-    cid = int(comp) if comp.isdigit() else comp
-    rule = EURO_FORMATS.get(cid, EURO_FORMAT)
-    cname = EURO_NAMES.get(cid, f"European competition {comp}")
-    clubs = sorted({u for f in lp for u in (f["home_club_uid"], f["away_club_uid"])})
-    N = len(clubs)
     # ratings: mean CA of the best EURO_XI first-team players of every club (the fit below uses every club in a kept match)
     cas, rep = {}, {}
     for r in wrows:
@@ -4029,7 +4014,6 @@ def europe_report(mdir, fx, me, managed, names, wrows, game_date, league_comp, c
     # a club with too few players in the world file (foreign clubs outside the loaded leagues) starts at the mean rating of the rated clubs in this
     # league phase, and its own European xG moves it with a lighter shrink (EURO_SHRINK_K_EST). A line from club reputation was tried: fitted on the
     # loaded leagues it extrapolated badly (a club that finished 15th of 36 rated like a third-tier side), so reputation isn't used.
-    lp_names = {c for f in lp for c in (f["home_club_short_name"], f["away_club_short_name"])}
     rated = [rate[c] for c in lp_names if c in rate]
     field = sum(rated) / len(rated) if rated else None
     if field is not None:
@@ -4087,6 +4071,62 @@ def europe_report(mdir, fx, me, managed, names, wrows, game_date, league_comp, c
         d = icept + slope * (rt(h) - rt(a)) + shift.get(h, 0) - shift.get(a, 0)
         d = max(0.4 - total, min(total - 0.4, d))
         return max(0.2, (total + d) / 2), max(0.2, (total - d) / 2)
+    return {"rate": rate, "est": est, "mxg": mxg, "nm": nm, "rt": rt, "lam": lam, "fit": fit, "n": n, "icept": icept, "slope": slope, "r2": r2, "total": total}
+
+
+def _euro_tie(ko_fx, me, nm, lam, played):
+    """The managed club's tie in a European competition from its fixtures there (one or two legs per opponent, in date order): (the tile's
+    `ko` dict: opponent, chance to go through, earlier ties as results, the legs; the opponent's uid; the tie's fixtures). The tie shown is the
+    first with a leg still to play, else the last one. The chance is tie_through() over the legs left, goals already scored counted."""
+    # one tie per opponent, in date order; the tie shown is the first with a leg still to play (else the last one), earlier ties are results
+    ties = {}
+    for f in ko_fx:
+        ties.setdefault(f["away_club_uid" if f["home_club_uid"] == me else "home_club_uid"], []).append(f)
+    order = list(ties)
+    opp = next((o for o in order if any(not played(f) for f in ties[o])), order[-1])
+    legs = ties[opp]
+    past = []
+    for o in order[:order.index(opp)]:
+        pf = sum(int(f["home_goals" if f["home_club_uid"] == me else "away_goals"]) for f in ties[o] if played(f))
+        pa = sum(int(f["away_goals" if f["home_club_uid"] == me else "home_goals"]) for f in ties[o] if played(f))
+        past.append({"opp": nm(o), "gf": pf, "ga": pa})
+    pl_ = [f for f in legs if played(f)]
+    ga = sum(int(f["home_goals" if f["home_club_uid"] == me else "away_goals"]) for f in pl_)
+    gb = sum(int(f["away_goals" if f["home_club_uid"] == me else "home_goals"]) for f in pl_)
+    la = sum(lam(me, opp)[0] if f["home_club_uid"] == me else lam(opp, me)[1] for f in legs if not played(f))
+    lb = sum(lam(me, opp)[1] if f["home_club_uid"] == me else lam(opp, me)[0] for f in legs if not played(f))
+    thru = tie_through(la, lb, ga, gb) if len(pl_) < len(legs) else (1.0 if ga > gb else 0.0 if ga < gb else None)
+    ko = {"kind": "tie", "opp": nm(opp), "through": None if thru is None else round(100 * thru, 1), "past": past,
+          "legs": [{"date": f["date"][:10], "home": f["home_club_uid"] == me, "played": played(f),
+                    "gf": int(f["home_goals" if f["home_club_uid"] == me else "away_goals"]) if played(f) else None,
+                    "ga": int(f["away_goals" if f["home_club_uid"] == me else "home_goals"]) if played(f) else None} for f in legs]}
+    return ko, opp, legs
+
+
+def europe_report(mdir, fx, me, managed, names, wrows, game_date, league_comp, cur_year, upcoming):
+    """The Europe tile's data (None when the first team plays no competition with a league phase this season). `fx` = every fixture of
+    match/<date>/ (dicts), `wrows` = the latest world file's rows, `upcoming` = the first team's unplayed fixtures from the game date, in order.
+    League-phase table (tiebreaks: EURO_FORMAT), the managed club's place, a simulation of the matches left (Poisson goals; club strength = mean CA
+    of its best 11 first-team players, turned into expected goals by a fit on every first-team match with stats in the data, moved toward the club's
+    own European xG as matches come in), what the next match decides, the knockout tie when it is scheduled, and the next opponent scouted."""
+    played = lambda f: f["played"] == "true" and f["home_goals"] != ""
+    mine_comps = {f["competition_id"] for f in fx if f["season_start_year"] == str(cur_year) and f["competition_id"] != league_comp
+                  and me in (f["home_club_uid"], f["away_club_uid"])}
+    found = [(c, euro_league_phase(fx, c, str(cur_year))) for c in sorted(mine_comps)]
+    found = [(c, lp) for c, lp in found if lp and me in {u for f in lp[1] for u in (f["home_club_uid"], f["away_club_uid"])}]
+    if not found:
+        return None
+    # several candidates: a known European format first, then the biggest league phase (not the lowest id as a string)
+    found.sort(key=lambda cl: (not (cl[0].isdigit() and int(cl[0]) in EURO_FORMATS), -len(cl[1][1])))
+    comp, (lp_stage, lp) = found[0]
+    cid = int(comp) if comp.isdigit() else comp
+    rule = EURO_FORMATS.get(cid, EURO_FORMAT)
+    cname = EURO_NAMES.get(cid, f"European competition {comp}")
+    clubs = sorted({u for f in lp for u in (f["home_club_uid"], f["away_club_uid"])})
+    N = len(clubs)
+    lp_names = {c for f in lp for c in (f["home_club_short_name"], f["away_club_short_name"])}
+    M = _euro_model(mdir, fx, names, wrows, comp, cur_year, lp_names)
+    rate, est, mxg, nm, rt, lam, fit, n, icept, slope, r2, total = (M[k] for k in ("rate", "est", "mxg", "nm", "rt", "lam", "fit", "n", "icept", "slope", "r2", "total"))
 
     # the table as it stands: points, goal difference, goals for, away goals, wins, away wins, played
     base = {u: [0, 0, 0, 0, 0, 0, 0] for u in clubs}
@@ -4182,28 +4222,7 @@ def europe_report(mdir, fx, me, managed, names, wrows, game_date, league_comp, c
                     and me in (f["home_club_uid"], f["away_club_uid"]) and f["home_team_slot"] == "0" and f["away_team_slot"] == "0"), key=lambda f: f["date"])
     ko = None
     if ko_fx:
-        # one tie per opponent, in date order; the tie shown is the first with a leg still to play (else the last one), earlier ties are results
-        ties = {}
-        for f in ko_fx:
-            ties.setdefault(f["away_club_uid" if f["home_club_uid"] == me else "home_club_uid"], []).append(f)
-        order = list(ties)
-        opp = next((o for o in order if any(not played(f) for f in ties[o])), order[-1])
-        legs = ties[opp]
-        past = []
-        for o in order[:order.index(opp)]:
-            pf = sum(int(f["home_goals" if f["home_club_uid"] == me else "away_goals"]) for f in ties[o] if played(f))
-            pa = sum(int(f["away_goals" if f["home_club_uid"] == me else "home_goals"]) for f in ties[o] if played(f))
-            past.append({"opp": nm(o), "gf": pf, "ga": pa})
-        pl_ = [f for f in legs if played(f)]
-        ga = sum(int(f["home_goals" if f["home_club_uid"] == me else "away_goals"]) for f in pl_)
-        gb = sum(int(f["away_goals" if f["home_club_uid"] == me else "home_goals"]) for f in pl_)
-        la = sum(lam(me, opp)[0] if f["home_club_uid"] == me else lam(opp, me)[1] for f in legs if not played(f))
-        lb = sum(lam(me, opp)[1] if f["home_club_uid"] == me else lam(opp, me)[0] for f in legs if not played(f))
-        thru = tie_through(la, lb, ga, gb) if len(pl_) < len(legs) else (1.0 if ga > gb else 0.0 if ga < gb else None)
-        ko = {"kind": "tie", "opp": nm(opp), "through": None if thru is None else round(100 * thru, 1), "past": past,
-              "legs": [{"date": f["date"][:10], "home": f["home_club_uid"] == me, "played": played(f),
-                        "gf": int(f["home_goals" if f["home_club_uid"] == me else "away_goals"]) if played(f) else None,
-                        "ga": int(f["away_goals" if f["home_club_uid"] == me else "home_goals"]) if played(f) else None} for f in legs]}
+        ko = _euro_tie(ko_fx, me, nm, lam, played)[0]
     elif done:
         if place <= direct:
             ko = {"kind": "direct", "text": f"{ordinal(place)}: straight to the round of 16."}
@@ -4234,7 +4253,201 @@ def europe_report(mdir, fx, me, managed, names, wrows, game_date, league_comp, c
             "tiebreak": rule["tiebreak"], "pots": rule["pots"]}
 
 
-def euro_scout(opp, me, managed, names, wrows, fx, comp, cur_year, mxg, lam, nxt):
+def _date_span(dates):
+    """['2031-08-05', '2031-08-06'] -> '5–6 Aug'; across months '30 Jul – 2 Aug'; one date '5 Aug'."""
+    lo, hi = min(dates), max(dates)
+    if lo == hi:
+        return _brief_date(lo)
+    (dl, ml), (dh, mh) = _brief_date(lo).split(), _brief_date(hi).split()
+    return f"{dl}–{dh} {ml}" if ml == mh else f"{dl} {ml} – {dh} {mh}"
+
+
+def euro_next(fx, comp, year, stages):
+    """What comes after a European qualifying tie, read from LAST season's data of the same stages (stage ids repeat every season: the 2031 and
+    2032 fixtures of competition 637 share 4112-4119). Last season's ties of `stages` are decided on the aggregate of their played legs (a tie
+    level on aggregate went to extra time or penalties, which the save does not hold: counted apart, followed nowhere). Each winner's first later
+    fixture in a European competition (EURO_NAMES) is the next step (the stage most winners went to; its partner leg is the stage with the same
+    club pairs), followed on until a league phase (euro_league_phase) or until the data stops; each loser's first later fixture is where it
+    dropped to (a European competition the first team does not play in is not in the save: those losers read 'not found'). None without last season's stages.
+    Returns {year, ties, level, win: [step], lose: [group], loseNone, nWin, nLose, rounds, lines}: a step is {comp, name, kind, stages, first, second, ties, n}."""
+    played = lambda f: f["played"] == "true" and f["home_goals"] != ""
+    prev = str(int(year) - 1)
+    euro = {str(k) for k in EURO_NAMES}
+    fy = [f for f in fx if f["season_start_year"] == prev and f["competition_id"] in euro]
+    by_stage = {}
+    for f in fy:
+        by_stage.setdefault((f["competition_id"], f["stage_id"]), []).append(f)
+    start = [(comp, str(s)) for s in sorted(stages)]
+    if not any(k in by_stage for k in start):
+        return None
+    phases = {}  # competition -> the stage id of its league phase last season
+
+    def lp_stage(c):
+        if c not in phases:
+            lp = euro_league_phase(fy, c, prev)
+            phases[c] = lp[0] if lp else None
+        return phases[c]
+
+    def outcome(keys):  # (winners, losers, level count, last date) over the stages' ties
+        d = {}
+        for k in keys:
+            for f in by_stage.get(k, []):
+                d.setdefault(frozenset((f["home_club_uid"], f["away_club_uid"])), []).append(f)
+        win, lose, level, last = [], [], 0, ""
+        for pair, fs in d.items():
+            if not all(played(f) for f in fs):
+                continue
+            g = Counter()
+            for f in fs:
+                g[f["home_club_uid"]] += int(f["home_goals"])
+                g[f["away_club_uid"]] += int(f["away_goals"])
+            a, b = sorted(pair)
+            last = max([last] + [f["date"][:10] for f in fs])
+            if g[a] == g[b]:
+                level += 1
+            else:
+                win.append(a if g[a] > g[b] else b)
+                lose.append(b if g[a] > g[b] else a)
+        return win, lose, level, last
+
+    def first_after(u, after):  # the club's first European fixture after `after`: (competition, stage)
+        best = None
+        for f in fy:
+            if u in (f["home_club_uid"], f["away_club_uid"]) and f["date"][:10] > after and (best is None or f["date"] < best["date"]):
+                best = f
+        return (best["competition_id"], best["stage_id"]) if best else None
+
+    def pair_keys(key):  # the stage and its other leg (the stage with the same club pairs), else just the stage
+        pairs = {frozenset((f["home_club_uid"], f["away_club_uid"])) for f in by_stage[key]}
+        for k, fs in by_stage.items():
+            if k != key and k[0] == key[0] and {frozenset((f["home_club_uid"], f["away_club_uid"])) for f in fs} == pairs:
+                return sorted([key, k], key=lambda kk: min(f["date"] for f in by_stage[kk]))
+        return [key]
+
+    def describe(key, n):  # one step: where `n` clubs went
+        c = key[0]
+        if lp_stage(c) == key[1]:
+            return {"comp": c, "name": EURO_NAMES.get(int(c), f"European competition {c}"), "kind": "league phase", "stages": [key[1]],
+                    "first": _brief_date(min(f["date"] for f in by_stage[key])), "second": None, "ties": None, "n": n}
+        ks = pair_keys(key)
+        ds = [[f["date"][:10] for f in by_stage[k]] for k in ks]
+        return {"comp": c, "name": EURO_NAMES.get(int(c), f"European competition {c}"), "kind": "qualifying", "stages": [k[1] for k in ks],
+                "first": _date_span(ds[0]), "second": _date_span(ds[1]) if len(ds) > 1 else None,
+                "ties": len(by_stage[ks[0]]), "n": n}
+
+    win, lose, level, last = outcome(start)
+    if not win and not lose:
+        return None
+    steps, cur, cur_last, cur_win = [], start, last, win
+    for _ in range(5):
+        nxt = Counter(first_after(u, cur_last) for u in cur_win)
+        nxt.pop(None, None)
+        if not nxt:
+            break
+        key, n = nxt.most_common(1)[0]
+        step = describe(key, n)
+        step["of"] = len(cur_win)
+        steps.append(step)
+        if step["kind"] == "league phase":
+            break
+        cur = pair_keys(key)
+        cur_win, _, _, cur_last = outcome(cur)
+        if not cur_win:
+            break
+    drops = Counter(first_after(u, last) for u in lose)
+    none = drops.pop(None, 0)
+    lose_groups = [describe(k, n) for k, n in sorted(drops.items(), key=lambda kv: (-kv[1], kv[0]))]
+    reached = bool(steps) and steps[-1]["kind"] == "league phase"
+    n_after = len(steps) - 1 if reached else None  # qualifying ties left after this one on the win path (the league phase is the last step)
+    label = season_label(int(prev))
+    where = lambda g: (f"{g['name']} {'league phase (from ' + g['first'] + ')' if g['kind'] == 'league phase' else 'qualifying, stages ' + '/'.join(g['stages']) + ' (' + g['first'] + (' / ' + g['second'] if g['second'] else '') + ')'}")
+    lines = []
+    if steps:
+        parts = [("the league phase of " + s["name"] + " (from " + s["first"] + ")") if s["kind"] == "league phase" else
+                 f"stages {'/'.join(s['stages'])} ({s['first']}{' / ' + s['second'] if s['second'] else ''}; {s['n']} of {s['of']} winners went there)" for s in steps]
+        lines.append("Win: next a " + ("qualifying tie, " if steps[0]["kind"] == "qualifying" else "") + ", then ".join(parts)
+                     + (f". That makes this tie the {ordinal(n_after + 1)}-last qualifying tie before the league phase." if reached and n_after is not None else ". The data stops there: what follows is unknown."))
+    else:
+        lines.append(f"Win: no later European fixture of last season's winners is in the data, so what follows is unknown.")
+    if lose_groups or none:
+        parts = [f"{g['n']} into {where(g)}" for g in lose_groups] + ([f"{none} not found in the data" ] if none else [])
+        lines.append(f"Lose: of last season's {len(lose)} losers, " + "; ".join(parts) + ".")
+    else:
+        lines.append("Lose: no loser of last season's tie is found anywhere later in the data.")
+    lines.append(f"From {label}'s ties in the same stages ({'/'.join(str(s) for s in sorted(stages))}); dates are last season's, this season's later rounds are not in the data yet."
+                 + (f" {level} tie{'s' if level != 1 else ''} ended level on aggregate (shootout not in the save) and {'is' if level == 1 else 'are'} left out." if level else ""))
+    return {"year": label, "ties": len(win) + len(lose) + level, "level": level, "win": steps, "lose": lose_groups, "loseNone": none, "nWin": len(win), "nLose": len(lose),
+            "after": n_after, "lines": lines}
+
+
+def europe_qualifying(mdir, fx, me, managed, names, wrows, game_date, league_comp, cur_year, upcoming):
+    """The Europe tile for a qualifying tie (None unless the first team has a European tie with a leg left in the season `cur_year` and no league
+    phase of that competition to show): the opponent, both legs, both clubs' strength (best-11 and depth CA), the chance to go through (tie_through()
+    over the legs left with the shared xG model of _euro_model), what comes next from last season's same stages (euro_next) and the opponent scouted."""
+    played = lambda f: f["played"] == "true" and f["home_goals"] != ""
+    year = str(cur_year)
+    mine = {}
+    for f in fx:
+        if (f["season_start_year"] == year and str(f["competition_id"]) in {str(k) for k in EURO_NAMES} and f["competition_id"] != league_comp
+                and me in (f["home_club_uid"], f["away_club_uid"]) and f["home_team_slot"] == "0" and f["away_team_slot"] == "0"):
+            mine.setdefault(f["competition_id"], []).append(f)
+    pending = {c: min(f["date"] for f in fs if not played(f)) for c, fs in mine.items() if any(not played(f) for f in fs)}
+    if not pending:
+        return None
+    comp = min(pending, key=lambda c: (pending[c], c))
+    cid = int(comp)
+    cname = EURO_NAMES.get(cid, f"European competition {comp}")
+    nm = lambda u: names.get(u, u)
+    fs = sorted(mine[comp], key=lambda f: f["date"])
+    stages = {f["stage_id"] for f in fs}
+    # the clubs of the tie's stages set the field mean for a club the world file has too few players of
+    field = {nm(u) for f in fx if f["competition_id"] == comp and f["season_start_year"] == year and f["stage_id"] in stages for u in (f["home_club_uid"], f["away_club_uid"])}
+    M = _euro_model(mdir, fx, names, wrows, comp, cur_year, field)
+    est, lam, mxg = M["est"], M["lam"], M["mxg"]
+    ko, opp, legs = _euro_tie(fs, me, nm, lam, played)
+    on = nm(opp)
+    first_team = lambda club: sorted((r for r in wrows if r["club"] == club and r.get("team_slot", "") in ("", "0") and r.get("ca")), key=lambda r: -int(r["ca"]))
+    o, m = first_team(on), first_team(managed)
+    xi = lambda ps: round(sum(int(p["ca"]) for p in ps[:EURO_XI]) / len(ps[:EURO_XI]), 1) if ps else None
+    depth = lambda ps: round(sum(int(p["ca"]) for p in ps[EURO_XI:18]) / len(ps[EURO_XI:18]), 1) if len(ps) > EURO_XI else None
+    xgs = []
+    for f in legs:
+        home = f["home_club_uid"] == me
+        lh, la = lam(me, opp) if home else lam(opp, me)
+        xgs.append({"date": f["date"][:10], "home": home, "played": played(f), "mine": round(lh if home else la, 2), "theirs": round(la if home else lh, 2)})
+    scout = None
+    nf = next((f for f in upcoming if f["competition_id"] == comp and f["season_start_year"] == year and opp in (f["home_club_uid"], f["away_club_uid"])), None)
+    if nf is not None:
+        home = nf["home_club_uid"] == me
+        scout = euro_scout(opp, me, managed, names, wrows, fx, comp, cur_year, mxg, lam, {"date": nf["date"][:10], "home": home, "first": upcoming[0] is nf}, est=est)
+    fit = M["fit"]
+    method = (f"Club strength = the mean CA of its best {EURO_XI} first-team players (latest world file). Expected goals per leg come from a fit over {fit['n']} first-team matches "
+              f"with stats (xG difference = {M['icept']:+.2f} home edge + {M['slope']:.3f} per CA point{'' if M['r2'] is None else ', r² ' + format(M['r2'], '.2f')}); goals Poisson over "
+              f"the legs left, goals already scored counted, a tie level on aggregate goes 50/50 (extra time, penalties; no away goals). Clubs' own {cname} results move the strength only "
+              f"once they have played in it this season.")
+    return {"mode": "qualifying", "comp": comp, "name": cname, "label": season_label(cur_year), "date": game_date, "tie": ko, "opp": on, "oppEst": on in est,
+            "mineEst": managed in est, "xi": xi(o), "xiMine": xi(m), "depth": depth(o), "depthMine": depth(m), "xg": xgs, "fit": fit, "method": method,
+            "next": euro_next(fx, comp, cur_year, stages), "scout": scout}
+
+
+def europe_last_text(E):
+    """One line on a finished European run (the season before the one the tile is about): where the club ended and, in a knockout, against whom."""
+    me = E["table"][E["place"] - 1]
+    out = f"finished {ordinal(E['place'])} of {E['n']} in the league phase ({me['pts']} points)"
+    K = E.get("ko")
+    if K and K["kind"] == "tie":
+        for t in K.get("past") or []:
+            out += f", {'beat' if t['gf'] > t['ga'] else 'lost to' if t['gf'] < t['ga'] else 'level with'} {t['opp']} {t['gf']}–{t['ga']}"
+        played_ = [l for l in K["legs"] if l["played"]]
+        gf, ga = sum(l["gf"] for l in played_), sum(l["ga"] for l in played_)
+        if played_ and len(played_) == len(K["legs"]):
+            out += f", then {'went through against' if K['through'] == 100 else 'out against' if K['through'] == 0 else 'level with'} {K['opp']} {gf}–{ga} on aggregate"
+    elif K and K["kind"] in ("direct", "out"):
+        out += f": {K['text']}"
+    return out
+
+
+def euro_scout(opp, me, managed, names, wrows, fx, comp, cur_year, mxg, lam, nxt, est=None):
     """The next European opponent against the managed club: best-11 CA each and the depth (CA of players 12-18), the opponent's results and
     xG in this competition, its three highest-CA attackers (a natural 18+ at AML / AMC / AMR / STC by the world file's position ratings), notes."""
     on = names.get(opp, opp)
@@ -4267,7 +4480,7 @@ def euro_scout(opp, me, managed, names, wrows, fx, comp, cur_year, mxg, lam, nxt
                      + (f", xG {sum(r['xgf'] for r in xs) / len(xs):.2f}–{sum(r['xga'] for r in xs) / len(xs):.2f} a match." if xs else "."))
     notes.append(f"The model expects {mine_xg:.2f}–{theirs_xg:.2f} xG ({'home' if nxt['home'] else 'away'}).")
     return {"uid": opp, "name": on, "date": nxt["date"], "home": nxt["home"], "first": nxt["first"], "xi": xo, "xiMine": xm, "depth": do, "depthMine": dm,
-            "threats": [{"name": p["name"], "ca": int(p["ca"]), "pa": int(p["pa"]) if p.get("pa") else None, "age": int(p["age"]) if p.get("age") else None} for p in att],
+            **({} if est is None else {"est": on in est}), "threats": [{"name": p["name"], "ca": int(p["ca"]), "pa": int(p["pa"]) if p.get("pa") else None, "age": int(p["age"]) if p.get("age") else None} for p in att],
             "results": res[-6:], "notes": notes}
 
 
@@ -4376,7 +4589,8 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
     po_fx = {}  # {season: the playoff match of the league competition}
     for f in sorted((f for f in league_all if is_po(f)), key=lambda f: f["date"]):
         po_fx[int(f["season_start_year"])] = f
-    kind_of = lambda f: "playoff" if is_po(f) else "league" if f["competition_id"] == comp else "cup"
+    kind_of = lambda f: ("playoff" if is_po(f) else "league" if f["competition_id"] == comp
+                         else "Europe" if f["competition_id"].isdigit() and int(f["competition_id"]) in EURO_NAMES else "cup")  # a display word
     cur_year = max((int(f["season_start_year"]) for f in league if played(f)), default=None)
     if cur_year is None:
         return None
@@ -4628,12 +4842,16 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
     # the game date's season (July start) when the European competition has fixtures in it (July qualifiers come before any league match), else
     # the latest played league season
     gy = int(game_date[:4]) if int(game_date[5:7]) >= 7 else int(game_date[:4]) - 1
-    europe = None
-    for ey in ([gy, cur_year] if gy > cur_year else [cur_year]):
-        europe = europe_report(mdir, fx, me, managed, names, wrows, game_date, comp, ey, upcoming)
-        if europe:
-            break
-    if europe and europe["scout"] and europe["scout"]["first"]:
+    # In a new season (game date past 1 July, the league's last played season older) only the new season's Europe counts: its league phase, else a
+    # qualifying tie. A finished European run of the season before is then a one-line note (`old`), never the main tile.
+    ey = max(gy, cur_year)
+    europe = (europe_report(mdir, fx, me, managed, names, wrows, game_date, comp, ey, upcoming)
+              or europe_qualifying(mdir, fx, me, managed, names, wrows, game_date, comp, ey, upcoming))
+    if europe is None and ey > cur_year:
+        last = europe_report(mdir, fx, me, managed, names, wrows, game_date, comp, cur_year, upcoming)
+        if last:
+            europe = {"mode": "old", "name": last["name"], "label": last["label"], "text": europe_last_text(last)}
+    if europe and europe.get("scout") and europe["scout"]["first"]:
         opponents["euro"] = europe["scout"]
     # Competitions: each match's kind (league / europe / cup), the next fixture of each kind from the game date, and the cup tile (cup_report)
     kinds = competition_kinds(fx, mine, comp)
@@ -5151,6 +5369,25 @@ BRIEF_LABELS = {"money": "wage room", "contracts": "best XI", "signings": "signi
                 "staff": "vacancies", "league": "league", "europe": "Europe", "cup": "cup", "next": "opponent"}  # the link's text
 
 
+def europe_qualifier_line(eu):
+    """The brief's Europe line for a qualifying tie: '<competition> qualifier v <club> (21 / 28 Jul): 58% to go through; ...' and the two clubs' best-11 CA."""
+    t = eu["tie"]
+    ds = [l["date"] for l in t["legs"]]
+    first, rest = _brief_date(ds[0]).split(), [_brief_date(d).split() for d in ds[1:]]
+    if rest and all(r[1] == first[1] for r in rest):
+        when = " / ".join([first[0]] + [r[0] for r in rest]) + " " + first[1]
+    else:
+        when = " / ".join(_brief_date(d) for d in ds)
+    out = f"{eu['name']} qualifier v {t['opp']} ({when})"
+    done = [l for l in t["legs"] if l["played"]]
+    if done:
+        out += f", first leg {done[0]['gf']}–{done[0]['ga']}" if len(done) == 1 else ""
+    out += f": {t['through']:.0f}% to go through" if t.get("through") is not None else ": level on aggregate"
+    if eu.get("xi") is not None and eu.get("xiMine") is not None:
+        out += f"; best 11 CA {eu['xi']:g}{'~' if eu.get('oppEst') else ''} v your {eu['xiMine']:g}"
+    return out
+
+
 def _brief_date(iso, year=False):
     """'2031-06-30' -> '30 Jun' (with the year: '30 Jun 2031')."""
     try:
@@ -5186,11 +5423,15 @@ def competition_lines(tactics, priority=None):
             text += f", projected {ordinal(mc['pmed'])} on {mc['mean']:.0f} points"
         lines.append(("league", lg["date"], text))
     eu = tactics.get("europe")
+    if eu and eu.get("mode") == "old":  # last season's finished run: no decision in it
+        eu = None
     eun = comps.get("europe")
     if eu or eun:
         nd, ko, text = (eu or {}).get("need"), (eu or {}).get("ko"), None
         f_ = lambda v: "–" if v is None else f"{v:.0f}"
-        if nd:
+        if eu and eu.get("mode") == "qualifying":
+            text, ko = europe_qualifier_line(eu), {"kind": "tie"}
+        elif nd:
             k = "top24" if nd["now"]["top24"] < 99.5 else "top8"
             text = (f"Win vs {nd['opp']} ({'home' if nd['home'] else 'away'}, {_brief_date(nd['date'])}): {eu['name']} {'top-24' if k == 'top24' else 'top-8'} chance "
                     f"{f_(nd['now'][k])}% → {f_(nd[k]['W'])}% (draw {f_(nd[k]['D'])}%, loss {f_(nd[k]['L'])}%)")
