@@ -110,6 +110,8 @@
     "tactics:Out": "Chance of finishing 25th or lower: out of the competition", "tactics:CA@Playoff": "Strength rating: mean current ability (CA) of the club's best 11 first-team players; ~ = estimated from the club's reputation",
     "tactics:CA@Top 8": "Strength rating: mean current ability (CA) of the club's best 11 first-team players; ~ = estimated from the club's reputation",
     "tactics:CA@xGD": "Strength rating: mean current ability (CA) of the club's best 11 first-team players; ~ = estimated from the club's reputation",
+    "tactics:Leg": "Date of the qualifying leg still to play", "tactics:Your xG": "Expected goals for the managed club in that leg (CA-based model, see the method line)",
+    "tactics:Their xG": "Expected goals for the opponent in that leg",
     "tactics:xGD": "xG difference per match (expected goals for minus against) in the matches with stats",
     "tactics:Chance": "Chance the next match ends this way, from the simulation", "tactics:If you": "Result of the next league-phase match",
     "tactics:Top attackers by CA": "The club's three highest-CA players who are natural (18+) at a forward position", "tactics:Age@Top attackers by CA": "Age", "tactics:CA@Top attackers by CA": "Current ability", "tactics:PA@Top attackers by CA": "Potential ability",

@@ -249,9 +249,35 @@ function euroRows(E, all) {
 function euroHead(E) {
   return `<thead><tr><th>#</th><th class="l">Club</th><th>P</th><th>W</th><th>D</th><th>L</th><th>GF</th><th>GA</th><th>GD</th><th>Pts</th><th>xGD</th><th>CA</th>${E.sims > 0 ? "<th>Proj pts</th><th>Top 8</th><th>Playoff</th><th>Out</th>" : ""}</tr></thead>`;
 }
+function euroOldTile(E) {  // a finished European run of the season before: one line, not the tile
+  return `<div class="tile" id="europe"><div class="sub"><b>Europe last season</b> · ${esc(E.name)} ${esc(E.label)}: ${esc(T.managed)} ${esc(E.text)}.</div></div>`;
+}
+function euroQualTile(E) {  // a qualifying tie (score.py europe_qualifying): the opponent, both legs, strength, the chance to go through, what comes next
+  const K = E.tie, p1 = x => x == null ? "–" : (x < 0.5 && x > 0 ? "<1" : Math.round(x)) + "%";
+  const legs = K.legs.map((l, i) => `${K.legs.length > 1 ? (i ? "second" : "first") + " leg " : ""}${l.home ? "home" : "away"}, ${esc(l.date)}${l.played ? ` (${l.gf}–${l.ga})` : ""}`).join("; ");
+  const est = (v, e) => v == null ? "–" : (e ? "~" : "") + v;
+  const row = (a, x, y) => `<tr><td class="l">${a}</td><td>${x ?? "–"}</td><td>${y ?? "–"}</td></tr>`;
+  const left = E.xg.filter(g => !g.played);
+  const xrows = left.map(g => `<tr><td class="l">${esc(g.date)}</td><td>${g.home ? "home" : "away"}</td><td>${g.mine.toFixed(2)}</td><td>${g.theirs.toFixed(2)}</td></tr>`).join("");
+  const N = E.next;
+  const next = N ? `<div style="margin-top:8px"><b>What comes next</b><ul class="notes">${N.lines.map(l => `<li>${esc(l)}</li>`).join("")}</ul></div>`
+    : `<div style="margin-top:8px"><b>What comes next</b> · unknown: last season's data has no ties in these stages.</div>`;
+  const past = (K.past || []).map(t => `${t.gf > t.ga ? "Beat" : t.gf < t.ga ? "Lost to" : "Level with"} ${esc(t.opp)} ${t.gf}–${t.ga} on aggregate. `).join("");
+  return `<div class="tile" id="europe"><div class="ttitle">Europe · ${esc(E.name)} ${esc(E.label)} · qualifying</div>
+    <div class="sub">No league phase yet: the save holds the qualifying ties only. The save has no round names; the competition's later rounds come from last season's data (below).</div>
+    <div style="margin:6px 0">${past}<b>${esc(T.managed)} v ${esc(K.opp)}</b>: ${legs}. ${K.through == null ? "Level on aggregate." : `Chance to go through: <b>${p1(K.through)}</b> (aggregate over the legs, a draw goes 50/50).`}</div>
+    <div class="grid" style="margin-top:6px"><div><table><thead><tr><th class="l"></th><th>${esc(K.opp)}</th><th>${esc(T.managed)}</th></tr></thead><tbody>
+      ${row("Best 11, average CA", est(E.xi, E.oppEst), est(E.xiMine, E.mineEst))}${row("Depth: players 12–18, average CA", E.depth, E.depthMine)}</tbody></table></div>
+      <div>${xrows ? `<table><thead><tr><th class="l">Leg</th><th>Venue</th><th>Your xG</th><th>Their xG</th></tr></thead><tbody>${xrows}</tbody></table>` : ""}</div></div>
+    ${next}
+    <div class="sub" style="margin-top:6px">${esc(E.method)}${E.oppEst ? " A strength marked ~ starts at the field's average (too few of its players are in the save)." : ""}</div></div>
+    ${E.scout && !E.scout.first ? euroScout(E.scout) : ""}`;
+}
 function euroTile() {
   const E = T.europe;
   if (!E) return "";
+  if (E.mode === "old") return euroOldTile(E);
+  if (E.mode === "qualifying") return euroQualTile(E);
   const me = E.table[E.place - 1], cut = `top ${E.direct} straight to the round of 16; ${E.direct + 1}–${E.cut} knockout playoff; ${E.cut + 1}–${E.n} out`;
   const p1 = x => x == null ? "–" : (x < 0.5 && x > 0 ? "<1" : Math.round(x)) + "%";
   let status;
@@ -290,7 +316,7 @@ function euroScout(E) {
   return `<div class="tile"><div class="ttitle">Next opponent · ${esc(T.europe ? T.europe.name : "Europe")}: ${esc(E.name)}</div>
     <div class="sub">${E.home ? "Home" : "Away"}, ${esc(E.date)}. A club from outside your league: strength is from CA, results and xG from this competition only.</div>
     <div class="grid" style="margin-top:6px"><div><table><thead><tr><th class="l"></th><th>${esc(E.name)}</th><th>${esc(T.managed)}</th></tr></thead><tbody>
-      ${row("Best 11, average CA", E.xi, E.xiMine)}${row("Depth: players 12–18, average CA", E.depth, E.depthMine)}</tbody></table>
+      ${row("Best 11, average CA", E.est ? "~" + E.xi : E.xi, E.xiMine)}${row("Depth: players 12–18, average CA", E.depth, E.depthMine)}</tbody></table>
       ${badges ? `<div style="margin-top:6px">Results here: ${badges}</div>` : ""}</div><div>${thr}</div></div>
     <ul class="notes">${E.notes.map(n => `<li>${esc(n)}</li>`).join("")}</ul></div>`;
 }
