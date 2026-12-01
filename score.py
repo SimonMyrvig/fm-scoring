@@ -2042,6 +2042,7 @@ SUMMER_MAX_SIGNINGS = 3  # the plan signs at most this many players
 SUMMER_NOFEE_BONUS = 0.2  # ranking only: a free agent or pre-contract (no fee) gets this many score points on his effective gain
 SUMMER_MAX_COVERS = 2  # at most this many XI covers are sold in the plan, and only with a replacement within SUMMER_COVER_GAP of the starter
 SUMMER_COVER_GAP = 1.5
+SUMMER_POOL = 40  # candidates per slot group (best gain first) the plan looks at
 SUMMER_FALL_AGE = 30 # "sell while value holds": XI players this old or older...
 SUMMER_FALL_DROP = 3  # ...whose median CA 12 months ahead is this far under his CA now
 
@@ -2152,7 +2153,7 @@ def summer_plan(cfg, game, nation, bud, mine, xi, sell, youth, groups, slopes, g
     starters_w = sorted(({"name": s["player"]["name"], "slot": s["slot"], "wage": int(mine[midx[s["player"]["name"]]]["wage"] or 0), "fee": int(mine[midx[s["player"]["name"]]]["value"] or 0)}
                          for s in xi if s["player"] and s["player"]["name"] in midx and not mine[midx[s["player"]["name"]]].get("loan_from")), key=lambda x: (-x["wage"], x["name"]))[:2]
     # who comes: every candidate with the gain the signings page shows, ranked on gain + projected-CA change (+ a bonus for no fee)
-    want = [(label, idx, weakest, slot, c) for label, idx, weakest, cands, slot in groups for c in sorted(cands, key=lambda c: -c["gain"])[:15] if c["gain"] >= BRIEF_MIN_GAIN]
+    want = [(label, idx, weakest, slot, c) for label, idx, weakest, cands, slot in groups for c in sorted(cands, key=lambda c: -c["gain"])[:SUMMER_POOL] if c["gain"] >= BRIEF_MIN_GAIN]
     uids = {str(c["uid"]) for *_, c in want}
     byuid = {r["uid"]: r for r in rows if r["uid"] in uids} if uids else {}
     ranked = []
@@ -2182,7 +2183,9 @@ def summer_plan(cfg, game, nation, bud, mine, xi, sell, youth, groups, slopes, g
         taken.add(c["uid"])
         used_groups.add(label)
         picks.append(card(label, idx, weakest, c, p, dca))
-    for eff, label, idx, weakest, c, p, dca in ranked:  # the best that don't fit, as options: what has to be freed first
+    # the ones that don't fit, as options: the smallest money gap first (wage gap over VFM_YEARS plus fee gap), so the option is one a club can close
+    gap = lambda c: (max(0, c["ask"] - room1) * 52 * VFM_YEARS if room1 is not None else 0) + (max(0, c["fee"] - budget1) if budget1 is not None else 0)
+    for eff, label, idx, weakest, c, p, dca in sorted(ranked, key=lambda x: (gap(x[4]), -x[0], x[4]["name"])):
         if len(wif) >= 2:
             break
         if c["uid"] in taken or label in used_groups:
@@ -2195,6 +2198,7 @@ def summer_plan(cfg, game, nation, bud, mine, xi, sell, youth, groups, slopes, g
             continue
         wif.append(d)
         used_groups.add(label)
+        taken.add(c["uid"])
     # the XI's average before and after: each signing replaces the weakest starter of his group not already replaced
     scores = {i: s["player"]["score"] for i, s in enumerate(xi) if s["player"]}
     avg0 = sum(scores.values()) / len(scores) if scores else None
