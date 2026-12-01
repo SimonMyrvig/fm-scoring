@@ -1143,7 +1143,7 @@ def assign(cost):
 # --- growth projection: where a player's CA is likely to be in 12 and 24 months, fitted on the save's own world files ---
 
 GROWTH_LOCK_STALE = 120  # seconds: an older growth lock file is a stopped build's, removed
-GROWTH_VERSION = 1  # bump when the model's code or layout changes (the cached fit is keyed on it)
+GROWTH_VERSION = 2  # bump when the model's code or layout changes (the cached fit is keyed on it)
 GROWTH_AGES = (15, 35)  # base ages are clamped to this range
 GROWTH_GAP_CUTS = (5, 15, 25, 40)  # PA - CA buckets: <5, 5-14, 15-24, 25-39, 40+
 GROWTH_MIN_CELL = 200  # a cell with fewer pairs borrows from the neighbouring ages (same gap bucket) until it has this many...
@@ -1352,13 +1352,13 @@ def growth_model(save_dir):
     by age (a year each, 15-35) and PA - CA (GROWTH_GAP_CUTS) as p10 / p50 / p90 / mean / n, with additive shifts for professionalism and
     ambition (young players with a gap) and a momentum coefficient (the pace over the last ~6 months). Pairs where PA changed are left out.
     {"cells", "prof", "amb", "momK", "mom" (uid -> pace in the latest file), "pairs", "files", "n", "fallback": True with no usable pair
-    (GROWTH_FALLBACK then)}. Cached per run and on disk (out/<save>/.cache/growth.json, keyed on the world files' names and sizes): the
+    (GROWTH_FALLBACK then)}. Cached per run and on disk (out/<save>/.cache/growth.json, keyed on the world files' file_fp(): name, size, content crc32): the
     build's workers all ask, one fits and the others wait for the file (a lock file; they fit on their own after 3 minutes)."""
     key = str(save_dir)
     if key in _GROWTH:
         return _GROWTH[key]
     files = world_files(save_dir)
-    fkey = [GROWTH_VERSION, [[p.name, p.stat().st_size] for p in files]]
+    fkey = [GROWTH_VERSION, [file_fp(p) for p in files]]
     path = ROOT / "out" / save_dir.name / ".cache" / "growth.json"
 
     def load():
