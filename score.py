@@ -1018,7 +1018,7 @@ def foot_pref(left, right):
         return None, "foot not known"
     if r is None:
         return ("L" if l >= FOOT_EITHER else None), f"left foot {foot_word(l)}; right foot not imported yet"
-    code = "L/R" if l >= FOOT_EITHER and r >= FOOT_EITHER else "L" if l > r else "R" if r > l else "L/R"
+    code = "L/R" if l >= FOOT_EITHER and r >= FOOT_EITHER else "L" if l > r else "R" if r > l else None
     return code, f"left foot {foot_word(l)} ({l}), right foot {foot_word(r)} ({r})"
 
 
@@ -3747,11 +3747,12 @@ EURO_SHRINK_K = 6  # a club's own European xG counts as n matches against K matc
 EURO_SHRINK_K_EST = 2  # the same for a club with no CA rating of its own (too few players in the world file): its results count for more
 EURO_FALLBACK_SLOPE = 0.02  # xG difference per CA point, used only when the fit has too little data or a nonsense sign
 EURO_XI = 11
+EURO_MIN_MATCHES = 4  # a league phase has every club playing at least this many matches (a cup round has 1)
 
 
 def euro_league_phase(fx, comp, year):
     """(stage id, fixtures) of the league phase of competition `comp` in season `year`: the stage with the most fixtures, if 24+ clubs play in
-    it and all play the same number of matches. None otherwise."""
+    it, all play the same number of matches and each plays at least EURO_MIN_MATCHES. None otherwise."""
     stages = {}
     for f in fx:
         if f["competition_id"] == comp and f["season_start_year"] == year:
@@ -3760,7 +3761,8 @@ def euro_league_phase(fx, comp, year):
         return None
     sid, fs = max(stages.items(), key=lambda kv: len(kv[1]))
     n = Counter(u for f in fs for u in (f["home_club_uid"], f["away_club_uid"]))
-    return (sid, fs) if len(n) >= 24 and len(set(n.values())) == 1 else None
+    # a real league phase: every club plays several matches (a domestic cup's first round has 1 each)
+    return (sid, fs) if len(n) >= 24 and len(set(n.values())) == 1 and min(n.values()) >= EURO_MIN_MATCHES else None
 
 
 def _pmf(m, cap=PROJ_CAP):
@@ -3793,6 +3795,8 @@ def europe_report(mdir, fx, me, managed, names, wrows, game_date, league_comp, c
     found = [(c, lp) for c, lp in found if lp and me in {u for f in lp[1] for u in (f["home_club_uid"], f["away_club_uid"])}]
     if not found:
         return None
+    # several candidates: a known European format first, then the biggest league phase (not the lowest id as a string)
+    found.sort(key=lambda cl: (not (cl[0].isdigit() and int(cl[0]) in EURO_FORMATS), -len(cl[1][1])))
     comp, (lp_stage, lp) = found[0]
     cid = int(comp) if comp.isdigit() else comp
     rule = EURO_FORMATS.get(cid, EURO_FORMAT)
@@ -4006,7 +4010,7 @@ def europe_report(mdir, fx, me, managed, names, wrows, game_date, league_comp, c
         else:
             ko = {"kind": "out", "text": f"{ordinal(place)}: out of the competition."}
     scout = None
-    nf = next((f for f in upcoming if f["competition_id"] == comp), None)
+    nf = next((f for f in upcoming if f["competition_id"] == comp and f["season_start_year"] == str(cur_year)), None)
     if nf is not None:
         home = nf["home_club_uid"] == me
         scout = euro_scout(nf["away_club_uid" if home else "home_club_uid"], me, managed, names, wrows, fx, comp, cur_year, mxg, lam,
@@ -4342,7 +4346,14 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
     # Europe: the league-phase table and its simulation, the knockout tie, the next European opponent (europe_report); the opponent tile shows him
     # when the very next match is European
     upcoming = sorted((f for f in mine if not played(f) and f["date"][:10] >= game_date), key=lambda f: (f["date"], f["home_club_uid"]))
-    europe = europe_report(mdir, fx, me, managed, names, wrows, game_date, comp, cur_year, upcoming)
+    # the game date's season (July start) when the European competition has fixtures in it (July qualifiers come before any league match), else
+    # the latest played league season
+    gy = int(game_date[:4]) if int(game_date[5:7]) >= 7 else int(game_date[:4]) - 1
+    europe = None
+    for ey in ([gy, cur_year] if gy > cur_year else [cur_year]):
+        europe = europe_report(mdir, fx, me, managed, names, wrows, game_date, comp, ey, upcoming)
+        if europe:
+            break
     if europe and europe["scout"] and europe["scout"]["first"]:
         opponents["euro"] = europe["scout"]
     # Season projection: the rest of this season's league fixtures, simulated (see season_projection). None once the season is over
@@ -4957,7 +4968,7 @@ def decision_brief(currency, game, xi, fin, youth, trends, vac, tactics):
         if nd:
             k = "top24" if nd["now"]["top24"] < 99.5 else "top8"
             lab = "top-24" if k == "top24" else "top-8"
-            f_ = lambda v: "0" if v is None else f"{v:.0f}"
+            f_ = lambda v: "–" if v is None else f"{v:.0f}"
             lines.append(f"Win vs {nd['opp']} ({'home' if nd['home'] else 'away'}, {_brief_date(nd['date'])}): {eu['name']} {lab} chance {f_(nd['now'][k])}% → {f_(nd[k]['W'])}%"
                          f" (draw {f_(nd[k]['D'])}%, loss {f_(nd[k]['L'])}%)")
         elif ko and ko["kind"] == "tie":
@@ -6206,7 +6217,7 @@ def club_divisions(tmp, clubs):
         if db in codes["divisions"]:
             div.update({u: codes["divisions"][db] for u in uids})
         else:
-            cand[db] = {"uids": set(uids), "per": {}}
+            cand[db] = {"uids": set(uids), "per": {}, "table": True}
     # a coded league with no qualifying table (its season is over: FM drops or resets the table in the off-season) is read from its
     # fixtures: the club set of its latest season in the data (the next season's once FM has made them: promotion and relegation
     # are then applied). Only coded leagues, so a cup or a reserve competition is never read as a division.
@@ -6225,6 +6236,11 @@ def club_divisions(tmp, clubs):
         if db is not None and db not in codes["divisions"] and years:
             per = {str(u): n for u, n in years[max(years, key=int)]["per"].items()}
             cand[db] = {"uids": set(per), "per": per}
+    # a table is authoritative: a fixtures-shaped candidate whose clubs all sit in another competition's table (an 8-club championship group
+    # beside the 20-club league) would otherwise win the clubs they share, as a table candidate has no match counts
+    tabled_sets = [c["uids"] for c in cand.values() if c.get("table")]
+    for db in [db for db, c in cand.items() if not c.get("table") and any(c["uids"] < t for t in tabled_sets)]:
+        del cand[db]
     skip = {str(i) for i in codes.get("not_leagues", {}).get("ids", [])}  # league-shaped but not a national tier (Brazil's state championships)
     auto = auto_league_codes({db: c for db, c in cand.items() if db not in skip}, clubs, nations, codes["divisions"], div)
     for db, (code, uids) in auto.items():
