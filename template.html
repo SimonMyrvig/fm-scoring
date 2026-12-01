@@ -514,7 +514,7 @@ const footAdj = (left, right, need, slot) => {
 // Gain (players page, with a best XI; score.py xi_bars): per slot group of the XI (same position, FM positions and roles as the signings page's
 // groups), his plain position score there x familiarity (the group's FM positions) + the foot rule, minus the weakest starter's (plain score + the
 // foot rule at his slot); the best over groups. The signings page also adds the slot's role weights, which this page doesn't have, so its gain
-// differs by that. Sets o.gainTip (which slot, any foot deduction). null: no XI, or no group he can play.
+// differs by that. A group with several slots (WCB (L) / WCB (R)) judges him at the slot that suits his feet best. Sets o.gainTip (which slot, any foot deduction). null: no XI, or no group he can play.
 const gainOf = (r, o) => {
   const bars = WORLD.bars;
   if (!bars) return null;
@@ -523,7 +523,8 @@ const gainOf = (r, o) => {
     if ((b.pos === "GK") !== r.keeper || o[b.pos] == null) continue;
     const f = r.keeper || !b.own.length ? 1 : famFactor(zoneBand(b.own, b.neigh, r.pos));
     if (f == null) continue;
-    const [d, note] = footAdj(r.foot, r.rfoot, b.need, b.slot);
+    let d = -Infinity, note = null;  // the group's slot that suits his feet best (score.py foot_best: least negative, the first on a tie)
+    b.needs.forEach((need, i) => { const a = footAdj(r.foot, r.rfoot, need, b.slots[i]); if (a[0] > d) { d = a[0]; note = a[1]; } });
     const x = o[b.pos] * f + d - b.bar;
     if (g == null || x > g) { g = x; o.gainTip = `at ${b.label} (${b.pos}): his score ${(o[b.pos] * f + d).toFixed(1)}${note ? ` (foot ${note})` : ""} against your weakest starter's ${b.bar.toFixed(1)}`; }
   }
