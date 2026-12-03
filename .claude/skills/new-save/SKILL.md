@@ -25,7 +25,7 @@ words, one step at a time, no jargon, and do the typing for them. `README.md` is
    Check the screenshots folder exists.
    - **Their tactic** (needed with a save file: the plan and signings pages, the decision brief and the youth pathway are empty
      without it): ask for the formation and each position's role in and out of possession, as FM's tactics screen shows them
-     (a screenshot of it is easiest). Write `xi_name` and the `xi` list in save.toml as AGENTS.md "XI and signings" describes
+     (a screenshot of it is easiest). The XI is read from the save's stored tactics after the first `import` (AGENTS.md "The XI comes from the tactic"), so `tactic = "<name>"` in save.toml is enough once there is an import (add `tactic_roles` for roles the save has no label for); before an import, or for a screenshot-only save, write `xi_name` and the `xi` list in save.toml as AGENTS.md "XI and signings" describes
      (per slot: `slot` label, `score` = the weights position, `fm` = FM positions, `roles` = names from the weights file's
      `[roles]`; check each role name exists there and say which don't).
 3. **FM views:** offer to install the views and filters. Ask them to quit FM first. Find FM's data folder: Mac

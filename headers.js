@@ -68,6 +68,7 @@
     "Mins": "Minutes played this season", "Rating": "Average match rating this season",
     "Risers": "Players whose ability rose most", "Fallers": "Players whose ability fell most",
     "%win": WIN, "GKpts": "League points a season a keeper like this adds against a level-12 keeper",
+    "Gain 2y": "Gain plus the score value of two years of growth: Gain + k x (median CA in 24 months - CA now); young players with room to grow rank above older ones at the same ability",
     "vs Age": "Best score against the benchmark for his age; 100% = on track",
     "Season": "Season", "Date": "Game date", "Position": "Score at each position, 1–20",
     "Attribute": "FM attribute", "Wt": "Attribute's weight in the position score",

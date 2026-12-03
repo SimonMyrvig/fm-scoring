@@ -208,6 +208,31 @@ def task_tactics(s, out):
     (m / "tactics.json").write_text(json.dumps(tactics, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
+LINEUP_DATES = 10  # the last match dates (before the game date) the lineups file keeps
+
+
+def task_lineups(s, out):
+    """match/lineups.csv: the managed club's players' recent matches, so score.py can tell which stored tactic the first team plays
+    (`active_tactic`): date, player_uid, position_raw (the record's position mask: bit n = TacticPosition value n), minutes, started (no
+    substitute entry), competition_id. Rows of the last LINEUP_DATES match dates before the game date, matches against a first team only
+    (opponent_team_slot 0 or unknown: a reserve match would put a second XI on the same date; the record has no team of its own).
+    The players table is decoded already by the other units of this process."""
+    gd = s.info.game_date
+    mine = set()
+    clubs = {m.club_uid for m in s.managed_clubs()}
+    if clubs:
+        mine = {p.uid for p in s.players() if p.club_uid in clubs}
+    rows = []
+    for r in s.player_match_stats():
+        if r.player_uid in mine and r.has_stats and r.minutes and r.date < gd and r.opponent_team_slot in (0, None) and r.position is not None:
+            rows.append((r.date.isoformat(), r.player_uid, r.position.raw, r.minutes, "true" if r.entered_at_minute is None else "false", r.competition_id))
+    keep = set(sorted({x[0] for x in rows})[-LINEUP_DATES:])
+    with open(out / "match" / "lineups.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f, lineterminator="\n")
+        w.writerow(["date", "player_uid", "position_raw", "minutes", "started", "competition_id"])
+        w.writerows(sorted(x for x in rows if x[0] in keep))
+
+
 def task_history(s, out, cur):
     """League rows of this season and last (the 'overall' kind doesn't exist here); score.py cuts it to the right players."""
     s.player_season_history().filter(lambda h: h.kind == "league" and h.season_year is not None and h.season_year >= cur - 1) \
@@ -239,13 +264,14 @@ UNITS = {
     "finance": lambda s, out, ctx: task_finance(s, out),
     "tmstats": lambda s, out, ctx: task_tmstats(s, out),
     "tactics": lambda s, out, ctx: task_tactics(s, out),
+    "lineups": lambda s, out, ctx: task_lineups(s, out),
     "history": lambda s, out, ctx: task_history(s, out, ctx["cur"]),
 }
 # Which units go in which worker process ("|" between processes, "," within one). Measured on a 6-core PC: nearly every table (players,
 # season stats, staff, tactics) needs the same ~35 s decode of the player records, which each process does for itself, and the
 # league tables / fixtures (stadiums too), team match stats and finances do not. So: the longest chain (players) alone, the other
 # two that need the player records in one process each, and everything that doesn't in the last.
-DEFAULT_GROUPS = "players|managed,stats,tactics|staff,cands|leagues,finance,tmstats|history"
+DEFAULT_GROUPS = "players|managed,stats,tactics,lineups|staff,cands|leagues,finance,tmstats|history"
 
 
 def main(save, out, *flags):
@@ -282,7 +308,7 @@ def main(save, out, *flags):
     cand_since = next((f.split("=", 1)[1] for f in flags if f.startswith("--candidates-since=")), "")
     cand_every = int(next((f.split("=", 1)[1] for f in flags if f.startswith("--candidates-every=")), 30))
     skip_cands = bool(cand_since) and (game_date - date.fromisoformat(cand_since)).days < cand_every
-    wanted = {"managed", "players", "stats", "staff", "leagues"} | ({"cands"} if not skip_cands else set()) | ({"finance"} if finance else set())         | ({"tmstats", "tactics"} | (set() if reused else {"history"}) if match else set())
+    wanted = {"managed", "players", "stats", "staff", "leagues"} | ({"cands"} if not skip_cands else set()) | ({"finance"} if finance else set())         | ({"tmstats", "tactics", "lineups"} | (set() if reused else {"history"}) if match else set())
     groups = [[u for u in g.split(",") if u in wanted] for g in os.environ.get("FM_GROUPS", DEFAULT_GROUPS).split("|")]
     groups = [g for g in groups if g]
     assert sorted(u for g in groups for u in g) == sorted(wanted), (groups, wanted)

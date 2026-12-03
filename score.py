@@ -124,9 +124,17 @@ def weighted(attrs, groups):
             for key, ks, get, ws, total in _weighted_plan(groups) if keys >= ks}
 
 
-def role_weights(w, pos, roles):
-    """A position's weights plus XI_ROLE_TOTAL for the slot, split between `roles` (the first, in possession, takes XI_IN_POSSESSION of it; a single role takes all) and then evenly over each role's key attributes (the weights file's [roles])."""
-    out = dict(w["gk"] if pos == "GK" else w["outfield"][pos])
+def role_weights(w, pos, roles, pos2=None):
+    """A position's weights plus XI_ROLE_TOTAL for the slot, split between `roles` (the first, in possession, takes XI_IN_POSSESSION of it; a single role takes all) and then evenly over each role's key attributes (the weights file's [roles]).
+    `pos2` (a hybrid slot: a different position out of possession): the base is the two positions' weights, each scaled to its own total, mixed XI_IN_POSSESSION (in
+    possession) to the rest (out of possession), and rescaled to the mean of the two totals."""
+    base = lambda p: w["gk"] if p == "GK" else w["outfield"][p]
+    out = dict(base(pos))
+    if pos2 and pos2 != pos:
+        a, b = base(pos), base(pos2)
+        ta, tb = sum(a.values()), sum(b.values())
+        scale = (ta + tb) / 2
+        out = {k: (XI_IN_POSSESSION * a.get(k, 0) / ta + (1 - XI_IN_POSSESSION) * b.get(k, 0) / tb) * scale for k in dict.fromkeys([*a, *b])}
     shares = [1.0] if len(roles) == 1 else [XI_IN_POSSESSION] + [(1 - XI_IN_POSSESSION) / (len(roles) - 1)] * (len(roles) - 1)
     for role, share in zip(roles, shares):
         keys = w.get("roles", {})[role]
@@ -372,6 +380,38 @@ def fam_factor(band):
     return 1.0 if band is None else FAMILIARITY.get(band)
 
 
+def slot_band(pos, slot):
+    """A player's familiarity band (ratings string `pos`) with an XI slot: zone_band over the slot's FM positions (in possession for a hybrid slot, which
+    is what the score's factor follows); a hybrid slot's out-of-possession zone (`zone2`) only has to be unconvincing or better (XI_HYBRID_OTHER_BAND):
+    below that the band is 0 (can't play it). None: no FM positions on the slot, or no ratings."""
+    if not slot["fmi"]:
+        return None
+    b = zone_band(pos, *slot["zone"])
+    if b is not None and slot.get("zone2"):
+        b2 = zone_band(pos, *slot["zone2"])
+        if b2 is not None and b2 < XI_HYBRID_OTHER_BAND:
+            return 0
+    return b
+
+
+def slot_oop_band(pos, slot):
+    """The out-of-possession band of a hybrid slot (None: not hybrid, or no ratings)."""
+    return zone_band(pos, *slot["zone2"]) if slot.get("zone2") and slot["fmi"] else None
+
+
+def slot_starter_ok(pos, slot):
+    """Whether a player (ratings string `pos`) may start at an XI slot without the XI_TRAIN_PENALTY: band >= XI_STARTER_BAND over the slot's
+    zone; a hybrid slot: XI_HYBRID_IP_BAND (competent) in possession (the phase that matters most) and at least XI_HYBRID_OTHER_BAND out of possession
+    (slot_band gives 0 below it). No FM positions on the slot or no ratings: ok."""
+    b = slot_band(pos, slot)
+    return b is None or b >= (XI_HYBRID_IP_BAND if slot.get("zone2") else XI_STARTER_BAND)
+
+
+def slot_key(sl):
+    """What makes XI slots like each other (one slot group): score position, FM positions and, for a hybrid slot, the out-of-possession pair."""
+    return (sl["score"], tuple(sl.get("fm", [])), sl.get("score2"), tuple(sl.get("fm2", [])))
+
+
 def can_play(key, pos):
     """True unless FM rates him awkward or worse in every zone of weights position `key`; True with no ratings or no mapping."""
     return fam_factor(pos_band(key, pos)) is not None
@@ -567,6 +607,7 @@ REGION_OF = {code: region for region, codes in REGIONS.items() for code in codes
 EU_EEA = ("AUT BEL BUL CRO CYP CZE DEN EST FIN FRA GER GRE HUN IRL ITA LVA LTU LUX MLT NED POL POR ROU SVK SVN ESP SWE ISL LIE NOR").split()
 NON_EU_NOTES = {"SUI": "Swiss: not EU / EEA, but EU free-movement terms by treaty", **{c: "UK nationality: not EU since Brexit" for c in ("ENG", "SCO", "WAL", "NIR")}}
 
+WORLD_MORE_CHUNK = 10000  # rows per out/<save>/world/<n>.js: the players page's "whole database" toggle (key z) loads them
 WORLD_SHARDS = 128  # the history overlay loads one of these files (players whose uid % 128 = n) when it opens
 
 
@@ -801,26 +842,55 @@ def xi_bars(mine, xi, w, attrs, cfg):
     cfg_slots = [{**s, "fneed": slot_foot(s)} for s in cfg.get("xi", [])]
     groups = {}
     for slot, cs in zip(tile["slots"], cfg_slots):
-        g = groups.setdefault((cs["score"], tuple(cs.get("fm", [])), tuple(cs.get("roles", []))), {"first": cs, "bar": None, "labels": [], "needs": []})
+        g = groups.setdefault((*slot_key(cs), tuple(cs.get("roles", []))), {"first": cs, "bar": None, "labels": [], "needs": []})
         g["labels"].append(cs["slot"])
         g["needs"].append(cs["fneed"])
         r = by_name.get(slot["player"]["name"]) if slot.get("player") else None
         if r is None:
             continue
-        sc = weighted({k: INTS[r[k]] for k in attrs if r[k]}, gk_groups if cs["score"] == "GK" else w["outfield"]).get(cs["score"])
+        ws = weighted({k: INTS[r[k]] for k in attrs if r[k]}, gk_groups if cs["score"] == "GK" else w["outfield"])
+        sc = ws.get(cs["score"])
+        if sc is not None and cs.get("score2"):  # a hybrid slot: the plain score is the mean of its two positions'
+            sc = None if ws.get(cs["score2"]) is None else XI_IN_POSSESSION * sc + (1 - XI_IN_POSSESSION) * ws[cs["score2"]]
         if sc is None:
             continue
         sc += foot_adj(r, cs)[0]
         if g["bar"] is None or sc < g["bar"]:
             g["bar"] = sc
     out = []
-    for (pos, fm, _), g in groups.items():
+    for (pos, fm, pos2, fm2, _), g in groups.items():
         if g["bar"] is None:
             continue
         own, neigh = zone(fm)
-        out.append({"pos": pos, "slot": g["first"]["slot"], "label": " · ".join(g["labels"]), "own": list(own), "neigh": list(neigh),
-                    "needs": [list(n) if n else None for n in g["needs"]], "slots": g["labels"], "bar": round(g["bar"], 3)})
+        o = {"pos": pos, "slot": g["first"]["slot"], "label": " · ".join(g["labels"]), "own": list(own), "neigh": list(neigh),
+             "needs": [list(n) if n else None for n in g["needs"]], "slots": g["labels"], "bar": round(g["bar"], 3)}
+        if pos2:  # hybrid group: his plain score = XI_IN_POSSESSION of the first position's + the rest of the second's, his band the in-possession zone's, the out-of-possession one unconvincing or better (template.html gainOf)
+            own2, neigh2 = zone(fm2)
+            o.update({"pos2": pos2, "own2": list(own2), "neigh2": list(neigh2)})
+        out.append(o)
     return out or None
+
+
+def bar_slopes(rows, bars, w, attrs):
+    """k per Gain bar (xi_bars order): the score a CA point carries at the bar's position, the least-squares slope of the plain position score on CA
+    over the same deterministic sample of world players as youth_slopes (YOUTH_K_CA, YOUTH_K_AGES, about YOUTH_K_SAMPLE rows; keepers for a GK bar,
+    outfield players otherwise). YOUTH_K_FALLBACK under 30 usable rows or no CA spread. Feeds the players page's Gain 2y."""
+    pool = [r for r in rows if r.get("ca") and r.get("age") and YOUTH_K_CA[0] <= int(r["ca"]) <= YOUTH_K_CA[1] and YOUTH_K_AGES[0] <= int(r["age"]) <= YOUTH_K_AGES[1]]
+    pool = pool[::max(1, len(pool) // YOUTH_K_SAMPLE)]
+    scored = [(bool(r["keeper"]), int(r["ca"]), weighted({k: INTS[r[k]] for k in attrs if r[k]}, {"GK": w["gk"]} if r["keeper"] else w["outfield"])) for r in pool]
+    out = []
+    for b in bars:
+        p2 = b.get("pos2")  # a hybrid bar: XI_IN_POSSESSION of the in-possession position's score + the rest of the other's (as xi_bars / gainOf)
+        pts = [(ca, sc[b["pos"]] if not p2 else XI_IN_POSSESSION * sc[b["pos"]] + (1 - XI_IN_POSSESSION) * sc[p2])
+               for keeper, ca, sc in scored if keeper == (b["pos"] == "GK") and b["pos"] in sc and (not p2 or p2 in sc)]
+        k = YOUTH_K_FALLBACK
+        if len(pts) >= 30:
+            mx, my = sum(x for x, _ in pts) / len(pts), sum(y for _, y in pts) / len(pts)
+            sxx = sum((x - mx) ** 2 for x, _ in pts)
+            if sxx:
+                k = round(sum((x - mx) * (y - my) for x, y in pts) / sxx, 3)
+        out.append(k)
+    return out
 
 
 def grow_pers(r):
@@ -864,6 +934,8 @@ def world_page(save_dir, w, managed, xi=None, cfg=None):
     pers = lambda r: None if (p := persuadable(r, my_rep, home, parents)) is None else round(p * 100)
     bar = squad_bar(mine, xi)
     bars = xi_bars(mine, xi, w, attrs, cfg or {})
+    if bars:  # k: the score a CA point carries in each bar's group (Gain 2y = Gain + k x the CA he gains in 2 years)
+        bars = [{**b, "k": k} for b, k in zip(bars, bar_slopes(rows, bars, w, attrs))]
     covered = my_div[:3] in ("ENG", "SCO", "")  # the persuadable model was fitted on English and Scottish clubs
 
     def keep(r):  # could he be a target? (no bar or no CA: yes)
@@ -876,18 +948,27 @@ def world_page(save_dir, w, managed, xi=None, cfg=None):
             return True
         return bool(r["age"]) and int(r["age"]) <= YOUNG_AGE and bool(r.get("pa")) and int(r["pa"]) >= bar - WORLD_PA_MARGIN
 
-    out = [[int(r["uid"]), r["name"], clubs.setdefault(r["club"], len(clubs)), divs.setdefault(r["div"], len(divs)), r["nat"],
-            int(r["age"]) if r["age"] else None, int(r["foot"]) if r["foot"] else None, int(r["wage"]) if r["wage"] else None,
-            int(r["value"]) if r["value"] else None, int(r["rep"]) if r["rep"] else 0, 1 if r["keeper"] else 0,
-            int(r["minutes"]) if r["minutes"] else None, float(r["rating"]) if r["rating"] else None, s, pers(r),
-            r.get("positions") or None, (r.get("loan_from") or 1) if r.get("loan") else None,  # on loan: from this club (1: not known)
-           days_left(r, game), int(r["ca"]) if r.get("ca") else None, int(r["pa"]) if r.get("pa") else None,
-            int(parent_view(r)["club_rep"]) if parent_view(r).get("club_rep") else None,  # contract: days from the game date; then the player's club's reputation (his parent club's on loan)
-            *grow_pers(r),  # professionalism, ambition (only where the growth model uses them)
-            int(r["right_foot"]) if r.get("right_foot") else None]  # last: the right foot (1-20; `foot` above is the left)
-           for r, s in zip(rows, strings) if r["club"] != managed and r.get("loan_from") != managed and keep(r)]  # your own players, and those you've loaned out: the squad page
+    out, more, moved = [], [], 0  # the page's rows (possible targets) and the rest of the database (world/<n>.js chunks, loaded by the "whole database" toggle)
+    for r, s in zip(rows, strings):
+        if r["club"] == managed or r.get("loan_from") == managed:  # your own players, and those you've loaned out: the squad page
+            continue
+        if r.get("future_club") and (r.get("future_date") or "") > game:  # an agreed move that has not started (sold, or signed by someone, incl. you): not a target
+            moved += 1
+            continue
+        pv = parent_view(r)
+        (out if keep(r) else more).append(
+            [int(r["uid"]), r["name"], clubs.setdefault(r["club"], len(clubs)), divs.setdefault(r["div"], len(divs)), r["nat"],
+             int(r["age"]) if r["age"] else None, int(r["foot"]) if r["foot"] else None, int(r["wage"]) if r["wage"] else None,
+             int(r["value"]) if r["value"] else None, int(r["rep"]) if r["rep"] else 0, 1 if r["keeper"] else 0,
+             int(r["minutes"]) if r["minutes"] else None, float(r["rating"]) if r["rating"] else None, s, pers(r),
+             r.get("positions") or None, (r.get("loan_from") or 1) if r.get("loan") else None,  # on loan: from this club (1: not known)
+             days_left(r, game), int(r["ca"]) if r.get("ca") else None, int(r["pa"]) if r.get("pa") else None,
+             int(pv["club_rep"]) if pv.get("club_rep") else None,  # contract: days from the game date; then the player's club's reputation (his parent club's on loan)
+             *grow_pers(r),  # professionalism, ambition (only where the growth model uses them)
+             int(r["right_foot"]) if r.get("right_foot") else None])  # last: the right foot (1-20; `foot` above is the left)
     data = {"world": True, "total": len(rows), "bar": bar,"date": files[-1].name[:10], "attrs": attrs, "clubs": list(clubs), "divs": list(divs), "rows": out,
-            "cap": PERSUADE_CAP * my_rep if my_rep else None, "bars": bars, "footRule": {"fine": FOOT_DEF_FINE, "okAt": FOOT_DEF_OK_AT, "ok": FOOT_DEF_OK, "weak": FOOT_DEF_WEAK, "wide": FOOT_WIDE, "wideAt": FOOT_WIDE_AT},
+            "moved": moved, "moreRows": len(more), "moreChunks": -(-len(more) // WORLD_MORE_CHUNK), "more": more,  # `more` goes to world/<n>.js in write_pages (write_world_more), never into the page
+            "cap": PERSUADE_CAP * my_rep if my_rep else None, "ipShare": XI_IN_POSSESSION, "bars": bars, "footRule": {"fine": FOOT_DEF_FINE, "okAt": FOOT_DEF_OK_AT, "ok": FOOT_DEF_OK, "weak": FOOT_DEF_WEAK, "wide": FOOT_WIDE, "wideAt": FOOT_WIDE_AT},
             "myRep": my_rep, "myDiv": my_div, "myNat": my_div[:3] or "ENG", "managed": managed,
             "growth": growth_page(growth_model(save_dir)),
             "regionOf": REGION_OF, "regionLabels": REGION_LABELS, "euEea": EU_EEA, "nonEuNotes": NON_EU_NOTES,
@@ -915,7 +996,13 @@ def world_page(save_dir, w, managed, xi=None, cfg=None):
                       "title": "his Score at the XI slot he can play where he beats your weakest starter by most: his position score there, with position familiarity and the foot rule "
                                "(a weak foot for the slot's side costs 0.1 / 0.3), minus that starter's score at it (same rule); position scores only, no slot roles: the signings "
                                "page has those, so its gains differ a little; positive = better than your weakest starter there"})
-    extra[-1 if bars else 0]["default"] = True  # sorted on first: Gain, else Score
+    if bars:
+        extra.append({"key": "g2", "label": "Gain 2y", "num": True, "fmt": "gain2", "default": True,
+                      "title": "Gain plus what his growth is worth: Gain + k x (his median CA in 24 months - CA now), k = the score a CA point carries at the slot group that gave his Gain "
+                               "(fitted on the world file's players, as the plan page's youth pathway does). The growth model's two 12-month steps, capped at PA, no momentum. "
+                               "A 20-year-old with room to grow ranks above a 34-year-old at the same ability. Blank: no best XI; no CA: same as Gain"})
+    else:
+        extra[0]["default"] = True  # sorted on first: Gain 2y (with a best XI), else Score
     extra.append({"key": "maybe", "sortKey": "maybeSort", "label": "Maybe", "num": True, "fmt": "maybe", "more": not covered,
                   "title": (f"chance he'd consider a transfer to {managed} (FM's \"Player's interest\": Persuadable); free = a free agent; – = unknown. A player out on loan is judged by his "
                             "parent club. ") + ("The model was fitted on English and Scottish clubs." if covered
@@ -926,7 +1013,30 @@ def world_page(save_dir, w, managed, xi=None, cfg=None):
 
 def world_count(d):
     """'61,500 of 128,212': the players page's rows kept, of everyone in the world file."""
-    return f"{len(d['rows']):,} of {d['total']:,}"
+    return f"{len(d['rows']):,} of {d['total']:,}" + (f", +{d['moreRows']:,} extra rows in {d['moreChunks']} chunks" if d.get("moreRows") else "")
+
+
+def write_world_more(data, out):
+    """The players page's whole-database rows: data['more'] (rows in the page's compact format: every player of the latest world file that
+    world_page left out) into out/<save>/world/<n>.js, WORLD_MORE_CHUNK rows each, as `WORLDMORE(n,[rows])` (a script tag loads them: works from
+    file://). Returns the page's data without the rows. A file that is already right is left alone; chunk files an earlier build left beyond the
+    last one are removed (only <digits>.js in that folder)."""
+    more = data.get("more") or []
+    data = {k: v for k, v in data.items() if k != "more"}
+    folder = out / "world"
+    n = 0
+    if more:
+        folder.mkdir(exist_ok=True)
+        for n, i in enumerate(range(0, len(more), WORLD_MORE_CHUNK), 1):
+            text = f"WORLDMORE({n - 1},{dumps(more[i:i + WORLD_MORE_CHUNK])});".replace("</", "<\\/")
+            f = folder / f"{n - 1}.js"
+            if not f.exists() or f.read_text(encoding="utf-8") != text:
+                f.write_text(text, encoding="utf-8")
+    if folder.is_dir():
+        for f in folder.glob("*.js"):
+            if f.stem.isdigit() and int(f.stem) >= n:
+                f.unlink()
+    return data
 
 
 def leaving(r, game):
@@ -1057,14 +1167,14 @@ def slot_foot(slot):
     The side: its FM positions' (FOOT_SIDE_FM), else "(L)" / "(R)" in its label."""
     if slot.get("score") == "GK":
         return None
-    sides = {FOOT_SIDE_FM[p] for p in slot.get("fm", []) if p in FOOT_SIDE_FM}
+    sides = {FOOT_SIDE_FM[p] for p in [*slot.get("fm", []), *slot.get("fm2", [])] if p in FOOT_SIDE_FM}  # a hybrid slot: both phases' positions
     if not sides:
         m = re.search(r"\((L|R)\)\s*$", slot.get("slot", ""))
         sides = {m.group(1)} if m else set()
     if len(sides) != 1:
         return None
     side = next(iter(sides))
-    if slot["score"] in FOOT_DEF_POS:
+    if slot["score"] in FOOT_DEF_POS or slot.get("score2") in FOOT_DEF_POS:
         return ("def", side)
     role = (slot.get("roles") or [""])[0]
     if role in FOOT_SAME_ROLES:
@@ -1115,6 +1225,8 @@ XI_CANDIDATES = 10  # signings kept per slot group (the pool the page shows from
 XI_SHOW = 5  # ... shown at first: "show 10" on the page opens the rest
 XI_MIN_GAIN = 0.2  # a signing must beat the slot's weakest starter by this much (score points)
 XI_STARTER_BAND = 4  # a starter must be accomplished (FM rating 13+) or natural at his slot; competent / unconvincing players only start when no one accomplished is left (cost + XI_TRAIN_PENALTY), and cover freely
+XI_HYBRID_IP_BAND = 3  # a hybrid slot's starter only needs this band (competent) in possession (the score still carries the ×0.97 factor); ordinary slots need XI_STARTER_BAND
+XI_HYBRID_OTHER_BAND = 2  # a hybrid slot (two phases): the out-of-possession zone only has to be this band (unconvincing) or better; the score's factor and the starter rule follow the in-possession band (`slot_band`, `slot_starter_ok`)
 XI_TRAIN_PENALTY = 10.0  # score points added to the assignment cost of a starter below XI_STARTER_BAND (larger than any score gap, so he starts only as a last resort)
 BUDGET_STEPS = (0, 250_000, 1_000_000, 3_000_000)  # "what money would buy": the best gain per group at each transfer budget (0 = free agents and pre-contracts), config currency
 # Transfer windows by nation (`div_parts(division)[0]`), as (month, day) of opening and of closing, each end included. fmsave does read the game's
@@ -1499,7 +1611,7 @@ def youth_slopes(rows, slots, score):
     pool = pool[::max(1, len(pool) // YOUTH_K_SAMPLE)]
     out = {}
     for sl in slots:
-        g = (sl["score"], tuple(sl.get("fm", [])))
+        g = slot_key(sl)
         if g in out:
             continue
         xs, ys = [], []
@@ -1556,7 +1668,7 @@ def youth_tile(rows, mine, slots, sc, pick, xi, managed, score, trainable=lambda
     slot he fits best (only those he can play; else the one he's rated highest for, flagged), the starter there and the gap, and a verdict
     (youth_verdict: from his projected CA at 12 and 24 months, `gm` the growth model, against the starter's, `game` the latest world file's date)."""
     ca = lambda r: int(r["ca"]) if r.get("ca") else None
-    group = lambda sl: (sl["score"], tuple(sl.get("fm", [])))
+    group = slot_key
     ks = youth_slopes(rows, slots, score) if gm else {}  # score per CA point, per slot group
     weakest = {}  # a slot group's weakest starter's CA
     for i, sl in enumerate(slots):
@@ -1586,6 +1698,8 @@ def youth_tile(rows, mine, slots, sc, pick, xi, managed, score, trainable=lambda
             elif (t := score(r, sl, check=False)) is not None:
                 pos = r.get("positions") or ""
                 rate = max((ord(pos[k]) - 64 for k in sl["fmi"] if k < len(pos)), default=0)
+                if sl.get("fmi2"):  # hybrid slot: the lower of his two phases' best ratings
+                    rate = min(rate, max((ord(pos[k]) - 64 for k in sl["fmi2"] if k < len(pos)), default=0))
                 cand = (0, rate + t / 100, i)  # not playable yet: the slot he's rated highest for
             else:
                 continue
@@ -1640,7 +1754,7 @@ def youth_tile(rows, mine, slots, sc, pick, xi, managed, score, trainable=lambda
     kt = (f". Projected score = score now + CA gain x k, k = the score a CA point carries at the position (fitted on the world file's players: 1 CA ≈ {kv[len(kv) // 2]:.3f} score,"
           f" {kv[0]:.3f} to {kv[-1]:.3f} by slot group)." if kv else "")
     return {"youth": True, "pos": "Youth pathway (academy)", "n": len(out), "rows": out[:YOUTH_LIST], "why": YOUTH_WHY, "already": already, "counts": counts,
-            "k": ks and {f"{a}|{','.join(map(str, b))}": v for (a, b), v in ks.items()}, "sub": base + how + kt}
+            "k": ks and {f"{g[0]}|{','.join(g[1])}" + (f"+{g[2]}|{','.join(g[3])}" if g[2] else ""): v for g, v in ks.items()}, "sub": base + how + kt}
 
 
 def gz_rows(path):
@@ -1739,12 +1853,13 @@ def signing_cost(value, wage, est, pre, free):
     return (0 if pre or free else value) + max(wage or 0, est or 0) * 52 * VFM_YEARS
 
 
-def signing_pool(rows, managed, game, fit, my_rep, budget=None, wages=None):
+def signing_pool(rows, managed, game, fit, my_rep, budget=None, wages=None, uncapped=False):
     """Everyone in the world file who could be signed, filtered once: {keeper?: [(row, value, wage, FM's position ratings, one letter each
     (None: no ratings), pre-contract, wage estimate)]}. Not the club's own nor those it has loaned out; not Not for Sale (no value) unless
     pre-contract; reputation at most PERSUADE_CAP x the club's; value within `budget` (pre-contracts at any value); the larger of his wage
-    and his estimate within `wages`. Shared by the signings (xi_page) and the replacement finder (similar_players)."""
-    key = (id(rows), len(rows), managed, game, my_rep, budget, wages)
+    and his estimate within `wages`. Shared by the signings (xi_page) and the replacement finder (similar_players). `uncapped`: the signings page's
+    "whole database": without the reputation cap and the Not for Sale rule (everyone but the club's own and its loanees)."""
+    key = (id(rows), len(rows), managed, game, my_rep, budget, wages, uncapped)
     if key in _POOLS:
         return _POOLS[key]
     pool = _POOLS[key] = {False: [], True: []}  # memoised: the signings and the replacement finder ask for the same one
@@ -1752,11 +1867,13 @@ def signing_pool(rows, managed, game, fit, my_rep, budget=None, wages=None):
     for r in rows:
         if r["club"] == managed or r.get("loan_from") == managed:  # not your own, nor those you've loaned out
             continue
+        if leaving(r, game):  # an agreed move that has not started (a sale, a pre-contract): he is as good as gone, or already signed if it is to the managed club
+            continue
         left = days_left(r, game)
         pre = bool(r["club"]) and left is not None and 0 <= left <= PRE_CONTRACT_DAYS  # a pre-contract costs no fee: the value doesn't count
-        if r["club"] and not r["value"] and not pre:  # no value: FM's Not for Sale
+        if r["club"] and not r["value"] and not pre and not uncapped:  # no value: FM's Not for Sale
             continue
-        if cap is not None and int(r["rep"] or 0) > cap:  # no one above the cap would come (persuadable())
+        if cap is not None and int(r["rep"] or 0) > cap and not uncapped:  # no one above the cap would come (persuadable())
             continue
         value, wage = int(r["value"] or 0), int(r["wage"] or 0)
         est = wage_estimate(fit, r, my_rep)
@@ -1766,6 +1883,138 @@ def signing_pool(rows, managed, game, fit, my_rep, budget=None, wages=None):
         pos = r.get("positions")
         pool[bool(r["keeper"])].append((r, value, wage, pos if pos and len(pos) >= len(FM_POSITIONS) else None, pre, est))
     return pool
+
+
+# The XI from the tactic the user plays (match/<date>/tactics.json, lineups.csv.gz): `apply_tactic` replaces cfg["xi"] with it.
+TACTIC_MATCHES = 5  # the last this many match dates' lineups decide which stored tactic is in use
+TACTIC_MIN_STARTERS = 9  # a match date with fewer starters found (a cup tie of the reserves, a partial record) is ignored
+# bit n of a position mask (fmsave TacticPosition) -> its label; bits 1, 5 and 6 have no label (the wing-back positions: the 3-4-3's wing-backs sit there in the lineups)
+TACTIC_BITS = {0: "goalkeeper", 2: "defender_right", 3: "defender_left", 4: "defender_centre", 7: "defensive_midfielder", 8: "midfielder_right",
+               9: "midfielder_left", 10: "midfielder_centre", 11: "attacking_midfielder_right", 12: "attacking_midfielder_left",
+               13: "attacking_midfielder_centre", 14: "striker_centre"}
+TACTIC_UNKNOWN_BITS = (1, 5, 6)
+# tactic position -> (weights position, FM position code of FM_POSITIONS); "unknown" has no entry: a slot takes the other phase's position
+TACTIC_POS = {"goalkeeper": ("GK", "gk"), "defender_right": ("FB", "dr"), "defender_left": ("FB", "dl"), "defender_centre": ("CB", "dc"),
+              "defensive_midfielder": ("DM", "dm"), "midfielder_right": ("W", "mr"), "midfielder_left": ("W", "ml"), "midfielder_centre": ("CM", "mc"),
+              "attacking_midfielder_right": ("W", "amr"), "attacking_midfielder_left": ("W", "aml"), "attacking_midfielder_centre": ("AM", "amc"),
+              "striker_centre": ("ST", "stc")}
+
+
+def tactics_first_team(save_dir, managed):
+    """(match dir, the managed club's first-team tactics, oldest first) from the latest match/<date>/ that holds tactics.json: team_slot 0 only (a
+    tactic is stored once per team). (None, []) without one. The club is the only one in the file; with several, found by its short name in the fixtures."""
+    root = save_dir / "match"
+    dirs = sorted(d for d in root.glob("*") if (d / "tactics.json").exists()) if root.is_dir() else []
+    if not dirs:
+        return None, []
+    tacs = json.loads((dirs[-1] / "tactics.json").read_text(encoding="utf-8"))
+    uids = {t.get("club_uid") for t in tacs}
+    if len(uids) > 1 and (dirs[-1] / "fixtures.csv.gz").exists():
+        cols = ["home_club_uid", "away_club_uid", "home_club_short_name", "away_club_short_name"]
+        me = next((f["home_club_uid"] if f["home_club_short_name"] == managed else f["away_club_uid"] for f in read_gz_rows(dirs[-1] / "fixtures.csv.gz", cols)
+                   if managed in (f["home_club_short_name"], f["away_club_short_name"])), None)
+        tacs = [t for t in tacs if t.get("club_uid") == me]
+    return dirs[-1], sorted((t for t in tacs if str(t.get("team_slot", "0")) == "0"), key=lambda t: int(t.get("index") or 0))
+
+
+def tactic_labels(mask):
+    """The tactic position labels set in a position mask ("unknown" for the unlabelled wing-back bits)."""
+    return [TACTIC_BITS[b] if b in TACTIC_BITS else "unknown" for b in range(20) if mask >> b & 1 and (b in TACTIC_BITS or b in TACTIC_UNKNOWN_BITS)]
+
+
+def lineup_matches(save_dir, last=TACTIC_MATCHES):
+    """[(date, Counter of position labels of that day's starters)] for the last `last` match dates in the latest match/<date>/lineups.csv.gz with at
+    least TACTIC_MIN_STARTERS starters; [] without the file."""
+    root = save_dir / "match"
+    dirs = sorted(d for d in root.glob("*") if (d / "lineups.csv.gz").exists()) if root.is_dir() else []
+    if not dirs:
+        return []
+    days = {}
+    for r in read_gz_rows(dirs[-1] / "lineups.csv.gz", ["date", "position_raw", "started"]):
+        if r["started"] == "true" and r["position_raw"].isdigit():
+            days.setdefault(r["date"], []).append(int(r["position_raw"]))
+    return [(d, Counter(l for m in ms for l in tactic_labels(m))) for d, ms in sorted(days.items()) if len(ms) >= TACTIC_MIN_STARTERS][-last:]
+
+
+def tactic_overlap(tac, labels):
+    """How many of a day's starters' position labels (a Counter) the tactic's formation has: the better of its in- and out-of-possession shapes."""
+    return max(sum((labels & Counter(p for s in tac["slots"] for p in s[f"{ph}_positions"])).values()) for ph in ("in", "out"))
+
+
+def active_tactic(save_dir, cfg, managed, matches=None):
+    """(tactic, how) the first team plays, or (None, None) with no stored tactics (a screenshot-only save): save.toml's `tactic = "<name>"` (exact
+    name) when set; else the stored first-team tactic whose formation best fits the starters of the last TACTIC_MATCHES match dates (mean overlap,
+    ties to the newest: the highest index); else the newest stored (the save doesn't say which is selected). `how` says which. `matches`: lineup_matches()'s
+    result, for tests."""
+    mdir, tacs = tactics_first_team(save_dir, managed)
+    if not tacs:
+        return None, None
+    if (sel := cfg.get("tactic")) and sel != "manual":
+        t = next((t for t in tacs if t["name"] == sel), None)
+        if t is None:
+            raise SystemExit(f"save.toml's tactic = {sel!r} is not a stored first-team tactic; the stored ones: {', '.join(repr(t['name']) for t in tacs)}")
+        return t, "save.toml"
+    matches = lineup_matches(save_dir) if matches is None else matches
+    if matches:
+        best = max(tacs, key=lambda t: (sum(tactic_overlap(t, c) for _, c in matches) / len(matches), int(t.get("index") or 0)))
+        return best, f"matches since {matches[0][0]} ({len(matches)})"
+    return tacs[-1], "newest stored, not played yet"
+
+
+def phase_fm(pos, code):
+    """The FM positions a slot phase accepts: the tactic's own `code` first, then the rest of POS_FM[weights position `pos`] on the same side (a right
+    position: the R codes, a left one: the L codes, a central one: all of them), so a natural AMR can fill a right W phase and a WBR a right FB one."""
+    side = FOOT_SIDE_FM.get(code)
+    return [code, *(c for c in POS_FM.get(pos, []) if c != code and (side is None or FOOT_SIDE_FM.get(c) == side))]
+
+
+def tactic_xi(tac, w, overrides=None, warn=print):
+    """The tactic as xi slots (the shape of save.toml's `xi`): per slot `slot` (label), `score` (weights position), `fm` (FM positions), `roles`; a
+    slot whose weights position differs between the phases is hybrid: `score` / `fm` in possession, `score2` / `fm2` out of possession. An unknown
+    position takes the other phase's; both phases the same position: one slot, `fm` the union and the roles [in, out]. A null role takes the other
+    phase's; `overrides` ({"5": ["Half-Back", "Defensive Midfielder"], "4": "Winger"}, save.toml's tactic_roles: slot number -> [in, out] or in only)
+    replaces a slot's roles; roles not in the weights file's [roles] are dropped (one warning line)."""
+    known_roles, dropped, out = w.get("roles", {}), [], []
+    short = lambda labels: [TACTIC_POS[p] for p in labels if p in TACTIC_POS]
+    for s in sorted(tac["slots"], key=lambda s: int(s["slot"])):
+        ip, op = short(s["in_positions"]), short(s["out_positions"])
+        ip, op = ip or op, op or ip
+        if not ip:
+            warn(f"tactic {tac['name']}: slot {s['slot']} has no known position: left out")
+            continue
+        (p1, _), (p2, _) = ip[0], op[0]
+        f1, f2 = list(dict.fromkeys(wc for pc in ip for wc in phase_fm(*pc))), list(dict.fromkeys(wc for pc in op for wc in phase_fm(*pc)))
+        side = next((FOOT_SIDE_FM[c] for _, c in [*ip, *op] if c in FOOT_SIDE_FM), None)
+        ov = (overrides or {}).get(str(s["slot"]))
+        if ov is not None:
+            roles = [ov] if isinstance(ov, str) else list(ov)
+        else:
+            i, o = s.get("in_role"), s.get("out_role")
+            roles = list(dict.fromkeys(r for r in (i or o, o or i) if r))
+        keep = [r for r in dict.fromkeys(roles) if r in known_roles]
+        dropped += [r for r in roles if r not in known_roles and r not in dropped]
+        suffix = f" ({side})" if side else ""
+        if p1 == p2:
+            out.append({"slot": f"{p1}{suffix}", "score": p1, "fm": list(dict.fromkeys(f1 + f2)), "roles": keep})
+        else:
+            out.append({"slot": f"{p2}/{p1}{suffix}", "score": p1, "fm": f1, "score2": p2, "fm2": f2, "roles": keep})
+    if dropped:
+        warn(f"tactic {tac['name']}: roles not in the weights file's [roles], left out: {', '.join(dropped)}")
+    return out
+
+
+def apply_tactic(save_dir, cfg, w, managed):
+    """cfg with `xi` / `xi_name` from the tactic the user plays (active_tactic, tactic_xi), `xi_how` saying where it came from and `tactic_used` its name;
+    save.toml's hand-written `xi` stays as it is when `tactic = "manual"`, when the save has no stored tactics (screenshot-only saves), or when the
+    tactic has no usable slots."""
+    manual = {**cfg, "xi_how": "save.toml xi" if cfg.get("xi") else None, "tactic_used": None}
+    if cfg.get("tactic") == "manual":
+        return manual
+    tac, how = active_tactic(save_dir, cfg, managed)
+    slots = tactic_xi(tac, w, cfg.get("tactic_roles")) if tac else []
+    if not slots:
+        return manual
+    return {**cfg, "xi": slots, "xi_name": tac["name"], "xi_how": f"tactic: {how}", "tactic_used": tac["name"]}
 
 
 def xi_page(save_dir, w, cfg, managed, core=False):
@@ -1790,16 +2039,18 @@ def xi_page(save_dir, w, cfg, managed, core=False):
     roles = w.get("roles", {})
     slots = []  # local copies: cfg isn't changed
     for s in cfg["xi"]:
-        if s["score"] not in groups:
-            raise SystemExit(f"save.toml's xi: {s['slot']} scores on {s['score']}, not a position in weights/{cfg['weights']}.toml")
+        for key in ("score", "score2"):
+            if s.get(key, "GK") not in groups:
+                raise SystemExit(f"the XI ({cfg.get('xi_how') or 'save.toml xi'}): {s['slot']} scores on {s[key]}, not a position in weights/{cfg['weights']}.toml")
         if unknown := [r for r in s.get("roles", []) if r not in roles]:
-            raise SystemExit(f"save.toml's xi: {s['slot']} has roles {unknown}, not in weights/{cfg['weights']}.toml's [roles]")
-        bad = [p for p in s.get("fm", []) if p not in FM_POSITIONS]
+            raise SystemExit(f"the XI ({cfg.get('xi_how') or 'save.toml xi'}): {s['slot']} has roles {unknown}, not in weights/{cfg['weights']}.toml's [roles]")
+        bad = [p for p in [*s.get("fm", []), *s.get("fm2", [])] if p not in FM_POSITIONS]
         if bad:
-            raise SystemExit(f"save.toml's xi: {s['slot']} has {bad}: FM positions are {', '.join(FM_POSITIONS)}")
-        wt = role_weights(w, s["score"], s.get("roles", []))  # the position's weights, plus each role's key attributes
+            raise SystemExit(f"the XI ({cfg.get('xi_how') or 'save.toml xi'}): {s['slot']} has {bad}: FM positions are {', '.join(FM_POSITIONS)}")
+        wt = role_weights(w, s["score"], s.get("roles", []), s.get("score2"))  # the position's weights (a hybrid slot: both phases' averaged), plus each role's key attributes
         slots.append({**s, "wl": list(wt.items()), "tot": sum(wt.values()), "keeper": s["score"] == "GK",
-                      "fmi": [FM_POSITIONS.index(p) for p in s.get("fm", [])], "zone": zone(tuple(s.get("fm", []))), "fneed": slot_foot(s)})
+                      "fmi": [FM_POSITIONS.index(p) for p in s.get("fm", [])], "zone": zone(tuple(s.get("fm", []))), "fneed": slot_foot(s),
+                      "fmi2": [FM_POSITIONS.index(p) for p in s.get("fm2", [])], "zone2": zone(tuple(s["fm2"])) if s.get("fm2") else None})
 
     allk = sorted({a for sl in slots for a, _ in sl["wl"]})
     getall = itemgetter(*allk) if len(allk) > 1 else (lambda r: (r[allk[0]],))
@@ -1817,7 +2068,7 @@ def xi_page(save_dir, w, cfg, managed, core=False):
         return v
 
     def band(r, slot):  # his familiarity band with the slot (None: the slot has no FM positions, or he has no ratings)
-        return zone_band(r.get("positions"), *slot["zone"]) if slot["fmi"] else None
+        return slot_band(r.get("positions"), slot)
 
     def fits(r, slot, lenient):  # the slot's factor on his score (FAMILIARITY), None if he can't play it; no ratings: only the squad passes (at 1.0)
         if not slot["fmi"]:
@@ -1845,11 +2096,17 @@ def xi_page(save_dir, w, cfg, managed, core=False):
         b = band(r, slot)
         return BAND_NAMES[b] if b in (2, 3) else None
 
+    def trainable_oop(r, slot):  # a hybrid slot's out-of-possession position he is only competent / unconvincing at: "OOP: unconvincing at DR", else None
+        b = slot_oop_band(r.get("positions"), slot)
+        return f"OOP: {BAND_NAMES[b]} at {'/'.join(p.upper() for p in slot['fm2'])}" if b in (2, 3) else None
+
     def player(r, s, slot=None, fadj=None):  # fadj: the foot rule's (change, note) when it's a group's best slot rather than `slot`
         out = {"name": r["name"], "age": int(r["age"]) if r["age"] else None, "score": s,
                "ca": int(r["ca"]) if r.get("ca") else None, "pa": int(r["pa"]) if r.get("pa") else None}
         if slot is not None and (t := trainable(r, slot)):
             out["fam"] = t
+        if slot is not None and (t := trainable_oop(r, slot)):
+            out["famOop"] = t
         out.update(foot_fields(r))
         if slot is not None and (n := (fadj or foot_adj(r, slot))[1]):
             out["footNote"] = n
@@ -1866,7 +2123,7 @@ def xi_page(save_dir, w, cfg, managed, core=False):
     pick = [None] * len(slots)
     if mine:
         cols = max(len(mine), len(slots))
-        low = lambda i, j: (b := band(mine[j], slots[i])) is not None and b < XI_STARTER_BAND  # rated below accomplished there (no ratings: not penalised)
+        low = lambda i, j: not slot_starter_ok(mine[j].get("positions"), slots[i])  # rated below accomplished there (a hybrid slot: see slot_starter_ok; no ratings: not penalised)
         cost = [[(-s + (XI_TRAIN_PENALTY if low(i, j) else 0)) if s is not None else NO_FIT for j, s in enumerate(row)] + [NO_FIT] * (cols - len(mine)) for i, row in enumerate(sc)]
         pick = [j if j < len(mine) and sc[i][j] is not None else None for i, j in enumerate(assign(cost))]
     used = {j for j in pick if j is not None}
@@ -1881,7 +2138,7 @@ def xi_page(save_dir, w, cfg, managed, core=False):
     xi = []
     for i, slot in enumerate(slots):
         j, k = pick[i], cover[i]
-        xi.append({"slot": slot["slot"], "pos": slot["score"], "roles": slot.get("roles", []),
+        xi.append({"slot": slot["slot"], "pos": slot["score"], "pos2": slot.get("score2"), "roles": slot.get("roles", []),
                    "player": xi_player(mine[j], sc[i][j], slot) if j is not None else None,
                    "backup": xi_player(mine[k], sc[i][k], slot) if k is not None else None})
 
@@ -1890,7 +2147,7 @@ def xi_page(save_dir, w, cfg, managed, core=False):
         bud = {**bud, "roomRaw": bud["room"], "room": bud["room"] + sum(int(r["wage"] or 0) for r in sold),
                "roomSource": f"{bud.get('roomSource') or 'wage room'} + wages of {len(sold)} sold, not yet gone"}
     budget, wages = bud["transfer"], bud["room"]
-    out = [{"xi": True, "pos": "Best XI", "name": cfg.get("xi_name"), "n": len(mine), "slots": xi, "budget": budget, "wages": wages, "reliable": TACTICS_RELIABLE,
+    out = [{"xi": True, "pos": "Best XI", "name": cfg.get("xi_name"), "how": cfg.get("xi_how"), "n": len(mine), "slots": xi, "budget": budget, "wages": wages, "reliable": TACTICS_RELIABLE,
             "fit": {"r2": round(fit["r2"], 3), "n": fit["n"], "rmse": round(fit["rmse"], 2)} if fit else None}]
     out.append(youth_tile(rows, mine, slots, sc, pick, xi, managed, score, trainable, growth_model(save_dir), game))
     if core:
@@ -1947,22 +2204,21 @@ def xi_page(save_dir, w, cfg, managed, core=False):
             got_w += x["wage"] or 0
         return [[x["name"], x["value"] or 0, x["wage"] or 0] for x in picks]
 
-    seen = {}
+    seen = {}  # slot groups (like slots together): the young talents' and the players page's
     for i, slot in enumerate(slots):
-        seen.setdefault((slot["score"], tuple(slot.get("fm", [])), tuple(slot.get("roles", []))), []).append(i)
-    # Per slot group: everyone who'd beat its weakest starter
-    found = []  # per group: [pos, fm, roles, idx, weakest, cands (best score first)]
-    for (pos, fm, rls), idx in seen.items():
-        starters = [xi[i]["player"]["score"] for i in idx if xi[i]["player"]]  # slots with no eligible player don't count
-        weakest = min(starters) if starters else None
+        seen.setdefault((*slot_key(slot), tuple(slot.get("roles", []))), []).append(i)
+    # The signings page: one group per slot, the bar its own starter's score. A label shared by two slots gets the starter's surname ("DM · Ouma")
+    slot_names = [s["slot"] for s in slots]
+    glabels = [f"{n} · {xi[i]['player']['name'].split()[-1]}" if slot_names.count(n) > 1 and xi[i]["player"] else n for i, n in enumerate(slot_names)]
+    sgroups = [[i] for i in range(len(slots))]
+    # Per slot: everyone who'd beat its starter
+    def cands_for(slot, gslots, weakest, plist, whole=False):  # the pool's players who beat `weakest` at the slot (best score first); whole: tagged unlikely / not for sale
         cands = []
-        slot = slots[idx[0]]
-        gslots = [slots[i] for i in idx]
-        fmi, (own, neigh) = slot["fmi"], slot["zone"]
-        for r, value, wage, rating, pre, est in pool[slot["keeper"]]:
+        fmi = slot["fmi"]
+        for r, value, wage, rating, pre, est in plist:
             f = 1.0
-            if fmi:  # candidates need ratings, and to be unconvincing or better there (FAMILIARITY: scored at its factor)
-                if rating is None or (f := FAMILIARITY.get(zone_band(rating, own, neigh))) is None:
+            if fmi:  # candidates need ratings, and to be unconvincing or better there (FAMILIARITY: scored at its factor; a hybrid slot: the lower band of its two phases)
+                if rating is None or (f := FAMILIARITY.get(slot_band(rating, slot))) is None:
                     continue
             vals = slot["get"](ivec(r))
             if None not in vals:  # an attribute he has no value for: not a candidate
@@ -1975,17 +2231,36 @@ def xi_page(save_dir, w, cfg, managed, core=False):
                     p = persuadable(r, my_rep, home, parents)
                     cost = signing_cost(value, wage, est, pre, not r["club"])
                     gain = s - (weakest or 0)
-                    cands.append({**player(r, s, slot, fa), **abil(r), "gain": gain, "cost": cost, "vfm": gain / (max(cost, VFM_MIN_COST) / 1e6),
-                                  "fee": 0 if pre or not r["club"] else value, "ask": max(wage or 0, est or 0),
-                                  "club": r["club"] or "Free agent", "div": r["div"], "nat": r["nat"],
-                                  "wage": wage or None, "est": est, "value": value, "pers": None if p is None else round(p * 100), "uid": int(r["uid"]),
-                                  "pre": pre, "warn": warnings(r), "also": []})
+                    c = {**player(r, s, slot, fa), **abil(r), "gain": gain, "cost": cost, "vfm": gain / (max(cost, VFM_MIN_COST) / 1e6),
+                         "fee": 0 if pre or not r["club"] else value, "ask": max(wage or 0, est or 0),
+                         "club": r["club"] or "Free agent", "div": r["div"], "nat": r["nat"],
+                         "wage": wage or None, "est": est, "value": value, "pers": None if p is None else round(p * 100), "uid": int(r["uid"]),
+                         "pre": pre, "warn": warnings(r), "also": []}
+                    if whole:
+                        if my_rep and int(r["rep"] or 0) > PERSUADE_CAP * my_rep:
+                            c["unlikely"] = True  # over the reputation cap: wouldn't join
+                        if r["club"] and not value and not pre:
+                            c["nfs"] = True  # Not for Sale
+                            c["fee"] = None
+                    cands.append(c)
         cands.sort(key=lambda c: -c["score"])
-        found.append([pos, fm, rls, idx, weakest, cands])
+        return cands
+
+    found = []  # per group: [pos, fm, roles, idx, weakest, cands (best score first)]
+    for idx in sgroups:
+        pos, fm, pos2, fm2 = slot_key(slots[idx[0]])
+        rls = tuple(slots[idx[0]].get("roles", []))
+        starters = [xi[i]["player"]["score"] for i in idx if xi[i]["player"]]  # slots with no eligible player don't count
+        weakest = min(starters) if starters else None
+        slot = slots[idx[0]]
+        found.append([pos, fm, rls, idx, weakest, cands_for(slot, [slots[i] for i in idx], weakest, pool[slot["keeper"]])])
+    # The whole database (the signings page's `rowsAll`): the same without the reputation cap and the Not for Sale rule, no fee cap
+    wpool = signing_pool(rows, managed, game, fit, my_rep, uncapped=True)
+    foundW = [cands_for(slots[g[3][0]], [slots[i] for i in g[3]], g[4], wpool[slots[g[3][0]]["keeper"]], True) for g in found]
     # Each player once: in the slot group where his gain is highest (the first on a tie), tagged with the other groups he'd qualify in
-    label = lambda idx: " · ".join(xi[i]["slot"] for i in idx)
-    # a group's short name for the "also" tag: "WCB" for the pair "WCB (L) · WCB (R)", "AWB (L)" for a single slot
-    short = lambda idx: xi[idx[0]]["slot"] if len(idx) == 1 else " · ".join(dict.fromkeys(re.sub(r"\s*\([^)]*\)$", "", xi[i]["slot"]) for i in idx))
+    label = lambda idx: glabels[idx[0]]  # (a signings group is one slot)
+    mlabel = lambda idx: " · ".join(xi[i]["slot"] for i in idx)  # a merged group's (the young talents')
+    short = label  # the "also" tag
     best_at = {}  # uid -> (gain, group index)
     for g, (_, _, _, idx, _, cands) in enumerate(found):
         for c in cands:
@@ -1998,6 +2273,31 @@ def xi_page(save_dir, w, cfg, managed, core=False):
             if best_at[c["uid"]][1] == g:
                 c["also"] = [short(o[3]) for h, o in enumerate(found) if h != g and c["uid"] in uids[h]]
         grp[5] = [c for c in grp[5] if best_at[c["uid"]][1] == g]
+    # the same one-per-player rule for the whole-database lists
+    best_w = {}
+    for g, cs in enumerate(foundW):
+        for c in cs:
+            if c["uid"] not in best_w or c["gain"] > best_w[c["uid"]][0]:
+                best_w[c["uid"]] = (c["gain"], g)
+    uids_w = [{c["uid"] for c in cs} for cs in foundW]
+    orig_w = list(foundW)  # every whole-database candidate per group, before the repeats go
+    for g, cs in enumerate(foundW):
+        for c in cs:
+            if best_w[c["uid"]][1] == g:
+                c["also"] = [short(found[h][3]) for h in range(len(foundW)) if h != g and c["uid"] in uids_w[h]]
+        foundW[g] = [c for c in cs if best_w[c["uid"]][1] == g]
+
+    def whole_lists(g):  # one group's whole-database lists (same keys as the plain view's: the page swaps them in): no fee cap
+        cs = foundW[g]
+        byv = sorted(cs, key=lambda c: -c["vfm"])
+        free = [c for c in cs if c["club"] == "Free agent"]
+        nofee = [c for c in cs if c["pre"] or c["club"] == "Free agent"]
+        freev = [c for c in byv if c["club"] == "Free agent"]
+        nofeev = [c for c in byv if c["pre"] or c["club"] == "Free agent"]
+        moved = Counter(label(found[best_w[c["uid"]][1]][3]) for c in orig_w[g] if best_w[c["uid"]][1] != g)
+        return {"movedTo": [[lab, n] for lab, n in moved.most_common()], "n": len(cs), "nFree": len(free), "nPre": len(nofee), "nUnlikely": sum(1 for c in cs if c.get("unlikely")), "nNfs": sum(1 for c in cs if c.get("nfs")),
+                "rows": cs[:XI_CANDIDATES], "free": free[:XI_CANDIDATES], "pre": nofee[:XI_CANDIDATES],
+                "rowsV": byv[:XI_CANDIDATES], "freeV": freev[:XI_CANDIDATES], "preV": nofeev[:XI_CANDIDATES]}
 
     def view(g, which):  # one group's lists under a view's fee and wage caps: (lists, repeat rows left out, best by value for money)
         fcap, wcap = caps[which]
@@ -2013,7 +2313,8 @@ def xi_page(save_dir, w, cfg, managed, core=False):
         nofee = [c for c in cands if c["pre"] or c["club"] == "Free agent"]  # no fee: free agents and contracts with 6 months or less
         freev = [c for c in byv if c["club"] == "Free agent"]
         nofeev = [c for c in byv if c["pre"] or c["club"] == "Free agent"]
-        lists = {"n": len(cands), "nFree": len(free), "nPre": len(nofee), "rows": cands[:XI_CANDIDATES], "free": free[:XI_CANDIDATES], "pre": nofee[:XI_CANDIDATES],
+        moved = Counter(label(found[best_at[c["uid"]][1]][3]) for c in orig[g] if within(c) and best_at[c["uid"]][1] != g)  # who'd beat this starter but is listed at another slot
+        lists = {"movedTo": [[lab, n] for lab, n in moved.most_common()], "n": len(cands), "nFree": len(free), "nPre": len(nofee), "rows": cands[:XI_CANDIDATES], "free": free[:XI_CANDIDATES], "pre": nofee[:XI_CANDIDATES],
                  "rowsV": byv[:XI_CANDIDATES], "freeV": freev[:XI_CANDIDATES], "preV": nofeev[:XI_CANDIDATES]}
         return lists, dupes_, byv[0] if byv else None
 
@@ -2033,9 +2334,10 @@ def xi_page(save_dir, w, cfg, managed, core=False):
             steps.append({"gain": top["gain"], "name": top["name"], "club": top["club"], "fee": top["fee"], "ask": top["ask"]} if top else None)
         step_rows.append({"pos": label(idx), "title": title, "steps": steps})
         out.append({"xiCands": True, "pos": label(idx), "title": title, "weakest": weakest,
-                    "sub": f"{pos} weights + roles, " + (f"beating {weakest:.1f}" if weakest is not None else "no one of yours fits")
-                           + (f" · FM {'/'.join(p.upper() for p in fm)} {ACCOMPLISHED}+, or unconvincing there (trainable, ×{FAMILIARITY[2]})" if fm else ""),
-                    **plain, "fund": fund, "steps": steps, "show": XI_SHOW})
+                    "sub": f"{pos}{'+' + pos2 if pos2 else ''} weights{' (averaged)' if pos2 else ''} + roles, " + (f"beating {weakest:.1f}" if weakest is not None else "no one of yours fits")
+                           + (f" · FM {'/'.join(p.upper() for p in fm)}{' and ' + '/'.join(p.upper() for p in fm2) if fm2 else ''} {ACCOMPLISHED}+, or unconvincing there (trainable, ×{FAMILIARITY[2]})" if fm else ""),
+                    **plain, "fund": fund, "all": whole_lists(g), "steps": steps, "show": XI_SHOW,
+                    "starter": (xi[idx[0]]["player"]["name"].split()[-1] if xi[idx[0]]["player"] else None)})
     my_nation = div_parts(my_div)[0]
     out.append({"kind": "signsum", "budget": budget, "wages": wages, "bud": {k: bud[k] for k in ("transfer", "wageBudget", "payroll", "room", "month", "transferSource", "roomSource")},
                 "sell": {"n": len(sell), "value": sell_v, "wage": sell_w}, "stepAt": list(BUDGET_STEPS), "stepRows": step_rows,
@@ -2044,7 +2346,7 @@ def xi_page(save_dir, w, cfg, managed, core=False):
     if plan := summer_plan(cfg, game, my_nation, bud, mine, xi, sell, out[1], [(label(grp[3]), grp[3], grp[4], orig[g], slots[grp[3][0]]) for g, grp in enumerate(found)],
                            youth_slopes(rows, slots, score), growth_model(save_dir), rows, bar, sc, pick, sold):
         out.append(plan)  # the signings page's first tile (the plan page leaves it out)
-    groups_ = [(label(idx), slots[idx[0]], [slots[i] for i in idx]) for idx in seen.values()]
+    groups_ = [(mlabel(idx), slots[idx[0]], [slots[i] for i in idx]) for idx in seen.values()]
     young = []
     gm = growth_model(save_dir)
     cpool = signing_pool(rows, managed, game, fit, my_rep, *budget_caps(bud))  # the young talents keep the budget caps (transfer budget; the wage room while there is one)
@@ -2057,7 +2359,7 @@ def xi_page(save_dir, w, cfg, managed, core=False):
                 if slot["keeper"] != keeper:
                     continue
                 f = 1.0
-                if slot["fmi"] and (rating is None or (f := FAMILIARITY.get(zone_band(rating, *slot["zone"]))) is None):
+                if slot["fmi"] and (rating is None or (f := FAMILIARITY.get(slot_band(rating, slot))) is None):
                     continue
                 vals = slot["get"](ivec(r))
                 if None not in vals:
@@ -2216,7 +2518,7 @@ def summer_plan(cfg, game, nation, bud, mine, xi, sell, youth, groups, slopes, g
     for label, idx, weakest, slot, c in want:
         row = byuid.get(str(c["uid"]))
         p = project_ca(grow_input(row, gm), gm, 12) if gm and row else None
-        k_ = slopes.get((slot["score"], tuple(slot.get("fm", []))), YOUTH_K_FALLBACK)
+        k_ = slopes.get(slot_key(slot), YOUTH_K_FALLBACK)
         dca = (p[1] - c["ca"]) * k_ if p and c.get("ca") is not None else 0.0
         nofee = bool(c["pre"] or c["club"] == "Free agent")
         ranked.append((c["gain"] + dca + (SUMMER_NOFEE_BONUS if nofee else 0), label, idx, weakest, c, p, dca))
@@ -4982,7 +5284,9 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
                   else "results match the chances."))
     tac = None
     if (mdir / "tactics.json").exists():
-        tac = next((t for t in json.loads((mdir / "tactics.json").read_text(encoding="utf-8")) if t.get("club_uid") == me), None)
+        mine_t = [t for t in json.loads((mdir / "tactics.json").read_text(encoding="utf-8")) if t.get("club_uid") == me]
+        tused = cfg.get("tactic_used")  # the tactic the XI is built from (apply_tactic); else the club's first stored one
+        tac = next((t for t in mine_t if tused and t["name"] == tused and str(t.get("team_slot", "0")) == "0"), None) or next(iter(mine_t), None)
     return {"managed": managed, "date": mdir.name, "curLabel": season_label(cur_year), "lastLabel": season_label(cur_year - 1),
             "curN": sum(1 for f in league if played(f) and int(f["season_start_year"]) == cur_year and me in (f["home_club_uid"], f["away_club_uid"])),
             "tactic": {"name": tac["name"], "style": tac["style"], "mentality": tac["mentality"]} if tac else None,
@@ -5085,7 +5389,9 @@ def squad_world_info(save_dir, managed, rows):
         r["statusRank"] = STATUS_ORDER.index(r["status"]) if r["status"] else None
         r["warn"] = warnings(x)  # hidden-attribute flags (injury-prone / inconsistent), shown by the name
         r.update(foot_fields(x))  # preferred foot pill (fcode, ftip)
-        lv = leaving(x, game) if x["club"] == managed and not x.get("loan") else None
+        lv = leaving(x, game) if x["club"] == managed else None  # (a loan-in too: his own agreed move, from the contract chain, to a club other than yours)
+        if lv and lv[0] == managed:
+            lv = None
         r["leaving"] = f"{lv[0]}, {lv[1]}" if lv else None  # sold, the move has not started: shown with a "leaving" tag, left out of the XI, cover, alerts and plans
         r["uid"] = int(x["uid"])  # the history overlay's shard and season stats are keyed by it
         r["_grow"] = (x.get("professionalism"), x.get("ambition"))  # for squad_projections (taken off again there)
@@ -6277,6 +6583,7 @@ def _build(save, stages):
     cfg = load_save_toml(save_dir / "save.toml")
     w = load_weights(cfg["weights"])
     managed = cfg["managed_club"]
+    cfg = apply_tactic(save_dir, cfg, w, managed)  # the XI from the tactic the user plays (save.toml's hand-written xi when there is none)
     # the stages that need nothing from the observations start first, in worker processes (see _Stages)
     job_xi = stages.submit(xi_page, save_dir, w, cfg, managed)
     job_growth = stages.submit(_stage_growth, save_dir)  # fits the growth model first: the stages below ask for it (they wait for its file)
@@ -6664,6 +6971,8 @@ def write_pages(save, config, cfg, pages, extras=None, history=None):
                       for area, ps in PAGE_AREAS)
         nav += "".join(f'<a class="extra" href="{p}.html"{on if p == page else ""}>{labels[p]}</a>' for p in EXTRA_PAGES if p in shown or p == page)
         head = f'<div class="head"><h1>{labels[page]}</h1><span class="sub">{home}{" · " + game_date if game_date else ""}</span></div>'  # page title; club · game date
+        if isinstance(data, dict) and data.get("world"):
+            data = write_world_more(data, out)
         data = dumps(split_chart(round_chart(data), out) if page == "charts" else data).replace("</", "<\\/")  # a "</script>" in a name can't end the script
         template = (ROOT / {"charts": "charts.html", "tactics": "tactics.html", "finance": "finance.html"}.get(page, "template.html")).read_text(encoding="utf-8")
         page_html = (template.replace("__THEME__", theme).replace("__SORT__", sort_js).replace("__NAV__", nav)
@@ -7103,6 +7412,8 @@ def write_match(tmp, save_dir, date, players, divs, uid, reuse=None):
         gz(m / "player_season_history_raw.csv", "player_season_history", lambda r, hd: r[hd.index("competition_reference")] == comp)
     if (m / "tactics.json").exists():
         shutil.copyfile(m / "tactics.json", out / "tactics.json")
+    if (m / "lineups.csv").exists():  # the managed club's recent starters' positions: which stored tactic is in use (active_tactic)
+        gz(m / "lineups.csv", "lineups")
     return f"match/{date} ({', '.join(counts)})"
 
 

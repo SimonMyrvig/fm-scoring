@@ -91,7 +91,7 @@ __THEME__
   #help td:first-child { color: var(--cyan); }
   #help b { color: var(--fg); font-weight: normal; }
   #help .sub { white-space: normal; padding-top: 10px; }
-  #xifree { margin-left: 10px; } #xipre, #xifund, #xivfm { margin-left: 6px; } .xibtn { margin-left: 8px; padding: 0 8px; }
+  #xifree { margin-left: 10px; } #xipre, #xifund, #xivfm, #xiall { margin-left: 6px; } .xibtn { margin-left: 8px; padding: 0 8px; }
   .tiles td.wrap { white-space: normal; }
   /* Tiles that sit side by side (not the full-width .xi ones): tighter cells, and the name column and header labels may wrap, so two fit across a laptop screen. Numbers stay on one line. */
   .tiles .tile:not(.xi) th, .tiles .tile:not(.xi) td { padding: 8px 8px; }
@@ -117,7 +117,7 @@ __THEME__
   details.tile.collapse > summary { cursor: pointer; } details.tile.collapse:not([open]) { padding-top: 8px; padding-bottom: 8px; }
   details.tile.collapse[open] > summary { margin-bottom: 8px; }
   .tiles .tile.xi { grid-column: 1 / -1; } .xi td.slot { white-space: normal; max-width: 280px; } .xi .roles { display: block; font-size: 12px; }
-  #xifree u, #xipre u, #xifund u, #xivfm u { text-decoration: none; color: var(--fg); }
+  #xifree u, #xipre u, #xifund u, #xivfm u, #xiall u { text-decoration: none; color: var(--fg); }
   #toggles button u { text-decoration: none; color: var(--fg); }
   /* Position filter: a button, and under it a little pitch of FM positions, each off / 18+ / 13+ */
   .tgroup { display: inline-flex; flex-wrap: wrap; gap: 6px; max-width: 100%; }  /* the toggles and pos: spaced as one row of buttons */
@@ -298,6 +298,7 @@ __HEAD__
     <tbody id="body"><tr id="loading"><td colspan="20">Loading players…</td></tr></tbody>
   </table>
   <div id="pager"></div>
+  <div id="moved" style="color:var(--dim);font-size:12px;margin:8px 0"></div>
 </div>
 <div id="below"></div>
 <div id="detail" role="dialog" aria-modal="true" aria-label="history"><div class="tile" id="detailbody"></div></div>
@@ -315,8 +316,9 @@ __HEAD__
     <tr><td><b>/</b> or <b>f</b></td><td>filter box (<b>enter</b> / <b>esc</b> to leave it)</td></tr>
     <tr><td><b>esc</b></td><td>clear the filter</td></tr>
     <tr><td><b>n</b> / <b>p</b></td><td>next / previous page of 100 rows</td></tr>
-    <tr><td><b>m</b> <b>h</b> <b>a</b> <b>e</b> <b>l</b></td><td>players page from the save (your own players are on the squad page): maybe, i.e. likely persuadable (≥ 70%) · region (cycle with <b>h</b>): home (your club's nation and its free agents) · Europe · South America · North &amp; Central America · Asia &amp; Oceania · Africa · All · free agents only (off at first) · <b>e</b>xpiring: contract ends within 12 months of the game date (off at first; or filter <b>contract&lt;=6</b>, in months left; also <b>ca</b> <b>pa</b> <b>potgap</b>) · divisions below yours. Targets page: <b>a</b> shows only free agents as XI signings, <b>e</b> only free agents and contracts ending within 6 months (pre-contract)</td></tr>
+    <tr><td><b>m</b> <b>h</b> <b>a</b> <b>e</b> <b>l</b></td><td>players page from the save (your own players are on the squad page): maybe, i.e. likely persuadable (≥ 70%) · region (cycle with <b>h</b>): home (your club's nation and its free agents) · Europe · South America · North &amp; Central America · Asia &amp; Oceania · Africa · All · free agents only (off at first) · <b>e</b>xpiring: contract ends within 12 months of the game date (off at first; or filter <b>contract&lt;=6</b>, in months left; also <b>ca</b> <b>pa</b> <b>potgap</b>) · divisions below yours · the default sort is <b>Gain 2y</b>: Gain plus the score value of his growth over 2 years (median CA in 24 months, capped at PA), so a 20-year-old with room to grow ranks above an older player at the same ability · <b>z</b> whole database: loads every other player in the save (world/ files, first time only) on top of the possible targets; the toggles, region, filter and positions still apply; not remembered between visits. Targets page: <b>a</b> shows only free agents as XI signings, <b>e</b> only free agents and contracts ending within 6 months (pre-contract)</td></tr>
     <tr><td><b>f</b></td><td>signings page: funded by sales. Adds the sell list's total value to the transfer budget and its wages to the wage room, so each group lists who you could afford after selling it; a player who only fits that way says <i>needs sales: A (€X), B (€Y)</i>, the fewest sell-list players (highest value first) that pay for him. Remembered between visits</td></tr>
+    <tr><td><b>d</b></td><td>signings page: whole database. Each slot's list comes from everyone in the game who beats its starter, with no fee cap and without the usual limits: players above the reputation cap (tagged <i>unlikely: reputation</i>, he won't join) and Not for Sale players (tagged <i>not for sale</i>) are included. <b>a</b> / <b>e</b> / <b>w</b> still filter within it; funded by sales doesn't apply. Remembered between visits</td></tr>
     <tr><td><b>w</b></td><td>signings page: value for money. Ranks every signings group by <b>gain per 1M</b> of two-year cost (fee, none for free agents and pre-contracts, plus two years of the wage he'd ask, the larger of his wage and the estimate; cost floor 50K) instead of by gain. Remembered between visits. The <b>2y cost</b> and <b>Gain/M</b> columns are always shown and sort by click</td></tr>
     <tr><td><b>t</b></td><td>squad and staff pages: show everyone, then one team at a time (First team, the youth sides, out on loan on the squad page); or click a team above the table</td></tr>
     <tr><td><b>a</b> <b>w</b></td><td>staff page: filter the candidate lists (Vacancies and "Staff who'd beat yours"), which stay ranked by role score. two independent ticks: <b>a</b> free agents (no club, no compensation); <b>w</b> likely: marked <i>likely</i>, an estimate (he is at a club in your nation below yours: a lower division, or the same one with less reputation; the save holds no staff interest or applicant data). Neither = all candidates, one = that kind only, both = free or likely. Each list keeps its top 5 under the filter; again to turn off. Remembered between visits</td></tr>
@@ -356,10 +358,11 @@ const FMT = {
   pts: v => Math.abs(v) < 0.05 ? "0.0" : (v > 0 ? "+" : "−") + Math.abs(v).toFixed(1),  // keeper pts: league points a season vs a level-12 keeper
   gap: v => v < 0.05 ? "0.0" : "+" + v.toFixed(1),  // staff: best score minus the score in his current job (red = far better elsewhere: RANGE.gap runs 3 → 0)
   gain: v => Math.abs(v) < 0.05 ? "0.0" : (v > 0 ? "+" : "−") + Math.abs(v).toFixed(1),  // the Gain column (players page): score minus your weakest starter's
+  gain2: v => Math.abs(v) < 0.05 ? "0.0" : (v > 0 ? "+" : "−") + Math.abs(v).toFixed(1),  // Gain 2y: Gain plus the score value of two years of growth
   score: v => v.toFixed(1),  // the Score column (the best position's score): not "f1", which marks the per-position columns
 };
 // Colour bands: value range mapped to red → green in five steps (t0–t4)
-const RANGE = { gap: [3, 0], delta: [-1, 1], f1: [6, 13], f2: [6.5, 7.1], pct: [0.6, 1.0], attr: [5, 15], win: [-90, -10], pts: [-4, 5], score: [6, 13], gain: [-3, 0.5] };  // f2: average match rating
+const RANGE = { gap: [3, 0], delta: [-1, 1], f1: [6, 13], f2: [6.5, 7.1], pct: [0.6, 1.0], attr: [5, 15], win: [-90, -10], pts: [-4, 5], score: [6, 13], gain: [-3, 0.5], gain2: [-3, 1.5] };  // f2: average match rating
 const COLS = __COLS__;
 const WEIGHTS = __WEIGHTS__;  // { position or staff role: { attribute: weight } }
 const WIN = __WIN__;  // { attribute: %win at levels 1–18 }, biggest effect first
@@ -409,11 +412,17 @@ const POS_IDX = Object.fromEntries(Object.entries(POS_FM).map(([k, cs]) => {  //
   const neigh = [...new Set(cs.flatMap(c => FM_NEIGH[c] || []).map(c => POS_CODES.indexOf(c)))].filter(i => !own.includes(i)).sort((a, b) => a - b);
   return [k, [own, neigh]];
 }));
+// zone memo: own._zm (an array: one zone, its neighbours follow from it) -> Map(ratings string -> band); 135k players share a few thousand rating strings
 const zoneBand = (own, neigh, pos) => {  // the best band over FM position indexes own, and neigh one band lower (score.py zone_band); null with no ratings
   if (!pos || pos.length < POS_CODES.length) return null;
-  let b = 0;
+  let m = own._zm;  // (a property on the array: a WeakMap lookup per call cost more than the band itself)
+  if (!m) m = own._zm = new Map();
+  let b = m.get(pos);
+  if (b !== undefined) return b;
+  b = 0;
   for (const i of own) b = Math.max(b, bandOf(pos.charCodeAt(i) - 64));
   if (b < 5) for (const i of neigh) b = Math.max(b, bandOf(pos.charCodeAt(i) - 64) - 1);
+  m.set(pos, b);
   return b;
 };
 const posBand = (k, pos) => {  // the band of weights position k; null with no ratings or no mapping (counts as full)
@@ -514,19 +523,24 @@ const footAdj = (left, right, need, slot) => {
 // Gain (players page, with a best XI; score.py xi_bars): per slot group of the XI (same position, FM positions and roles as the signings page's
 // groups), his plain position score there x familiarity (the group's FM positions) + the foot rule, minus the weakest starter's (plain score + the
 // foot rule at his slot); the best over groups. The signings page also adds the slot's role weights, which this page doesn't have, so its gain
-// differs by that. A group with several slots (WCB (L) / WCB (R)) judges him at the slot that suits his feet best. Sets o.gainTip (which slot, any foot deduction). null: no XI, or no group he can play.
+// differs by that. A group with several slots (WCB (L) / WCB (R)) judges him at the slot that suits his feet best. Sets o.gainAt (which slot, any foot deduction: gainTipOf makes the tooltip, so sorting 135k rows builds no strings). null: no XI, or no group he can play.
+const gainTipOf = o => { if (!o?.gainAt) return null; const [b, v, note] = o.gainAt; return `at ${b.label} (${b.pos2 ? b.pos + "/" + b.pos2 : b.pos}): his score ${v.toFixed(1)}${note ? ` (foot ${note})` : ""} against your weakest starter's ${b.bar.toFixed(1)}`; };
 const gainOf = (r, o) => {
   const bars = WORLD.bars;
   if (!bars) return null;
   let g = null;
   for (const b of bars) {
     if ((b.pos === "GK") !== r.keeper || o[b.pos] == null) continue;
-    const f = r.keeper || !b.own.length ? 1 : famFactor(zoneBand(b.own, b.neigh, r.pos));
+    const x0 = b.pos2 ? (o[b.pos2] == null ? null : WORLD.ipShare * o[b.pos] + (1 - WORLD.ipShare) * o[b.pos2]) : o[b.pos];  // a hybrid group: ipShare of the in-possession position's plain score + the rest of the other's (score.py xi_bars)
+    if (x0 == null) continue;
+    let band = r.keeper || !b.own.length ? null : zoneBand(b.own, b.neigh, r.pos);
+    if (b.pos2 && band != null) { const b2 = zoneBand(b.own2, b.neigh2, r.pos); if (b2 != null && b2 < 2) band = 0; }  // the factor follows the in-possession band; out of possession he must be unconvincing or better (score.py slot_band)
+    const f = r.keeper || !b.own.length ? 1 : famFactor(band);
     if (f == null) continue;
     let d = -Infinity, note = null;  // the group's slot that suits his feet best (score.py foot_best: least negative, the first on a tie)
     b.needs.forEach((need, i) => { const a = footAdj(r.foot, r.rfoot, need, b.slots[i]); if (a[0] > d) { d = a[0]; note = a[1]; } });
-    const x = o[b.pos] * f + d - b.bar;
-    if (g == null || x > g) { g = x; o.gainTip = `at ${b.label} (${b.pos}): his score ${(o[b.pos] * f + d).toFixed(1)}${note ? ` (foot ${note})` : ""} against your weakest starter's ${b.bar.toFixed(1)}`; }
+    const x = x0 * f + d - b.bar;
+    if (g == null || x > g) { g = x; o.gainAt = [b, x0 * f + d, note]; }  // the tooltip's text is built on demand (gainTipOf)
   }
   return g;
 };
@@ -534,12 +548,17 @@ const gainOf = (r, o) => {
 // growth model (WORLD.growth); growCell / projCA below mirror _growth_cell, _growth_adj and project_ca (one 12-month step) in score.py: keep them in step.
 // No momentum (a player's pace over the last months; the plan page has it). pyRound = Python's round() (halves to even), so the two agree.
 const pyRound = x => { const f = Math.floor(x), d = x - f; return d < .5 ? f : d > .5 ? f + 1 : f % 2 === 0 ? f : f + 1; };
+const GROW_MEMO = new Map();  // age * 8 + gap bucket -> cell (135k players share a few hundred)
 const growCell = (G, age, gap) => {
-  const a = Math.min(Math.max(age, G.ages[0]), G.ages[1]), b = G.gapCuts.filter(c => c <= gap).length;
-  const c = G.cells[a + ":" + b];
-  if (c) return c;
-  for (const [lo, hi, row] of G.fallback) if (lo <= a && a <= hi) return row[b];
-  return [0, 0, 0];
+  const a = Math.min(Math.max(age, G.ages[0]), G.ages[1]);
+  let b = 0;
+  for (const c of G.gapCuts) if (c <= gap) b++;
+  const mk = a * 8 + b, hit = GROW_MEMO.get(mk);
+  if (hit) return hit;
+  let out = G.cells[a + ":" + b];
+  if (!out) { out = [0, 0, 0]; for (const [lo, hi, row] of G.fallback) if (lo <= a && a <= hi) { out = row[b]; break; } }
+  GROW_MEMO.set(mk, out);
+  return out;
 };
 const projCA = r => {  // [p10, median, p90] CA in 12 months, or null; cached on the row
   if (r._proj !== undefined) return r._proj;
@@ -555,18 +574,82 @@ const projCA = r => {  // [p10, median, p90] CA in 12 months, or null; cached on
   const lo = Math.max(1, pyRound(mid - Math.pow((p50 - p10) ** 2, .5))), hi = Math.min(cap, pyRound(mid + Math.pow((p90 - p50) ** 2, .5))), m = pyRound(mid);
   return (r._proj = [Math.min(lo, m), m, Math.max(hi, m)]);
 };
+// Two 12-month steps, exactly as score.py project_ca(months=24) without momentum: the second from the first's unrounded median, age + 1, gap to PA from his
+// rounded CA; the band widens as the square root of the summed squared half-widths. [p10, median, p90], or null; cached on the row
+const projCA24 = r => {
+  if (r._proj24 !== undefined) return r._proj24;
+  const G = WORLD.growth;
+  if (!G || r.ca == null || r.pa == null || r.age == null) return (r._proj24 = null);
+  const cap = Math.max(r.pa, r.ca);
+  let mid = r.ca, lo2 = 0, hi2 = 0, age = r.age;
+  for (let step = 0; step < 2; step++) {
+    const [p10, p50, p90] = growCell(G, age, r.pa - pyRound(mid));
+    let adj = 0;
+    if (age <= G.adjAge && r.pa - pyRound(mid) >= G.adjGap) {
+      if (r.prof != null) { let i = 0; for (const c of G.profCuts) if (r.prof >= c) i++; adj += G.prof[i]; }
+      if (r.amb != null) { let i = 0; for (const c of G.ambCuts) if (r.amb >= c) i++; adj += G.amb[i]; }
+    }
+    mid = Math.min(cap, Math.max(1, mid + p50 + adj));
+    lo2 += (p50 - p10) ** 2; hi2 += (p90 - p50) ** 2; age++;
+  }
+  const m = pyRound(mid), lo = Math.max(1, pyRound(mid - Math.sqrt(lo2))), hi = Math.min(cap, pyRound(mid + Math.sqrt(hi2)));
+  return (r._proj24 = [Math.min(lo, m), m, Math.max(hi, m)]);
+};
+// Gain 2y = Gain + k x (median CA in 24 months - CA now), k = the score per CA point of the group that gave the Gain (WORLD.bars[].k). Lazy: on first read
+const g2Of = r => {
+  const o = r.sc || ensure(r).sc;
+  if (o.g2 !== undefined) return o.g2;
+  const g = o.gain;
+  if (g == null) return (o.g2 = null);
+  const p = projCA24(r);
+  if (!p) return (o.g2 = g);
+  const k = o.gainAt[0].k ?? 0.05;
+  o.g2p = p;
+  return (o.g2 = g + k * (p[1] - r.ca));
+};
+const g2TipOf = r => { const o = r.sc; if (!o || o.g2 == null || !o.g2p) return null; const p = o.g2p; return `Gain now ${FMT.gain(o.gain)}, CA ${r.ca} → ${p[1]} in 2 years (p10 ${p[0]}, p90 ${p[2]}), × ${o.gainAt[0].k ?? 0.05} score per CA`; };
 const ensure = r => {  // score a world row (once): r.sc = { positions, best, score, vsAge, win, pts, gain, posText, posHtml }
   if (r.sc) return r;
   r.sc = scoreString(r.s, r.keeper, r.age, r.pos);
   r.sc.gain = gainOf(r, r.sc);
-  if (r.pos) posInfo(r, r.sc);
-  return r;
+  return r;  // posText / posHtml: on demand (the getters below), they sort and join strings
 };
 if (WORLD) Object.defineProperty(WorldRow.prototype, "proj", { configurable: true, get() { return projCA(this)?.[1] ?? null; } });
-if (WORLD) for (const k of [...POSITIONS, "best", "bestOff", "score", "vsAge", "win", "pts", "gain", "posText", "posHtml"])
+if (WORLD) for (const k of [...POSITIONS, "best", "bestOff", "score", "vsAge", "win", "pts", "gain"])
   Object.defineProperty(WorldRow.prototype, k, { configurable: true, get() { return (this.sc || ensure(this).sc)[k]; } });
-const ROWS = !WORLD ? DATA : WORLD.rows.map(([uid, name, ci, di, nat, age, foot, wage, value, rep, keeper, minutes, rating, s, pers, pos, loanFrom, cdays, ca, pa, clubRep, prof, amb, rfoot]) =>
-  new WorldRow(uid, name, pos, loanFrom, WORLD.clubs[ci] || "Free agent", WORLD.divs[di] || null, nat, age, foot, wage, value, rep, !!keeper, minutes, rating, s, pers == null ? null : pers / 100, cdays, ca, pa, clubRep, prof, amb, rfoot));
+if (WORLD) Object.defineProperty(WorldRow.prototype, "g2", { configurable: true, get() { return g2Of(this); } });
+if (WORLD) for (const k of ["posText", "posHtml"])
+  Object.defineProperty(WorldRow.prototype, k, { configurable: true, get() { const o = (this.sc || ensure(this).sc); if (o.posText === undefined) { if (this.pos) posInfo(this, o); else o.posText = o.posHtml = undefined; } return o[k]; } });
+const worldRow = ([uid, name, ci, di, nat, age, foot, wage, value, rep, keeper, minutes, rating, s, pers, pos, loanFrom, cdays, ca, pa, clubRep, prof, amb, rfoot]) =>
+  new WorldRow(uid, name, pos, loanFrom, WORLD.clubs[ci] || "Free agent", WORLD.divs[di] || null, nat, age, foot, wage, value, rep, !!keeper, minutes, rating, s, pers == null ? null : pers / 100, cdays, ca, pa, clubRep, prof, amb, rfoot);
+const ROWS = !WORLD ? DATA : WORLD.rows.map(worldRow);
+// Whole database (players page, key z): every other player of the world file, in world/<n>.js chunks (WORLDMORE(n, rows), the same compact rows) that load
+// on demand by script tag (works from file://). `wholeRows` = ROWS + the extra rows, built once when the last chunk is in; off = the target set again
+const MORE = { chunks: [], loaded: 0, state: "off", rows: null };  // state: off | loading | on | error
+let wholeRows = null;
+function WORLDMORE(n, rows) {
+  MORE.chunks[n] = rows;
+  if (++MORE.loaded < WORLD.moreChunks) { render(false); return; }
+  const extra = [].concat(...MORE.chunks).map(worldRow);
+  wholeRows = ROWS.concat(extra);
+  MORE.chunks = [];  // the compact rows are only needed to build the WorldRows
+  MORE.state = MORE.state === "loading" ? "on" : MORE.state;
+  cur.r = 0; render();
+}
+const SRC = () => MORE.state === "on" && wholeRows ? wholeRows : ROWS;
+function setWhole(on) {
+  if (!WORLD || !WORLD.moreChunks) return;
+  if (!on) { MORE.state = "off"; cur.r = 0; render(); return; }
+  if (wholeRows) { MORE.state = "on"; cur.r = 0; render(); return; }
+  if (MORE.state === "loading") return;
+  MORE.state = "loading"; MORE.loaded = 0; MORE.chunks = [];
+  for (let n = 0; n < WORLD.moreChunks; n++) {
+    const s = document.createElement("script"); s.src = `world/${n}.js`;
+    s.onerror = () => { MORE.state = "error"; render(false); };
+    document.head.appendChild(s);
+  }
+  render(false);
+}
 // Positions (from the save: score.py FM_POSITIONS): FM's 1–20 rating for each, one letter each (A = 1 … T = 20); POS_CODES is above SCORE
 const PITCH = [[null, "ST", null], ["AML", "AMC", "AMR"], ["ML", "MC", "MR"], ["WBL", "DM", "WBR"], ["DL", "DC", "DR"], [null, "SW", null], [null, "GK", null]];  // the pop-over, top = attack: all 15 of FM's positions
 const NATURAL = BANDS[0], ACCOMPLISHED = BANDS[1];  // FM's natural (18+) and accomplished (13+): BANDS
@@ -607,6 +690,8 @@ const EU_SET = WORLD ? new Set(WORLD.euEea) : new Set();
 const nonEuTag = r => r.nat && !EU_SET.has(r.nat) ? `<span class="noneu" title="${esc(WORLD.nonEuNotes[r.nat] || `nationality ${r.nat}: not in the EU / EEA`)}. The save holds one nationality per player and no work-permit data: check in FM.">non-EU</span>` : "";
 // Teams (squad page, once an import has written team_slot): All, then one team at a time. TEAMS = [{slot, label, title, n}] (score.py squad_teams); teamSel = a slot, or null for all
 const TEAMS = EXTRAS.teams || [];
+const N_LEAVING = PAGE === "squad" ? ROWS.filter(r => r.leaving).length : 0;  // players with an agreed move away (score.py leaving()): hidden unless "N leaving (show)" is ticked
+let showLeaving = false;
 let teamSel = null;
 let briefOpen = true;  // the squad page's decision brief (TILE_RENDER.brief): open or collapsed, saved with the page state
 // Staff candidate filters (staff page, keys a / w), two independent ticks held in `sfMode` ("", "a", "w" or "aw"): a = free agents, w = "likely" (at a club below yours in your nation); neither = everyone, one = that kind, both = free or likely (score.py staff_filtered). Saved with the page state (`sf2`; an old `sf` "a" stays a, an old "w" (willing = free + likely) becomes both)
@@ -696,9 +781,11 @@ function refresh() {
   const { tests, bad } = parseFilter(input.value);
   input.classList.toggle("bad", bad);
   const on = TOGGLES.filter(t => toggles[t.key]);
-  base = BATCHES.length ? ROWS.filter(r => r.batches.includes(batch)) : on.length ? ROWS.filter(r => on.every(t => t.test(r))) : ROWS;
+  const src = SRC();
+  base = BATCHES.length ? ROWS.filter(r => r.batches.includes(batch)) : on.length ? src.filter(r => on.every(t => t.test(r))) : src;
   if (WORLD && !BATCHES.length && REGION_TEST[region]) base = base.filter(REGION_TEST[region]);
   if (teamSel !== null) base = base.filter(r => r.tslot === teamSel);
+  if (N_LEAVING && !showLeaving) base = base.filter(r => !r.leaving);
   const need = Object.entries(posSel);
   // the Pos column shows (after the name) while any position is set
   const ci = COLS.indexOf(POS_COL);
@@ -722,21 +809,24 @@ function render(again = true) {
   pageStart = cardMode() ? 0 : Math.floor(cur.r / PAGE_ROWS) * PAGE_ROWS;  // the page of PAGE_ROWS rows the cursor is on (the card view shows them all)
   const shown = view.slice(pageStart, pageStart + PAGE_ROWS), n = x => x.toLocaleString("en-GB");
   // "1–100 of 700 (3,434 before toggles)": the rows shown, those that pass, and what's left out by the toggles (or by the filter, with no toggles)
-  const before = TOGGLES.length ? (ROWS.length !== base.length ? `${n(ROWS.length)} before toggles` : "") : (base.length !== view.length ? `${n(base.length)} before the filter` : "");
+  const before = TOGGLES.length ? (SRC().length !== base.length ? `${n(SRC().length)} before toggles` : "") : (base.length !== view.length ? `${n(base.length)} before the filter` : "");
   document.getElementById("count").textContent = (view.length > PAGE_ROWS ? `${n(pageStart + 1)}–${n(pageStart + shown.length)} of ${n(view.length)}` : `${n(view.length)} ${view.length === 1 ? "row" : "rows"}`) + (before ? ` (${before})` : "");
   const pager = document.getElementById("pager"), pages = Math.ceil(view.length / PAGE_ROWS), pg = pageStart / PAGE_ROWS + 1;
   pager.style.display = pages > 1 && !cardMode() ? "block" : "none";
   document.body.classList.toggle("cardmode", cardMode());
+  document.getElementById("moved").textContent = WORLD && WORLD.moved ? `${n(WORLD.moved)} players with an agreed move hidden` : "";
   pager.innerHTML = `page <b>${pg}</b> of ${pages}` + (pg < pages ? ` · <a data-step="1"><b>n</b> next</a>` : "") + (pg > 1 ? ` · <a data-step="-1"><b>p</b> previous</a>` : "");
   const tg = document.getElementById("toggles");
-  tg.style.display = TOGGLES.length || HAS_MORE || TEAMS.length || SF_ON || CARDS_OK ? "inline-flex" : "none";
+  tg.style.display = TOGGLES.length || HAS_MORE || TEAMS.length || SF_ON || CARDS_OK || N_LEAVING ? "inline-flex" : "none";
   const pill = (on, attr, label, title) => `<button ${attr} class="${on ? "on" : ""}" aria-pressed="${on}" title="${esc(title)}">${label}</button>`;
   tg.innerHTML = (!CARDS_OK ? "" : `<span class="seg" role="group" aria-label="View"><button data-view="cards" class="${cardView ? "on" : ""}" aria-pressed="${cardView}" title="player cards (key k)">Cards</button><button data-view="table" class="${cardView ? "" : "on"}" aria-pressed="${!cardView}" title="the table: every column, sortable (key k)">Table</button></span>`)
     + (!TEAMS.length ? "" : pill(teamSel === null, 'data-team="all"', `All ${n(ROWS.length)}`, `every player at the club (key t cycles the teams)`)
     + TEAMS.map(t => pill(teamSel === t.slot, `data-team="${t.slot}"`, `${esc(t.label)} ${n(t.n)}`, `${t.title} (key t cycles the teams)`)).join(""))
     + (WORLD ? `<span class="seg">${WORLD.regionLabels.map(([k, l]) => `<button data-region="${k}" class="${region === k ? "on" : ""}" aria-pressed="${region === k}" title="${k === "home" ? `home (${WORLD.myNat}): clubs and free agents in your country` : k === "all" ? "every region" : `players at clubs in ${l} (free agents: by nationality)`} (key h cycles the regions)"><u>${k === "home" ? "h" : ""}</u>${k === "home" ? `ome (${WORLD.myNat})` : l}</button>`).join("")}</span>` : "")
     + TOGGLES.map(t => `<button data-t="${t.key}" class="${toggles[t.key] ? "on" : ""}" aria-pressed="${!!toggles[t.key]}" title="${t.title} (key ${t.hint})">${t.label}</button>`).join("")
+    + (WORLD && WORLD.moreChunks ? `<button data-whole="1" class="${MORE.state === "on" || MORE.state === "loading" ? "on" : ""}" aria-pressed="${MORE.state === "on"}" title="whole database: add every other player in the save (${n(WORLD.moreRows)} more than the ${n(ROWS.length)} possible targets shown at first); the toggles, region and filter still apply. Loads ${WORLD.moreChunks} files from world/ the first time; not remembered between visits (key z)">${MORE.state === "loading" ? `loading… ${MORE.loaded}/${WORLD.moreChunks}` : MORE.state === "error" ? "whole database: could not load world/" : "whole database (<u>z</u>)"}</button>` : "")
     + (SF_ON ? Object.entries(SF_BTN).map(([k, b]) => `<button data-sf="${k}" class="${sfMode.includes(k) ? "on" : ""}" aria-pressed="${sfMode.includes(k)}" title="${esc(b.title)}">${b.label}</button>`).join("") : "")
+    + (N_LEAVING ? pill(showLeaving, 'data-leaving="1"', `${N_LEAVING} leaving${showLeaving ? " (hide)" : " (show)"}`, "players with an agreed move away that has not started yet (sold, or a pre-contract elsewhere): hidden from the squad by default; still in the save, left out of the XI and the plans") : "")
     + (HAS_MORE ? `<button data-t="allcols" class="${allCols ? "on" : ""}" aria-pressed="${allCols}" title="show every column: ${PAGE === "squad" ? "Value, the score at each position, %win, GKpts" : "%win, vs Age, the score at each position, GKpts, Pot gap"} (key v)">all columns (<u>v</u>)</button>` : "");
   renderPos();
   if (BATCHES.length) {
@@ -769,7 +859,8 @@ function render(again = true) {
     if (c.fmt === "cdate") return `<td class="num ${v <= 6 ? "t0" : v <= 12 ? "t2" : ""}${at}" title="${esc(r.cend || cdateFull(r.cdays))}: ${v} months left">${r.cend ? MONTHS[+r.cend.slice(5, 7) - 1] + " " + r.cend.slice(2, 4) : cdateShort(r.cdays)}</td>`;
     if (c.fmt === "proj") { const p = projCA(r); return `<td class="num${at}" title="CA in 12 months: ${p[0]}–${p[2]} (10th–90th percentile), median ${p[1]}. No momentum.">${p[1]}</td>`; }
     if (c.fmt === "yesno") return `<td class="${v === "yes" ? "t4" : "dim"}${at}">${v}</td>`;
-    if (c.fmt === "gain" && r.sc?.gainTip) return `<td class="num ${tier(v, RANGE.gain)}${at}" title="${esc(r.sc.gainTip)}">${FMT.gain(v)}</td>`;
+    if (c.fmt === "gain2") return `<td class="num ${tier(v, RANGE.gain2)}${at}"${g2TipOf(r) ? ` title="${esc(g2TipOf(r))}"` : ""}>${FMT.gain2(v)}</td>`;
+    if (c.fmt === "gain" && gainTipOf(r.sc)) return `<td class="num ${tier(v, RANGE.gain)}${at}" title="${esc(gainTipOf(r.sc))}">${FMT.gain(v)}</td>`;
     if (c.fmt === "f1" && r.pos) { const fc = famCell(c.key, r.pos); if (fc) return `<td class="num${fc[0]}${at}" title="${fc[1]}">${scoreChip(v)}</td>`; }
     if (c.fmt === "f1" || c.fmt === "score") return `<td class="num${at}" data-sort="${v}">${scoreChip(v)}</td>`;
     if (c.fmt) return `<td class="num ${c.dimUnder && (r[c.dimUnder[0]] ?? 0) < c.dimUnder[1] ? "dim" : tier(v, RANGE[c.fmt])}${at}">${FMT[c.fmt](v)}</td>`;  // dimUnder: [minutes key, minutes]: too few to trust
@@ -899,6 +990,7 @@ document.addEventListener("keydown", e => {
   }
   if (PAGES[e.key] && PAGES[e.key] !== PAGE) { location.href = PAGES[e.key] + ".html"; return; }
   if (PAGE === "signings" && e.key === "f") { setFund(!xiFund); renderTiles(); e.preventDefault(); return; }
+  if (PAGE === "signings" && e.key === "d") { setAll(!xiAll); renderTiles(); e.preventDefault(); return; }
   if (PAGE === "signings" && e.key === "w") { setVfm(!xiVfm); renderTiles(); e.preventDefault(); return; }
   if (PAGE === "signings" && (e.key === "a" || e.key === "e")) { xiMode = xiMode === e.key ? "" : e.key; renderTiles(); e.preventDefault(); return; }
   if (SF_ON && (e.key === "a" || e.key === "w")) { setStaffFilter(e.key); e.preventDefault(); return; }
@@ -911,6 +1003,7 @@ document.addEventListener("keydown", e => {
   else if (e.key === "s" && cardMode()) cycleCardSort();
   else if (e.key === "v" && HAS_MORE) flip("allcols");
   else if (e.key === "t" && TEAMS.length) pickTeam("next");
+  else if (e.key === "z" && WORLD && WORLD.moreChunks) setWhole(MORE.state !== "on" && MORE.state !== "loading");
   else if (e.key === "h" && WORLD) setRegion(REGION_KEYS[(REGION_KEYS.indexOf(region) + 1) % REGION_KEYS.length]);
   else if (move) {  // the arrows move the cursor within this page; n / p change page
     if (cardMode()) cur.r += move[1] + move[0] * cardCols(); else { cur.r += move[0]; cur.c += move[1]; }
@@ -1402,7 +1495,7 @@ function renderStats() {
   const stat = (big, lab, cls = "", tip = "") => `<div class="stat ${cls}"${tip ? ` title="${esc(tip)}"` : ""}><div class="big">${big}</div><div class="lab">${lab}</div></div>`;
   let items = [];
   if (PAGE === "squad") {
-    const S = EXTRAS.stats || {}, first = ROWS.filter(r => r.tslot === 0), t0 = TEAMS.find(t => t.slot === 0);
+    const S = EXTRAS.stats || {}, first = ROWS.filter(r => r.tslot === 0 && !r.leaving), t0 = TEAMS.find(t => t.slot === 0);
     const avg = first.filter(r => r.score != null).reduce((a, r, _, l) => a + r.score / l.length, 0);
     const ct = (EXTRAS.top || []).find(t => t.kind === "contracts");
     if (S.room != null) items.push(stat(moneyS(S.room) + "<small>/wk</small>", S.room < 0 ? "wage room: over the wage budget" : "wage room", S.room < 0 ? "bad" : "good", S.wageBudget != null ? `payroll ${FMT.money(S.payroll)}/wk against a wage budget of ${FMT.money(S.wageBudget)}/wk` : ""));
@@ -1514,7 +1607,7 @@ TILE_RENDER.staffBeat = f0 => {
     <div class="sub">per role: the best staff in the game (employed or free agents, within your wage budget) who'd beat the weakest person holding that job (the one he'd replace), or fill a vacancy; gain = score minus the one replaced</div>
     <div class="tiles">${f.roles.map(staffCandsTile).join("")}</div></details>`;
 };
-const sectionHtml = f => `<div class="section">${f.section}${f.xi ? ` <button id="xifree" class="${xiMode === "a" ? "on" : ""}" title="signings: free agents only (a)">free <u>a</u>gents only</button><button id="xipre" class="${xiMode === "e" ? "on" : ""}" title="signings: free agents and contracts ending within 6 months, who can sign a pre-contract for no fee (e)">pr<u>e</u>-contract / free</button><button id="xivfm" class="${xiVfm ? "on" : ""}" title="signings: rank each group by gain per 1M of two-year cost (fee plus two years of wages) instead of by gain (w)">value for money (<u>w</u>)</button><button id="xifund" class="${xiFund ? "on" : ""}" title="signings: add the sell list's value to the transfer budget and its wages to the wage room, and say who to sell for each player who only fits that way (f)"><u>f</u>unded by sales</button>` : ""}</div>`;
+const sectionHtml = f => `<div class="section">${f.section}${f.xi ? ` <button id="xifree" class="${xiMode === "a" ? "on" : ""}" title="signings: free agents only (a)">free <u>a</u>gents only</button><button id="xipre" class="${xiMode === "e" ? "on" : ""}" title="signings: free agents and contracts ending within 6 months, who can sign a pre-contract for no fee (e)">pr<u>e</u>-contract / free</button><button id="xivfm" class="${xiVfm ? "on" : ""}" title="signings: rank each group by gain per 1M of two-year cost (fee plus two years of wages) instead of by gain (w)">value for money (<u>w</u>)</button><button id="xifund" class="${xiFund ? "on" : ""}" title="signings: add the sell list's value to the transfer budget and its wages to the wage room, and say who to sell for each player who only fits that way (f)"><u>f</u>unded by sales</button><button id="xiall" class="${xiAll ? "on" : ""}" title="signings: the whole database: lists everyone in the game who beats the starter, including players above the reputation cap (tagged unlikely: they won't join) and Not for Sale players (tagged not for sale), with no fee cap; the budget views (funded by sales) don't apply while it is on (d)">whole <u>d</u>atabase</button>` : ""}</div>`;
 const tileHtml = f => TILE_RENDER[f.kind] ? TILE_RENDER[f.kind](f) : f.note ? `<div class="tile xi note">${esc(f.note)}</div>` : f.section ? sectionHtml(f) : f.medians ? medianTile(f) : f.xi ? xiTile(f) : f.youth ? youthTile(f) : f.xiCands ? xiCandsTile(f) : f.sell ? sellTile(f) : f.young ? youngTile(f) : f.staffCands ? staffCandsTile(f) : staffFilterTile(f);
 function renderTileList(list, el) {
   el.className = "tiles";
@@ -1552,17 +1645,21 @@ let xiVfm = false;  // the XI signings ranked by gain per 1M of two-year cost (w
 try { xiVfm = localStorage.getItem("fm:__SAVE__:vfm") === "1"; } catch (e) {}
 let xiFund = false;  // the XI signings with the sell list sold (f); remembered between visits
 try { xiFund = localStorage.getItem("fm:__SAVE__:fund") === "1"; } catch (e) {}
+let xiAll = false;  // the XI signings from the whole database: no reputation cap, Not for Sale included, no fee cap (d); remembered between visits
+try { xiAll = localStorage.getItem("fm:__SAVE__:whole") === "1"; } catch (e) {}
+function setAll(on) { xiAll = on; try { localStorage.setItem("fm:__SAVE__:whole", on ? "1" : "0"); } catch (e) {} }
 function setFund(on) { xiFund = on; try { localStorage.setItem("fm:__SAVE__:fund", on ? "1" : "0"); } catch (e) {} }
 const moneyS = v => (v < 0 ? "−" : "") + FMT.money(Math.abs(v));  // FMT.money with a minus sign for a negative amount (a wage room used up)
 function setVfm(on) { xiVfm = on; try { localStorage.setItem("fm:__SAVE__:vfm", on ? "1" : "0"); } catch (e) {} }
 const costCell = c => `<td class="num dim" data-sort="${c.cost}" title="${c.pre || c.club === "Free agent" ? "no fee" : "fee " + FMT.money(c.value)} + two years of his wage or the estimate if larger">${FMT.money(c.cost)}</td>`;
 document.addEventListener("click", e => {
-  const b = PAGE === "signings" && e.target.closest("#xifree, #xipre, #xivfm, #xifund");
+  const b = PAGE === "signings" && e.target.closest("#xifree, #xipre, #xivfm, #xifund, #xiall");
   if (b && b.id === "xivfm") { setVfm(!xiVfm); renderTiles(); }
+  else if (b && b.id === "xiall") { setAll(!xiAll); renderTiles(); }
   else if (b && b.id === "xifund") { setFund(!xiFund); renderTiles(); }
   else if (b) { const k = b.id === "xifree" ? "a" : "e"; xiMode = xiMode === k ? "" : k; renderTiles(); }
 });
-const trnTag = c => footPill(c) + footNoteTag(c) + (c && c.fam ? ` <span class="trn ${c.fam === "competent" ? "fy" : "fo"}" title="${c.fam === "competent" ? "competent here (yellow): scored ×0.97" : "can be trained here (orange, unconvincing): scored ×0.93"}">trainable</span>` : "");  // (also the preferred foot pill and the foot rule's note)
+const trnTag = c => footPill(c) + footNoteTag(c) + (c && c.famOop ? ` <span class="trn ${c.famOop.includes("competent") ? "fy" : "fo"}" title="out of possession he is only ${c.famOop.includes("competent") ? "competent" : "unconvincing"} at that position: the score follows his in-possession position (the phase that matters most), here he only has to be unconvincing or better">${esc(c.famOop)}</span>` : "") + (c && c.fam ? ` <span class="trn ${c.fam === "competent" ? "fy" : "fo"}" title="${c.fam === "competent" ? "competent here (yellow): scored ×0.97" : "can be trained here (orange, unconvincing): scored ×0.93"}">trainable</span>` : "");  // (also the preferred foot pill and the foot rule's note)
 const caTag = c => c.ca != null ? ` <span class="sub" title="current / potential ability, FM's 1–200">${c.ca}·${c.pa ?? "?"}</span>` : "";
 const xiWho = p => p ? `${esc(p.name)}<span class="sub"> ${p.age ?? ""}</span>${trnTag(p)}${caTag(p)}` : `<span class="sub">–</span>`;
 const XI_POS = { GK: "goalkeeper", CB: "centre-back", FB: "full-back", WB: "wing-back", DM: "defensive midfielder", CM: "central midfielder",
@@ -1574,14 +1671,14 @@ function xiTileBody(f) {
   const cell = p => p ? `<td>${xiWho(p)}</td><td class="num${p.mins == null ? " dim" : ""}" title="minutes this season">${p.mins ?? "–"}</td>
       <td class="num${p.rating == null || (p.mins || 0) < rel ? " dim" : ""}" title="${(p.mins || 0) < rel ? `average rating this season, from under ${rel} minutes: not reliable` : "average rating this season"}">${p.rating != null ? p.rating.toFixed(2) : "–"}</td>${contractCell(p)}
       <td class="num" data-sort="${p.score}">${scoreChip(p.score)}</td>` : `<td class="dim">–</td><td class="num dim">–</td><td class="num dim">–</td><td class="num dim">–</td><td class="num dim">–</td>`;
-  return `<div class="ttitle">${esc(f.pos)}${f.name ? " · " + esc(f.name) : ""} <span class="sub">· ${f.n} players in your squad, not counting those out on loan${budget ? ` · Budget: ${esc(budget)}` : ""}</span></div>
+  return `<div class="ttitle"${f.how ? ` title="${esc(f.how)}"` : ""}>${esc(f.pos)}${f.name ? " · " + esc(f.name) : ""} <span class="sub">· ${f.n} players in your squad, not counting those out on loan${budget ? ` · Budget: ${esc(budget)}` : ""}${f.how ? ` · ${esc(f.how)}` : ""}</span></div>
     <table>
     <thead><tr><th>Slot</th><th>Starter</th><th class="num">Mins</th><th class="num">Rating</th><th class="num">Contract</th><th class="num" title="position score plus the slot's role attributes, 1–20">Score</th>
       <th title="the second XI: the same assignment run again on the players not in the XI, so each cover covers one slot">Cover</th><th class="num">Mins</th><th class="num">Rating</th><th class="num">Contract</th><th class="num" title="position score plus the slot's role attributes, 1–20">Score</th>
       <th class="num" title="starter minus cover; red above 1.5: thin cover">Gap</th></tr></thead>
     <tbody>${f.slots.map(s => {
       const gap = s.player && s.backup ? s.player.score - s.backup.score : null;
-      return `<tr><td class="slot" title="scored on ${esc(XI_POS[s.pos] || s.pos)} weights${s.roles.length ? "; roles: " + esc(s.roles.join(" / ")) : ""}">${esc(s.slot)}${s.roles.length ? ` <span class="sub">${esc(s.roles.join(" / "))}</span>` : ""}</td>
+      return `<tr><td class="slot" title="scored on ${esc(XI_POS[s.pos] || s.pos)}${s.pos2 ? ` (in possession) and ${esc(XI_POS[s.pos2] || s.pos2)} (out of possession), averaged` : ""} weights${s.roles.length ? "; roles: " + esc(s.roles.join(" / ")) : ""}">${esc(s.slot)}${s.roles.length ? ` <span class="sub">${esc(s.roles.join(" / "))}</span>` : ""}</td>
       ${s.player ? cell(s.player) : `<td class="dim" colspan="5">no eligible player</td>`}${cell(s.backup)}
       <td class="num ${gap != null && gap > XI_THIN ? "t0" : "dim"}" title="${gap == null ? "no cover who can play the slot" : "starter minus cover"}">${gap == null ? "–" : gap.toFixed(1)}</td></tr>`;
     }).join("")}</tbody>
@@ -1667,13 +1764,14 @@ const maybeOf = c => c.club === "Free agent" ? ["free", "t4", "a free agent: no 
   : c.pers == null ? ["–", "dim", "unknown: the model of who'd consider joining you was fitted on English and Scottish clubs"]
   : [c.pers + "%", c.pers >= 70 ? "t4" : c.pers >= 30 ? "t2" : "t0", "chance they'd consider a transfer to you"];
 const fact = (label, val, cls = "", tip = "") => `<div${tip ? ` title="${esc(tip)}"` : ""}><small>${label}</small><span class="${cls}">${val}</span></div>`;
-const feeFact = c => c.pre || c.club === "Free agent" ? fact("Fee", "no fee", "dim", c.pre ? "pre-contract: no fee" : "free agent: no fee") : fact("Fee", FMT.money(c.value), "", "transfer fee: the value");
+const feeFact = c => c.nfs ? fact("Fee", c.value ? FMT.money(c.value) : "n/a", "dim", "Not for Sale: " + (c.value ? "his value, but the club won't sell" : "no value on record")) : c.pre || c.club === "Free agent" ? fact("Fee", "no fee", "dim", c.pre ? "pre-contract: no fee" : "free agent: no fee") : fact("Fee", FMT.money(c.value), "", "transfer fee: the value");
 const wkFact = c => {
   const wk = Math.max(c.wage || 0, c.est || 0), isEst = c.est != null && c.est > (c.wage || 0);
   return fact("Cost/w", wk ? (isEst ? "~" : "") + FMT.money(wk) : "–", wk && isEst ? "" : "dim", `${c.wage != null ? "current wage " + FMT.money(c.wage) : "no wage on record"}${c.est != null ? "; estimate " + FMT.money(c.est) + " (what a club of your reputation might pay him, not FM's number)" : ""}; counts as the larger`);
 };
 const contractFact = c => fact("Ends", `${cShort(c.cend)}${c.pre ? ` <span class="pre" title="contract ends within 6 months: he can sign a pre-contract with you, no fee">pre</span>` : ""}`, c.cdays != null && c.cdays <= 183 ? "t2" : "", c.cend ? "contract ends " + c.cend : "");
-const candTags = c => [...(c.fcode ? [`<span class="xtag" title="${esc(c.ftip || "")}">${esc(c.fcode)} foot</span>`] : []), ...(c.footNote ? [`<span class="xtag orange" title="${esc(c.footNote)}">foot ${esc(c.footNote.split(":")[0])}</span>`] : []), ...(c.warn || []).map(([t, tip]) => `<span class="xtag orange" title="${esc(tip)}">⚠ ${esc(t)}</span>`),
+const candTags = c => [...(c.unlikely ? [`<span class="xtag red" title="reputation above the cap (1.2× yours): he won't join">unlikely: reputation</span>`] : []), ...(c.nfs ? [`<span class="xtag red" title="FM's Not for Sale: his club won't sell">not for sale</span>`] : []), ...(c.fcode ? [`<span class="xtag" title="${esc(c.ftip || "")}">${esc(c.fcode)} foot</span>`] : []), ...(c.footNote ? [`<span class="xtag orange" title="${esc(c.footNote)}">foot ${esc(c.footNote.split(":")[0])}</span>`] : []), ...(c.warn || []).map(([t, tip]) => `<span class="xtag orange" title="${esc(tip)}">⚠ ${esc(t)}</span>`),
+  c.famOop ? `<span class="xtag ${c.famOop.includes("competent") ? "yellow" : "orange"}" title="out of possession he is only ${c.famOop.includes("competent") ? "competent" : "unconvincing"} there; the score follows his in-possession position, so this costs nothing">${esc(c.famOop)}</span>` : "",
   c.fam ? `<span class="xtag ${c.fam === "competent" ? "yellow" : "orange"}" title="${c.fam === "competent" ? "competent here: scored ×0.97" : "can be trained here (unconvincing): scored ×0.93"}">trainable</span>` : "",
   ...(c.also && c.also.length ? [`<span class="xtag" title="he also beats the weakest starter of ${esc(c.also.join(" and "))}; listed here where his gain is highest">also ${esc(c.also.join(", "))}</span>`] : [])].join("");
 function candCard(c, f) {
@@ -1687,13 +1785,14 @@ function candCard(c, f) {
     <div class="tags">${candTags(c)}</div>${salesLine(c) ? `<div class="salesln">${salesLine(c)}</div>` : ""}</article>`;
 }
 function xiCandsTile(f0) {
-  const f = xiFund ? { ...f0, ...f0.fund } : f0;  // the funded view's lists replace the plain ones
+  const f = xiAll && f0.all ? { ...f0, ...f0.all } : xiFund ? { ...f0, ...f0.fund } : f0;  // the whole database's lists, else the funded view's, replace the plain ones
   const all = xiVfm ? (xiMode === "a" ? f.freeV : xiMode === "e" ? f.preV : f.rowsV) : (xiMode === "a" ? f.free : xiMode === "e" ? f.pre : f.rows);
   const open = xiOpen.has(f.pos), show = f.show || 5, rows = open ? all : all.slice(0, show);
   const body = rows.length ? `<div class="cgrid">${rows.map(c => candCard(c, { ...f, _all: all })).join("")}</div>`
+    : !xiMode && f.movedTo && f.movedTo.length ? `<div class="dim">Candidates who'd beat ${esc(f.starter || "your starter")} are listed under ${f.movedTo.slice(0, 3).map(([l, n]) => `${esc(l)} (${n})`).join(", ")}: each player is shown once, where his gain is highest</div>`
     : `<div class="dim">${xiMode === "a" ? "no free agent" : xiMode === "e" ? "no free agent or expiring contract" : "no one in the save"} beats your starter${xiMode ? "" : xiFund ? " even with the sell list sold" : " within the budget"}</div>`;
   return `<div class="tile xi cands"><div class="ttitle">${esc(f.pos)} <span class="sub">· ${esc(f.title)}</span></div>
-    <div class="sub head2">${xiVfm ? `<b class="t4">by gain per 1M of 2-year cost</b> · ` : ""}${xiFund ? `<b class="t4">sell list sold</b> · ` : ""}${esc(f.sub)} · ${xiMode === "a" ? `${f.nFree} free agents` : xiMode === "e" ? `${f.nPre} free agents or contracts ending within 6 months` : `${f.n} players`}, best ${rows.length}
+    <div class="sub head2">${xiVfm ? `<b class="t4">by gain per 1M of 2-year cost</b> · ` : ""}${xiAll ? `<b class="t4">whole database</b>${f.nUnlikely || f.nNfs ? ` (${f.nUnlikely} unlikely to join, ${f.nNfs} not for sale)` : ""}, no fee cap · ` : xiFund ? `<b class="t4">sell list sold</b> · ` : ""}${esc(f.sub)} · ${xiMode === "a" ? `${f.nFree} free agents` : xiMode === "e" ? `${f.nPre} free agents or contracts ending within 6 months` : `${f.n} players`}, best ${rows.length}
       ${all.length > show ? `<button class="xibtn" data-more="${esc(f.pos)}">${open ? `show ${show}` : `show ${all.length}`}</button>` : ""}</div>${body}
     <div class="sub bybudget" title="the best gain over your weakest starter among everyone who would cost at most that in fees (free = free agents and pre-contracts), whatever your budget; wages not tested, see Cost/wk">Best gain by budget: ${f.steps.map((x, i) => `${stepName(signSum().stepAt[i], i)} ${x ? `<b class="${tier(x.gain, [0, 2])}" title="${esc(x.name)}, ${esc(x.club)}">+${x.gain.toFixed(1)}</b>` : "–"}`).join(" · ")}</div></div>`;
 }
@@ -1908,7 +2007,7 @@ document.getElementById("batch").addEventListener("click", () => BATCHES.length 
 document.getElementById("toggles").addEventListener("click", e => {
   const b = e.target.closest("button");
   if (!b) return;
-  if (b.dataset.view) setView(b.dataset.view === "cards"); else if (b.dataset.region) setRegion(b.dataset.region); else if (b.dataset.sf) setStaffFilter(b.dataset.sf); else if (b.dataset.team) pickTeam(b.dataset.team === "all" ? "all" : +b.dataset.team); else flip(b.dataset.t);
+  if (b.dataset.whole) setWhole(MORE.state !== "on" && MORE.state !== "loading"); else if (b.dataset.leaving) { showLeaving = !showLeaving; cur.r = 0; render(); } else if (b.dataset.view) setView(b.dataset.view === "cards"); else if (b.dataset.region) setRegion(b.dataset.region); else if (b.dataset.sf) setStaffFilter(b.dataset.sf); else if (b.dataset.team) pickTeam(b.dataset.team === "all" ? "all" : +b.dataset.team); else flip(b.dataset.t);
 });
 document.getElementById("pager").addEventListener("click", e => { const a = e.target.closest("a"); if (a) turnPage(+a.dataset.step); });
 help.addEventListener("click", e => { if (e.target === help) help.classList.remove("show"); });

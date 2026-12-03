@@ -51,10 +51,10 @@
   .head h1 { margin: 0; font-size: 26px; letter-spacing: -.02em; line-height: 1.15; }
   .head .sub { font-size: 13px; }
   /* every toggle / pill button: one look. Off = muted outline; on = accent text on a faint accent wash (no filled blocks) */
-  #toggles button, #xifree, #xipre, #xifund, #xivfm, .xibtn, #posbtn, .seg button, .helphint, #hint button, .pill
+  #toggles button, #xifree, #xipre, #xifund, #xivfm, #xiall, .xibtn, #posbtn, .seg button, .helphint, #hint button, .pill
     { font: inherit; font-size: 13px; font-weight: normal; color: var(--dim); background: transparent; border: 1px solid var(--line); border-radius: 999px; padding: 4px 13px; cursor: pointer; text-decoration: none; white-space: nowrap; }
-  #toggles button:hover, #xifree:hover, #xipre:hover, #xifund:hover, #xivfm:hover, .xibtn:hover, #posbtn:hover, .seg button:hover, .helphint:hover, #hint button:hover, .pill:hover { color: var(--fg); border-color: var(--dim); }
-  #toggles button.on, #xifree.on, #xipre.on, #xifund.on, #xivfm.on, #posbtn.on, .seg button.on, .pill.on
+  #toggles button:hover, #xifree:hover, #xipre:hover, #xifund:hover, #xivfm:hover, #xiall:hover, .xibtn:hover, #posbtn:hover, .seg button:hover, .helphint:hover, #hint button:hover, .pill:hover { color: var(--fg); border-color: var(--dim); }
+  #toggles button.on, #xifree.on, #xipre.on, #xifund.on, #xivfm.on, #xiall.on, #posbtn.on, .seg button.on, .pill.on
     { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); border-color: var(--accent); font-weight: 650; }
   #toggles button.on u, #posbtn.on u, #posbtn.on .pn, #posbtn.on .pa { color: inherit; }
   .pill .c { opacity: .7; margin-left: 4px; font-weight: 500; }
