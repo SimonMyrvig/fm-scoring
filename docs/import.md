@@ -1,4 +1,4 @@
-# Reading the save file and import speed (moved from AGENTS.md, verbatim)
+# Reading the save file, import speed and screenshot workflows
 
 ## Reading the save file
 
@@ -56,3 +56,74 @@ it runs the same import and rebuilds the pages; a save from another club or an o
 - score.py after fmsave: the staff / match / finance write-ups run in worker processes (`_Stages`) beside the players' world file; `players.csv` is a fifth of its old size to read; unemployed staff are carried over; one `Timing:` line. A re-import of the same game date (everything cached but the new world file): before 123 s, after ~100 s; the build with nothing changed ~7 s.
 - The page build is CPU-bound (~120 CPU-s over the workers, ~21 s wall at 6 cores): `write_world_history` (25 s under load), `xi_page` (17), `stage_players` (14), the two `similar_players` parts (12 each) and `staff_signings` (10) are the big ones; each worker re-reads the world file and rebuilds its own pools, so a faster build means sharing or dropping that work, not more workers.
 
+## Import errors, retry and the FM build note
+
+- **One retry on a layout error.** If `fmsave_read.py` fails with a layout error (stderr contains `layout differs`, `save layout` or `known build`: FM is a build newer than the installed fmsave), and the reader runs through the default `uvx` command, the import runs it once more with `uvx --refresh-package fmsave`, so uvx asks for a newer fmsave instead of reusing its cache. Any other failure is not retried, and a normal import never goes to the network (`refresh_cmd()`).
+- **Error message.** A failed read raises `ReadSaveFailed`. The console gets the full text: the exception line, a plain hint when it is a layout error ("fmsave can't read this FM build yet (FM was probably updated): wait for a new fmsave release, then run update again"), and the last ~1500 characters of fmsave's stderr. The status chip on the pages gets only the short form: the exception line plus the hint, at most `CHIP_MAX` (290) characters (`read_failure()`). If the retry also hits the layout error the hint says no newer fmsave can read it yet; if the retry failed for another reason (offline, uv), the first run's error is kept and the retry's problem is only a console note (`retry_failure()`).
+- **Import marker.** `world/<date>_import.json` (`{"build": ..., "known_build": ...}`) records the FM build of the import. It is written last, through a temporary file and `os.replace`, so a failed or interrupted import leaves none.
+- **Unverified-build note.** `build_warning()` reads the newest `world/*_import.json`; when `known_build` is false every page header gets a red tag "FM build X not verified by fmsave: check a few values against FM" (fmsave reads the build with its nearest known layout, so some values could be wrong). No file, a file that isn't a JSON object, or `known_build` true: no note.
+- Status at the time of writing: FM build 27.2.0 (Dec 2026) is not readable by fmsave 0.18.1 (fmsave issue #172).
+
+## Adding screenshots
+
+The user says something like "new screenshots".
+
+1. **Find them:** `python3 score.py screenshots` lists images from the last 10 minutes in `screenshots_dir`
+   (`--minutes N` to look further back). The OS takes a few seconds to write them, so if they're missing wait ~5s and look again.
+   Open each and skip any that aren't FM.
+2. **Read from each screenshot:**
+   - **Game date**, top right, day first: `30/6/2025` → `2025-06-30`.
+   - **Managed club**: the crest at FM's far top-left.
+   - **View**: if the columns are goalkeeping attributes (Handling, Reflexes…) it's `gk`, otherwise `outfield`.
+   - **Club**: on a squad screen, the name above the table; on search results, the Club column
+     (`-` = `Free agent`).
+
+   If the date or club isn't visible (cropped), ask; don't guess.
+3. **Stop and ask** if the crest doesn't match `managed_club`, or the date is earlier than the latest
+   in `obs/`. Either means a different save.
+4. **Transcribe** to `obs/<date>_<source>_<view>.csv`, where source is the club slug (`my-club`) or
+   `search-<what>` (`search-cb`). Copy the header from an existing file of the same view.
+   - Columns: `Name`, `Club`, `Age`, `Left Foot`, `Wage`, `Transfer Value`, `Loan`, then attributes as integers.
+     If the view shows `Minutes`, `Rating` (average rating) and `Division`, add them after `Loan`, division in full
+     (`Sky Bet League One`); they feed the charts page (without a save file). One file per division: `search-league-one`, `search-championship`.
+     Copy `Minutes` exactly as shown, even when it breaks FM's sort order. Ignore `Height`.
+   - An attribute you can't read (covered by something): leave it empty; the previous value carries forward.
+   - A `gk` file holds only goalkeepers (everyone in one is scored as a keeper). If FM's GK view lists outfielders too, skip them.
+     Likewise leave keepers out of an `outfield` file (they show 1–3 for Finishing/Tackling) and ask for the GK view.
+   - `Loan` (squad screens): `in` if the name is blue (on loan from another club), `out` if red (out on loan), `trial` if yellow (on trial), else empty.
+     Wage and value exactly as shown (`£1.5K p/w`, `N/A`, `£16K - £150K`), empty if not shown.
+   - `Left Foot` in full: `Very Weak` … `Very Strong`. Expand truncations (`Rea…` → `Reasonable`);
+     `Ve…` is ambiguous, so leave it empty.
+   - Names exactly as shown, truncation included (`Antony Papadopoul…`): the name is how a player is
+     matched over time. When the full name is known (e.g. from a transfer message), add it to `aliases` in save.toml
+     (`"Antony Papadopoul…" = "Antony Papadopoulos"`) and use the full name everywhere else in save.toml. Map truncated headers to full attribute names.
+   - Merge scrolled screenshots of one list into one file, de-duplicated. More screenshots of a list
+     that already has a file (same date, source, view) merge into it.
+   - Spot-check rows against the image; misreads are the main risk.
+5. Set `last_batch` in `save.toml` to the file(s) from this update, and remove any `last_names`.
+   If the screenshot is just a list of names of players already observed (e.g. a shortlist), set
+   `last_names = [...]` instead (names exactly as in the obs files): the last page then shows only them.
+6. Run `python3 score.py --open last` and commit the save data: `git -C saves add -A && git -C saves commit -m "<save>: <what> <date>"`.
+7. Report notable players: top of the new batch, big changes since a player's previous observation.
+
+## Adding staff screenshots
+
+The user's in-game staff view (`staff_everything`) shows Person, Preferred Job, Club, Personality, then FM's abbreviated
+attributes. Same steps as players (date, crest check, `score.py screenshots`), but:
+
+- Write `staff/<date>_search-<job>.csv`: `Name`, `Club` (blank = `Free agent`), `Age` (empty if not shown), `Job`
+  (Preferred Job, expanded: `Fitness …` → `Fitness Coach`), `Personality` (expanded: `Fairly Dete…` → `Fairly Determined`),
+  then attributes by full name with FM's word in full (`Compe…` → `Competent`, `Very G…` → `Very Good`). Copy the header from an existing file.
+- Column map: Det Determination · Mot Motivating · **JCA Judging Player Ability** · Mgm People Management · Auth Authority ·
+  TCo Tactical · **JPA Judging Player Potential** · Tec Technical · Yng Working With Youngsters · Pos Possession ·
+  Tct Tactical Knowledge · Att Attacking · Def Defending · Phy Physiotherapy · Fit Fitness · SpS Sports Science · Ana D Analysing Data ·
+  Set Set Pieces · GK Goalkeeping. The text is small: crop the screenshot to read it, with whatever's installed: `sips -c H W --cropOffset Y X in --out crop.png`
+  (macOS), `magick in -crop WxH+X+Y crop.png` (ImageMagick, any OS), or Pillow if it's there. Write crops to a temp folder, not the repo.
+- The user saying staff have gone ("released X", "removed all staff except Y"): add them to `staff_released = [...]` in save.toml
+  (names as in the staff files); they show as `left <club>` and drop off the staff page's search minimums. Don't edit staff files. Empty it when a new screen of the club's staff comes in.
+- Set `last_staff_batch` in `save.toml` and remove any `last_staff_names` (the user's "add X to last staff": names exactly as in the staff files), run `python3 score.py --open last_staff`, commit.
+- Scoring: words → range midpoints (`[staff_words]`: Good = 13, Average = 10.5…), role score = Σ(value × weight) / Σ(weights).
+  Each `[staff.<label>]` table in the weights file is a role: the label is its column, and `[staff_names]` gives its
+  full name (shown in the staff search minimums). A new role needs both.
+
+If FM renames an attribute, use the new name in the CSV header and in the weights file.

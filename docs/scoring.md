@@ -1,4 +1,4 @@
-# Scoring, pages and models (moved from AGENTS.md, verbatim)
+# Scoring, pages and models
 
 ## Scoring
 

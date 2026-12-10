@@ -149,6 +149,18 @@ against, so the percentages are chances, not predictions of a single result.
 
 ---
 
+## Checks
+
+For anyone changing the code. Run these before a commit:
+
+- `python -m unittest discover -s tests` runs the unit tests and the Python / JavaScript parity tests (JavaScript runs under node).
+- `python tools/golden.py check` builds the pages into a temporary folder and compares them with a stored reference (`golden.py ref` stores a new one after an intended change).
+- `python tools/pagecheck.py` opens every page in headless Chrome and fails on JavaScript errors, console errors or missing resources.
+
+The code map and the rules for agents are in `AGENTS.md`; the page-by-page detail is in `docs/`.
+
+---
+
 ## Credits
 
 Built on Jamie Bolden's [fm-scoring](https://github.com/jamiebolden/fm-scoring) (MIT), which started the screenshot
