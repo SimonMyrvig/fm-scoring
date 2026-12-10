@@ -7013,10 +7013,10 @@ def build_warning(save_dir):
         info = json.loads(files[-1].read_text(encoding="utf-8")) if files else {}
     except (OSError, ValueError):
         return ""
-    if not info or info.get("known_build", True):
+    if not isinstance(info, dict) or not info or info.get("known_build", True):
         return ""
     build = html.escape(str(info.get("build") or "unknown"))
-    return f' <span class="xtag red" title="fmsave reads this build with its nearest known layout, so some values could be wrong">FM build {build} not verified by fmsave: check a few values against FM</span>'
+    return f' <span class="xtag red" style="white-space: normal; height: auto; line-height: 1.4; padding: 2px 8px; border-radius: 12px" title="fmsave reads this build with its nearest known layout, so some values could be wrong">FM build {build} not verified by fmsave: check a few values against FM</span>'
 
 
 def write_pages(save, config, cfg, pages, extras=None, history=None):
@@ -7675,9 +7675,6 @@ def import_save(save, config, save_file=None, match=True, finance=True, full=Fal
         latest = max((p.name[:10] for d in ("obs", "staff", "world") for p in (save_dir / d).glob("*.csv*")), default="")
         if date < latest:
             raise SystemExit(f"{path.name} is at {date}, before this save's latest observation ({latest}): another save, or an old one?")
-        (save_dir / "world").mkdir(exist_ok=True)
-        (save_dir / "world" / f"{date}_import.json").write_text(  # what the build reads to warn on every page about an unverified FM build
-            json.dumps({"build": info.get("build"), "known_build": bool(info.get("known_build"))}), encoding="utf-8")
         if not info.get("known_build"):
             print(f"fmsave reads FM build {info.get('build')} with its nearest known layout: worth checking a few values against FM")
         clubs = {c["uid"]: c for c in read_csv(tmp / "clubs.csv")}
@@ -7780,6 +7777,10 @@ def import_save(save, config, save_file=None, match=True, finance=True, full=Fal
         staff_note = job_staff.result()
         match_note, finance_note = job_mf.result()
         written += [x for x in (staff_note, match_note, finance_note) if x]
+        mark = save_dir / "world" / f"{date}_import.json"  # what the build reads to warn on every page about an unverified FM build; last, so a failed import leaves none
+        mark_tmp = mark.with_name(mark.name + ".tmp")
+        mark_tmp.write_text(json.dumps({"build": info.get("build"), "known_build": bool(info.get("known_build"))}), encoding="utf-8")
+        os.replace(mark_tmp, mark)
         for db, code, names in unnamed:
             print(f"League {db} ({', '.join(names)}, …) is not in leagues/divisions.toml: coded {code} by mean club reputation; "
                       + (f"to fix it, add `{db} = \"{code}\"` to [divisions]" if str(db).isdigit() else "it has no database id, so it can't be pinned (coded on every import)"))
