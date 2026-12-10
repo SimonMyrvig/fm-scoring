@@ -21,6 +21,7 @@ import gzip
 import hashlib
 import heapq
 import html
+import inspect
 import itertools
 import json
 import math
@@ -642,6 +643,30 @@ def file_fp(path):
                 crc = zlib.crc32(chunk, crc)
         fp = _FP_MEMO[k] = [path.name, st.st_size, crc]
     return fp
+
+
+def code_fp(*objs):
+    """A short fingerprint (blake2b hex) of code and constants: the source text of each function / class given, repr() of anything else.
+    Cache keys add it so they follow the code that produces the cached numbers, whether or not someone bumped a version constant."""
+    h = hashlib.blake2b(digest_size=8)
+    for o in objs:
+        h.update((inspect.getsource(o) if callable(o) else repr(o)).encode("utf-8"))
+        h.update(b"\0")
+    return h.hexdigest()
+
+
+def _growth_fp():
+    """code_fp of the growth fit: _fit_growth, what it calls, and the GROWTH_* constants they read."""
+    return code_fp(_fit_growth, _growth_read, _growth_files, _growth_cells, _growth_cell, _growth_adj, _gap_bucket, _quantile, world_files, _world_has_ca,
+                   GROWTH_VERSION, GROWTH_AGES, GROWTH_GAP_CUTS, GROWTH_MIN_CELL, GROWTH_MIN_USE, GROWTH_PAIR_DAYS, GROWTH_BASE_SPACING,
+                   GROWTH_MOM_DAYS, GROWTH_WIDEN, GROWTH_PROF_CUTS, GROWTH_AMB_CUTS, GROWTH_ADJ_AGE, GROWTH_ADJ_GAP, GROWTH_MOM_AGE,
+                   GROWTH_MOM_GAP, GROWTH_MOM_CAP, GROWTH_FALLBACK)
+
+
+def _history_fp():
+    """code_fp of the history files: write_world_history, the world readers and letter coding it uses, and their constants."""
+    return code_fp(write_world_history, _history_cache_load, attr_string, world_strings, read_world, _read_world_csv, world_files, _Letters,
+                   HISTORY_VERSION, WORLD_SHARDS, WORLD_META)
 
 
 def world_files(save_dir):
@@ -1508,7 +1533,7 @@ def growth_model(save_dir):
     if key in _GROWTH:
         return _GROWTH[key]
     files = world_files(save_dir)
-    fkey = [GROWTH_VERSION, [file_fp(p) for p in files]]
+    fkey = [GROWTH_VERSION, _growth_fp(), [file_fp(p) for p in files]]
     path = out_root() / save_dir.name / ".cache" / "growth.json"
 
     def load():
@@ -2704,7 +2729,7 @@ def _history_cache_load(folder, files):
     except (OSError, EOFError, ValueError, KeyError):  # a half-synced cache from OneDrive: rebuild it
         return None
     cur = [file_fp(f) for f in files]
-    if c.get("v") != HISTORY_VERSION or c.get("cv") != 2 or not c.get("files") or len(c["files"]) >= len(cur) or c["files"] != cur[:len(c["files"])]:
+    if c.get("v") != HISTORY_VERSION or c.get("fp") != _history_fp() or c.get("cv") != 2 or not c.get("files") or len(c["files"]) >= len(cur) or c["files"] != cur[:len(c["files"])]:
         return None
     return len(c["files"]), c["names"], c["hist"]
 
@@ -2721,7 +2746,7 @@ def write_world_history(save, out):
     folder = out / "history"
     if not files:
         return
-    stamp = json.dumps([HISTORY_VERSION, WORLD_SHARDS, *[file_fp(f) for f in files]])
+    stamp = json.dumps([HISTORY_VERSION, WORLD_SHARDS, _history_fp(), *[file_fp(f) for f in files]])
     stamp_file = folder / ".stamp"
     try:
         if stamp_file.read_text(encoding="utf-8") == stamp and all((folder / f"{n}.js").exists() for n in range(WORLD_SHARDS)):
@@ -2735,7 +2760,7 @@ def write_world_history(save, out):
     cache_text = None
     for path in files[done:]:  # oldest first; every file must have its attributes in the same order
         if path is files[-1]:  # the state before the newest file is what the cache keeps (see _history_cache_load)
-            cache_text = json.dumps({"v": HISTORY_VERSION, "cv": 2, "files": [file_fp(p) for p in files[:-1]], "names": names,
+            cache_text = json.dumps({"v": HISTORY_VERSION, "fp": _history_fp(), "cv": 2, "files": [file_fp(p) for p in files[:-1]], "names": names,
                                      "hist": hist}, ensure_ascii=False, separators=(",", ":"))
         attrs, rows = read_world(path)
         if names and attrs != names:
