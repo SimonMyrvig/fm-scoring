@@ -13,6 +13,7 @@ Reads saves/<save>/obs/<YYYY-MM-DD>_<source>_<view>.csv (players) and saves/<sav
 scores them with weights/<save.toml's weights>.toml, and writes one page per entry in PAGES.
 """
 import argparse
+import ast
 import bisect
 import csv
 import datetime
@@ -31,6 +32,7 @@ import random
 import re
 import subprocess
 import sys
+import textwrap
 import time
 import tomllib
 import webbrowser
@@ -645,16 +647,36 @@ def file_fp(path):
     return fp
 
 
+def _code_text(o):
+    """What code_fp hashes for one object: for a function / class, its syntax tree without docstrings (ast.dump: no comments, no line
+    numbers, the same on every OS); for anything else, repr(). Source that can't be read gives the qualified name and a marker, so the
+    build goes on (the version constants still invalidate)."""
+    if not callable(o):
+        return repr(o)
+    try:
+        tree = ast.parse(textwrap.dedent(inspect.getsource(o)))
+    except (OSError, TypeError, SyntaxError, IndentationError):
+        return f"{getattr(o, '__module__', '')}.{getattr(o, '__qualname__', repr(o))}<no source>"
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.body:
+            first = node.body[0]
+            if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
+                node.body = node.body[1:] or [ast.Pass()]
+    return ast.dump(tree)
+
+
 def code_fp(*objs):
-    """A short fingerprint (blake2b hex) of code and constants: the source text of each function / class given, repr() of anything else.
-    Cache keys add it so they follow the code that produces the cached numbers, whether or not someone bumped a version constant."""
+    """A short fingerprint (blake2b hex) of code and constants: the syntax tree of each function / class given (docstrings and comments
+    don't count), repr() of anything else. Cache keys add it so they follow the code that produces the cached numbers, whether or not
+    someone bumped a version constant."""
     h = hashlib.blake2b(digest_size=8)
     for o in objs:
-        h.update((inspect.getsource(o) if callable(o) else repr(o)).encode("utf-8"))
+        h.update(_code_text(o).encode("utf-8"))
         h.update(b"\0")
     return h.hexdigest()
 
 
+@functools.cache  # per process; clear_memory_caches() drops it for `watch`
 def _growth_fp():
     """code_fp of the growth fit: _fit_growth, what it calls, and the GROWTH_* constants they read."""
     return code_fp(_fit_growth, _growth_read, _growth_files, _growth_cells, _growth_cell, _growth_adj, _gap_bucket, _quantile, world_files, _world_has_ca,
@@ -663,10 +685,11 @@ def _growth_fp():
                    GROWTH_MOM_GAP, GROWTH_MOM_CAP, GROWTH_FALLBACK)
 
 
+@functools.cache  # per process; clear_memory_caches() drops it for `watch`
 def _history_fp():
     """code_fp of the history files: write_world_history, the world readers and letter coding it uses, and their constants."""
-    return code_fp(write_world_history, _history_cache_load, attr_string, world_strings, read_world, _read_world_csv, world_files, _Letters,
-                   HISTORY_VERSION, WORLD_SHARDS, WORLD_META)
+    return code_fp(write_world_history, _history_cache_load, world_strings, read_world, _read_world_csv, world_files, _Letters,
+                   HISTORY_VERSION, WORLD_SHARDS, WORLD_META, LETTERS_SEED)
 
 
 def world_files(save_dir):
@@ -764,7 +787,8 @@ class _Letters(dict):
         return letter
 
 
-LETTERS = _Letters({"": "-"})
+LETTERS_SEED = {"": "-"}  # the letters table starts with this (part of the history fingerprint)
+LETTERS = _Letters(LETTERS_SEED)
 
 
 class _Ints(dict):
@@ -6778,6 +6802,8 @@ def clear_memory_caches():
     _BUDGETS.clear()
     _TREND_CACHE.clear()
     _GROWTH.clear()
+    _growth_fp.cache_clear()
+    _history_fp.cache_clear()
     # the speed memos: keyed on id() of dicts they hold, or on small values; cleared so `watch` doesn't grow over imports
     for memo in (_WEIGHTED_PLANS, _CURVE_MEMO, _LEVEL_TABLES, _POS_ZONE, _FP_MEMO, _UID_ROWS, _WAGE_EST, _STAFF_WORDS):
         memo.clear()
