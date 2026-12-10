@@ -6501,7 +6501,7 @@ def status_begin(save):
 
 
 def status_error(save, msg):
-    write_status(save, state="error", msg=str(msg)[:300])
+    write_status(save, state="error", msg=str(getattr(msg, "short", None) or msg)[:300])  # an error with a `short` text shows that on the pages' chip, not its console detail
 
 
 class phase:
@@ -7506,6 +7506,42 @@ def candidates_since(save_dir):
     return marker if re.fullmatch(r"\d{4}-\d{2}-\d{2}", marker) and any(save_dir.glob("world/*_staff.csv.gz")) else None
 
 
+def refresh_cmd(cmd, stderr):
+    """The default uvx command with `--refresh-package fmsave` right after uvx, when stderr is a layout error; else None. Only on a failure:
+    a normal import never goes to the network."""
+    return [cmd[0], "--refresh-package", "fmsave", *cmd[1:]] if cmd == FMSAVE_PYTHON and cmd[0] == "uvx" and layout_error(stderr) else None
+
+
+class ReadSaveFailed(SystemExit):
+    """fmsave_read.py failed: the message is the console text, `short` the one or two lines the pages' status chip shows."""
+    def __init__(self, short, detail):
+        super().__init__(f"Reading the save failed: {short}\n{detail}")
+        self.short = short
+
+
+_EXC_LINE = re.compile(r"[\w.]*(?:Error|Exception)(?::|\s|$)")
+LAYOUT_ERROR_WORDS = ("ReaderCheckError", "layout differs", "known build")  # fmsave can't read this FM build (yet)
+
+
+def layout_error(stderr):
+    """True if fmsave_read's stderr says fmsave doesn't know this save's layout (an FM build newer than the installed fmsave)."""
+    return any(w in stderr for w in LAYOUT_ERROR_WORDS)
+
+
+def read_failure(stderr):
+    """(short, detail) for a failed fmsave_read.py run: short = the last line that looks like an exception, then a plain hint when it is a
+    layout error (FM updated, fmsave not yet); detail = the stderr's last ~1500 characters, for the console only."""
+    lines = [l.strip() for l in stderr.strip().splitlines() if l.strip()]
+    exc = next((l for l in reversed(lines) if _EXC_LINE.match(l)), lines[-1] if lines else "no error text")
+    exc = re.sub(r"\s*Please report it at \S+", "", exc)
+    if len(exc) > 170:
+        exc = exc[:169] + "\u2026"
+    short = exc
+    if layout_error(stderr):
+        short += (" | fmsave can't read this FM build yet (FM was probably updated): wait for a new fmsave release, then run update again")
+    return short, stderr.strip()[-1500:]
+
+
 def import_save(save, config, save_file=None, match=True, finance=True, full=False):
     """Read the FM save file with fmsave. The managed club's players and staff become a squad screen and a staff screen
     would (obs/<date>_<club>-save_{outfield,gk}.csv, staff/<date>_<club>-save.csv); every player in the game goes to
@@ -7553,10 +7589,13 @@ def import_save(save, config, save_file=None, match=True, finance=True, full=Fal
         if since:
             flags.append(f"--candidates-since={since}")  # fmsave_read skips the unemployed staff while they are under CANDIDATES_EVERY_DAYS old
         with phase("fmsave"):
-            r = subprocess.run([*cmd, "-I", str(ROOT / "fmsave_read.py"), str(copy), str(tmp), *flags, f"--candidates-every={CANDIDATES_EVERY_DAYS}"],
-                               capture_output=True, text=True, encoding="utf-8")
+            args = ["-I", str(ROOT / "fmsave_read.py"), str(copy), str(tmp), *flags, f"--candidates-every={CANDIDATES_EVERY_DAYS}"]
+            r = subprocess.run([*cmd, *args], capture_output=True, text=True, encoding="utf-8")
+            if r.returncode and refresh_cmd(cmd, r.stderr):  # uvx reuses its cached fmsave: after a layout error ask once for a newer one
+                print("fmsave can't read this save: checking for a newer fmsave\u2026")
+                r = subprocess.run([*refresh_cmd(cmd, r.stderr), *args], capture_output=True, text=True, encoding="utf-8")
         if r.returncode:
-            raise SystemExit(f"Reading the save failed:\n{r.stderr.strip()[-2000:]}")
+            raise ReadSaveFailed(*read_failure(r.stderr))
         read_secs = time.time() - t0
         post_t0 = time.perf_counter()
         if r.stdout.strip():
