@@ -953,7 +953,8 @@ def world_page(save_dir, w, managed, xi=None, cfg=None):
         if r["club"] == managed or r.get("loan_from") == managed:  # your own players, and those you've loaned out: the squad page
             continue
         if r.get("future_club") and (r.get("future_date") or "") > game:  # an agreed move that has not started (sold, or signed by someone, incl. you): not a target
-            moved += 1
+            if keep(r):  # count only players who'd otherwise be possible targets: the whole database has ~1,100 agreed moves, mostly irrelevant
+                moved += 1
             continue
         pv = parent_view(r)
         (out if keep(r) else more).append(
@@ -2464,7 +2465,7 @@ def summer_plan(cfg, game, nation, bud, mine, xi, sell, youth, groups, slopes, g
         if cd is not None and cd <= end_days:
             if r_:
                 renew.append({**base, "role": r_, "slot": slot})
-            elif academy:  # academy players never go in the plan (Simon): their wages free next to nothing
+            elif academy:  # academy players never go in the plan (the user's rule): their wages free next to nothing
                 pass
             else:
                 goes.append({**base, "act": "run out", "fee": 0, "why": f"contract ends {base['cend']} and he is in no XI slot or cover: let it run out"})

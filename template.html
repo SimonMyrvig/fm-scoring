@@ -814,7 +814,7 @@ function render(again = true) {
   const pager = document.getElementById("pager"), pages = Math.ceil(view.length / PAGE_ROWS), pg = pageStart / PAGE_ROWS + 1;
   pager.style.display = pages > 1 && !cardMode() ? "block" : "none";
   document.body.classList.toggle("cardmode", cardMode());
-  document.getElementById("moved").textContent = WORLD && WORLD.moved ? `${n(WORLD.moved)} players with an agreed move hidden` : "";
+  document.getElementById("moved").textContent = WORLD && WORLD.moved ? `${n(WORLD.moved)} possible targets with an agreed move hidden` : "";
   pager.innerHTML = `page <b>${pg}</b> of ${pages}` + (pg < pages ? ` · <a data-step="1"><b>n</b> next</a>` : "") + (pg > 1 ? ` · <a data-step="-1"><b>p</b> previous</a>` : "");
   const tg = document.getElementById("toggles");
   tg.style.display = TOGGLES.length || HAS_MORE || TEAMS.length || SF_ON || CARDS_OK || N_LEAVING ? "inline-flex" : "none";
