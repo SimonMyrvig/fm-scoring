@@ -2008,12 +2008,12 @@ def phase_fm(pos, code):
     return [code, *(c for c in POS_FM.get(pos, []) if c != code and (side is None or FOOT_SIDE_FM.get(c) == side))]
 
 
-def tactic_xi(tac, w, overrides=None, warn=print):
+def tactic_xi(tac, w, overrides=None, warn=print, dropped_out=None):
     """The tactic as xi slots (the shape of save.toml's `xi`): per slot `slot` (label), `score` (weights position), `fm` (FM positions), `roles`; a
     slot whose weights position differs between the phases is hybrid: `score` / `fm` in possession, `score2` / `fm2` out of possession. An unknown
     position takes the other phase's; both phases the same position: one slot, `fm` the union and the roles [in, out]. A null role takes the other
     phase's; `overrides` ({"5": ["Half-Back", "Defensive Midfielder"], "4": "Winger"}, save.toml's tactic_roles: slot number -> [in, out] or in only)
-    replaces a slot's roles; roles not in the weights file's [roles] are dropped (one warning line)."""
+    replaces a slot's roles; roles not in the weights file's [roles] are dropped (one warning line; also appended to `dropped_out`, a list, when given)."""
     known_roles, dropped, out = w.get("roles", {}), [], []
     short = lambda labels: [TACTIC_POS[p] for p in labels if p in TACTIC_POS]
     for s in sorted(tac["slots"], key=lambda s: int(s["slot"])):
@@ -2040,6 +2040,8 @@ def tactic_xi(tac, w, overrides=None, warn=print):
             out.append({"slot": f"{p2}/{p1}{suffix}", "score": p1, "fm": f1, "score2": p2, "fm2": f2, "roles": keep})
     if dropped:
         warn(f"tactic {tac['name']}: roles not in the weights file's [roles], left out: {', '.join(dropped)}")
+        if dropped_out is not None:
+            dropped_out.extend(dropped)
     return out
 
 
@@ -2051,10 +2053,12 @@ def apply_tactic(save_dir, cfg, w, managed):
     if cfg.get("tactic") == "manual":
         return manual
     tac, how = active_tactic(save_dir, cfg, managed)
-    slots = tactic_xi(tac, w, cfg.get("tactic_roles")) if tac else []
+    dropped = []
+    slots = tactic_xi(tac, w, cfg.get("tactic_roles"), dropped_out=dropped) if tac else []
     if not slots:
         return manual
-    return {**cfg, "xi": slots, "xi_name": tac["name"], "xi_how": f"tactic: {how}", "tactic_used": tac["name"]}
+    return {**cfg, "xi": slots, "xi_name": tac["name"], "xi_how": f"tactic: {how}", "tactic_used": tac["name"],
+            **({"xi_dropped": dropped} if dropped else {})}  # roles the weights file doesn't know: the plan page says so
 
 
 def xi_page(save_dir, w, cfg, managed, core=False):
@@ -2187,7 +2191,7 @@ def xi_page(save_dir, w, cfg, managed, core=False):
         bud = {**bud, "roomRaw": bud["room"], "room": bud["room"] + sum(int(r["wage"] or 0) for r in sold),
                "roomSource": f"{bud.get('roomSource') or 'wage room'} + wages of {len(sold)} sold, not yet gone"}
     budget, wages = bud["transfer"], bud["room"]
-    out = [{"xi": True, "pos": "Best XI", "name": cfg.get("xi_name"), "how": cfg.get("xi_how"), "n": len(mine), "slots": xi, "budget": budget, "wages": wages, "reliable": TACTICS_RELIABLE,
+    out = [{"xi": True, "pos": "Best XI", "name": cfg.get("xi_name"), "how": cfg.get("xi_how"), **({"dropped": cfg["xi_dropped"]} if cfg.get("xi_dropped") else {}), "n": len(mine), "slots": xi, "budget": budget, "wages": wages, "reliable": TACTICS_RELIABLE,
             "fit": {"r2": round(fit["r2"], 3), "n": fit["n"], "rmse": round(fit["rmse"], 2)} if fit else None}]
     out.append(youth_tile(rows, mine, slots, sc, pick, xi, managed, score, trainable, growth_model(save_dir), game))
     if core:

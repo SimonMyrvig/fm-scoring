@@ -1664,6 +1664,7 @@ const caTag = c => c.ca != null ? ` <span class="sub" title="current / potential
 const xiWho = p => p ? `${esc(p.name)}<span class="sub"> ${p.age ?? ""}</span>${trnTag(p)}${caTag(p)}` : `<span class="sub">–</span>`;
 const XI_POS = { GK: "goalkeeper", CB: "centre-back", FB: "full-back", WB: "wing-back", DM: "defensive midfielder", CM: "central midfielder",
   W: "winger", AM: "attacking midfielder", ST: "striker" };  // the weights file's positions, in words
+const droppedNote = f => f.dropped && f.dropped.length ? `<div class="sub" id="xidropped" style="margin:6px 0">Roles not in the weights file, left out: ${esc(f.dropped.join(", "))}. Those slots are scored on position weights only.</div>` : "";
 function xiTileBody(f) {
   const budget = [f.budget != null ? FMT.money(f.budget) : "", f.wages != null ? "wage room " + moneyS(f.wages) + "/w" : ""].filter(Boolean).join(", ");
   const rel = f.reliable || 450;
@@ -1671,7 +1672,7 @@ function xiTileBody(f) {
   const cell = p => p ? `<td>${xiWho(p)}</td><td class="num${p.mins == null ? " dim" : ""}" title="minutes this season">${p.mins ?? "–"}</td>
       <td class="num${p.rating == null || (p.mins || 0) < rel ? " dim" : ""}" title="${(p.mins || 0) < rel ? `average rating this season, from under ${rel} minutes: not reliable` : "average rating this season"}">${p.rating != null ? p.rating.toFixed(2) : "–"}</td>${contractCell(p)}
       <td class="num" data-sort="${p.score}">${scoreChip(p.score)}</td>` : `<td class="dim">–</td><td class="num dim">–</td><td class="num dim">–</td><td class="num dim">–</td><td class="num dim">–</td>`;
-  return `<div class="ttitle"${f.how ? ` title="${esc(f.how)}"` : ""}>${esc(f.pos)}${f.name ? " · " + esc(f.name) : ""} <span class="sub">· ${f.n} players in your squad, not counting those out on loan${budget ? ` · Budget: ${esc(budget)}` : ""}${f.how ? ` · ${esc(f.how)}` : ""}</span></div>
+  return `<div class="ttitle"${f.how ? ` title="${esc(f.how)}"` : ""}>${esc(f.pos)}${f.name ? " · " + esc(f.name) : ""} <span class="sub">· ${f.n} players in your squad, not counting those out on loan${budget ? ` · Budget: ${esc(budget)}` : ""}${f.how ? ` · ${esc(f.how)}` : ""}</span></div>${droppedNote(f)}
     <table>
     <thead><tr><th>Slot</th><th>Starter</th><th class="num">Mins</th><th class="num">Rating</th><th class="num">Contract</th><th class="num" title="position score plus the slot's role attributes, 1–20">Score</th>
       <th title="the second XI: the same assignment run again on the players not in the XI, so each cover covers one slot">Cover</th><th class="num">Mins</th><th class="num">Rating</th><th class="num">Contract</th><th class="num" title="position score plus the slot's role attributes, 1–20">Score</th>
@@ -1721,7 +1722,7 @@ function xiTile(f) {
   const sw = (c, t) => `<span><i class="sw" style="background:var(--band-${c})"></i>${t}</span>`;
   return `<div class="plancols" id="t-xi"><section class="xipitch"><div class="ph"><span class="ttitle">${esc(f.pos)}${f.name ? " · " + esc(f.name) : ""}</span><span class="sub">starters, with the cover underneath: the chip is the cover's score against the starter's${budget ? ` · ${esc(budget)}` : ""}</span></div>
     ${pitchRows(f.slots).map(r => `<div class="xiline">${r.map(slotCard).join("")}</div>`).join("")}
-    <div class="xilegend">${sw(5, SCORE_BANDS[0] + "+")}${sw(4, SCORE_BANDS[1] + "+")}${sw(3, SCORE_BANDS[2] + "+")}${sw(2, SCORE_BANDS[3] + "+")}${sw(1, "below")}<span>·</span><span>red outline: cover more than ${XI_THIN} behind</span></div></section>${planSide(f)}</div>
+    <div class="xilegend">${sw(5, SCORE_BANDS[0] + "+")}${sw(4, SCORE_BANDS[1] + "+")}${sw(3, SCORE_BANDS[2] + "+")}${sw(2, SCORE_BANDS[3] + "+")}${sw(1, "below")}<span>·</span><span>red outline: cover more than ${XI_THIN} behind</span></div>${droppedNote(f)}</section>${planSide(f)}</div>
     <details class="tile xi collapse" id="t-xitable"><summary><span class="ttitle">Best XI as a table</span> <span class="sub">· starter and cover with minutes, rating, contract and score</span></summary>${xiTileBody(f)}</details>`;
 }
 function xiMaybe(c) {  // the Maybe column: a free agent has no club to persuade; unknown where the model wasn't fitted
