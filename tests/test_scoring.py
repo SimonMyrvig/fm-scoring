@@ -14,7 +14,8 @@ import score  # noqa: E402
 
 class MoneyTests(unittest.TestCase):
     def test_parse(self):
-        cases = [("€1.5K p/w", 1500), ("£16K - £150K", 16000), ("£0", 0), ("€2.1M", 2100000), ("£3B", 3e9), ("  £250 ", 250)]
+        cases = [("€1.5K p/w", 1500), ("£16K - £150K", 16000), ("£0", 0), ("€2.1M", 2100000), ("£3B", 3e9), ("  £250 ", 250),
+                 ("£1,500 p/w", 1500), ("€12,500,000", 12500000), ("1,5K", 1500), ("€2,1M", 2100000), ("£1,50", 1.5), ("£1.K", 1000)]
         for text, want in cases:
             with self.subTest(text=text):
                 self.assertAlmostEqual(score.money(text), want, places=6)

@@ -108,8 +108,8 @@ def load_save_toml(path):
 
 def money(text):
     """'£1.5K p/w' -> 1500.0, '€2.1M' -> 2100000.0; None for N/A or blank. Any currency symbol."""
-    m = re.match(r"\D*?(\d[\d,]*(?:\.\d+)?|\.\d+)\s*([KMB]?)", text.strip(), re.I)  # thousands separators allowed: '£1,500 p/w' -> 1500.0
-    return float(m.group(1).replace(",", "")) * {"": 1, "K": 1e3, "M": 1e6, "B": 1e9}[m.group(2).upper()] if m else None
+    m = re.match(r"\D*?(?:(\d{1,3}(?:,\d{3})+(?!\d)(?:\.\d+)?)|(\d+,\d+)|([\d.]+))\s*([KMB]?)", text.strip(), re.I)  # 1st: thousands separators ('£1,500 p/w' -> 1500.0); 2nd: any other digit,digit is a decimal comma ('1,5K' -> 1500.0)
+    return float((m.group(1) or "").replace(",", "") or (m.group(2) or "").replace(",", ".") or m.group(3)) * {"": 1, "K": 1e3, "M": 1e6, "B": 1e9}[m.group(4).upper()] if m else None
 
 
 XI_ROLE_TOTAL = 9  # a slot's roles together add this much on top of its position weights (sum ~31-38, so the match-engine attributes stay the main driver): split between the roles (XI_IN_POSSESSION), then evenly over each role's key attributes
