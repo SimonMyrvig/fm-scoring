@@ -6975,6 +6975,20 @@ function poll(){if(document.hidden)return;var o=document.getElementById("fmst");
 setInterval(poll,4000);poll()})()</script><!--/status-->"""
 
 
+def build_warning(save_dir):
+    """The page-header note for an FM build fmsave hasn't verified: from the newest world/<date>_import.json (written by import), else ''.
+    Imports from before that file existed have none: nothing is shown."""
+    files = sorted((save_dir / "world").glob("*_import.json"))
+    try:
+        info = json.loads(files[-1].read_text(encoding="utf-8")) if files else {}
+    except (OSError, ValueError):
+        return ""
+    if not info or info.get("known_build", True):
+        return ""
+    build = html.escape(str(info.get("build") or "unknown"))
+    return f' <span class="xtag red" title="fmsave reads this build with its nearest known layout, so some values could be wrong">FM build {build} not verified by fmsave: check a few values against FM</span>'
+
+
 def write_pages(save, config, cfg, pages, extras=None, history=None):
     out = out_root() / save
     build_id = str(int(time.time()))  # this set of pages: the status line tells an open page when a newer one is there
@@ -7005,12 +7019,13 @@ def write_pages(save, config, cfg, pages, extras=None, history=None):
                       for a, pts in w.get("win", {}).items()})
     pts = dumps({a: [round(pts_value(v, x), 2) for x in range(1, 21)]  # keeper pts by level 1–20: the overlay's breakdown
                       for a, v in w.get("gk_pts", {}).items()})
+    warn = build_warning(ROOT / "saves" / save)
     for page, (columns, data, *batches) in pages.items():  # last pages: + their recent batches' labels
         on = ' class="on"'  # a backslash inside an f-string's braces needs Python 3.12
         nav = "".join(f'<span class="ngrp" role="group" aria-label="{area}">' + "".join(f'<a href="{p}.html"{on if p == page else ""} title="{labels[p]} (key {keys[p]})"><i>{keys[p]}</i> {labels[p]}</a>' for p in ps) + '</span>'
                       for area, ps in PAGE_AREAS)
         nav += "".join(f'<a class="extra" href="{p}.html"{on if p == page else ""}>{labels[p]}</a>' for p in EXTRA_PAGES if p in shown or p == page)
-        head = f'<div class="head"><h1>{labels[page]}</h1><span class="sub">{home}{" · " + game_date if game_date else ""}</span></div>'  # page title; club · game date
+        head = f'<div class="head"><h1>{labels[page]}</h1><span class="sub">{home}{" · " + game_date if game_date else ""}{warn}</span></div>'  # page title; club · game date
         if isinstance(data, dict) and data.get("world"):
             data = write_world_more(data, out)
         data = dumps(split_chart(round_chart(data), out) if page == "charts" else data).replace("</", "<\\/")  # a "</script>" in a name can't end the script
@@ -7609,6 +7624,9 @@ def import_save(save, config, save_file=None, match=True, finance=True, full=Fal
         latest = max((p.name[:10] for d in ("obs", "staff", "world") for p in (save_dir / d).glob("*.csv*")), default="")
         if date < latest:
             raise SystemExit(f"{path.name} is at {date}, before this save's latest observation ({latest}): another save, or an old one?")
+        (save_dir / "world").mkdir(exist_ok=True)
+        (save_dir / "world" / f"{date}_import.json").write_text(  # what the build reads to warn on every page about an unverified FM build
+            json.dumps({"build": info.get("build"), "known_build": bool(info.get("known_build"))}), encoding="utf-8")
         if not info.get("known_build"):
             print(f"fmsave reads FM build {info.get('build')} with its nearest known layout: worth checking a few values against FM")
         clubs = {c["uid"]: c for c in read_csv(tmp / "clubs.csv")}
