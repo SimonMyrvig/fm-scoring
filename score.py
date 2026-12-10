@@ -7553,7 +7553,7 @@ def candidates_since(save_dir):
 
 def refresh_cmd(cmd, stderr):
     """The default uvx command with `--refresh-package fmsave` right after uvx, when stderr is a layout error; else None. Only on a failure:
-    a normal import never goes to the network."""
+    the retry only runs after a layout error."""
     return [cmd[0], "--refresh-package", "fmsave", *cmd[1:]] if cmd == FMSAVE_PYTHON and cmd[0] == "uvx" and layout_error(stderr) else None
 
 
@@ -7564,8 +7564,11 @@ class ReadSaveFailed(SystemExit):
         self.short = short
 
 
-_EXC_LINE = re.compile(r"[\w.]*(?:Error|Exception)(?::|\s|$)")
-LAYOUT_ERROR_WORDS = ("ReaderCheckError", "layout differs", "known build")  # fmsave can't read this FM build (yet)
+_EXC_LINE = re.compile(r"(?:[\w.]*(?:Error|Exception)(?::|\s|$)|error:)")  # a Python exception line, or uv's lowercase `error: ...`
+LAYOUT_ERROR_WORDS = ("layout differs", "save layout", "known build")  # fmsave can't read this FM build (yet); not its general ReaderCheckError
+CHIP_MAX = 290  # status_error cuts the chip text at 300
+LAYOUT_HINT = "fmsave can't read this FM build yet (FM was probably updated): wait for a new fmsave release, then run update again"
+LAYOUT_HINT_RETRIED = "no newer fmsave can read it yet (FM was probably updated): wait for a new fmsave release, then run update again"
 
 
 def layout_error(stderr):
@@ -7573,18 +7576,32 @@ def layout_error(stderr):
     return any(w in stderr for w in LAYOUT_ERROR_WORDS)
 
 
-def read_failure(stderr):
-    """(short, detail) for a failed fmsave_read.py run: short = the last line that looks like an exception, then a plain hint when it is a
-    layout error (FM updated, fmsave not yet); detail = the stderr's last ~1500 characters, for the console only."""
+def exception_line(stderr, limit=170):
+    """The last line of stderr that looks like an exception (module prefix and fmsave's report-it URL dropped), cut to `limit` characters."""
     lines = [l.strip() for l in stderr.strip().splitlines() if l.strip()]
     exc = next((l for l in reversed(lines) if _EXC_LINE.match(l)), lines[-1] if lines else "no error text")
+    exc = re.sub(r"^(?:\w+\.)+(?=\w*(?:Error|Exception))", "", exc)
     exc = re.sub(r"\s*Please report it at \S+", "", exc)
-    if len(exc) > 170:
-        exc = exc[:169] + "\u2026"
-    short = exc
-    if layout_error(stderr):
-        short += (" | fmsave can't read this FM build yet (FM was probably updated): wait for a new fmsave release, then run update again")
-    return short, stderr.strip()[-1500:]
+    return exc if len(exc) <= limit else exc[:limit - 1] + "\u2026"
+
+
+def read_failure(stderr, hint=LAYOUT_HINT):
+    """(short, detail) for a failed fmsave_read.py run: short = the exception line, then a plain hint when it is a layout error (FM updated,
+    fmsave not yet), at most CHIP_MAX characters (the exception part is cut to leave room for the hint); detail = the stderr's last ~1500
+    characters, for the console only."""
+    suffix = f" | {hint}" if layout_error(stderr) else ""
+    exc = exception_line(stderr, min(170, CHIP_MAX - len(suffix)))
+    return exc + suffix, stderr.strip()[-1500:]
+
+
+def retry_failure(first_stderr, retry_stderr):
+    """(short, detail) once the refreshed run failed too. The first run's error is what the user needs: a retry that failed for another reason
+    (offline, uv) is only a console note; a retry that hit the layout error again means no newer fmsave reads the save yet."""
+    if layout_error(retry_stderr):
+        return read_failure(first_stderr, LAYOUT_HINT_RETRIED)
+    short, detail = read_failure(first_stderr)
+    first = next((l.strip() for l in retry_stderr.splitlines() if l.strip()), "no error text")
+    return short, f"(checking for a newer fmsave failed: {first[:200]})\n{detail}"
 
 
 def import_save(save, config, save_file=None, match=True, finance=True, full=False):
@@ -7636,11 +7653,15 @@ def import_save(save, config, save_file=None, match=True, finance=True, full=Fal
         with phase("fmsave"):
             args = ["-I", str(ROOT / "fmsave_read.py"), str(copy), str(tmp), *flags, f"--candidates-every={CANDIDATES_EVERY_DAYS}"]
             r = subprocess.run([*cmd, *args], capture_output=True, text=True, encoding="utf-8")
-            if r.returncode and refresh_cmd(cmd, r.stderr):  # uvx reuses its cached fmsave: after a layout error ask once for a newer one
+            failure = read_failure(r.stderr) if r.returncode else None
+            refreshed = refresh_cmd(cmd, r.stderr) if r.returncode else None
+            if refreshed:  # uvx reuses its cached fmsave: after a layout error ask once for a newer one
                 print("fmsave can't read this save: checking for a newer fmsave\u2026")
-                r = subprocess.run([*refresh_cmd(cmd, r.stderr), *args], capture_output=True, text=True, encoding="utf-8")
-        if r.returncode:
-            raise ReadSaveFailed(*read_failure(r.stderr))
+                first_stderr = r.stderr
+                r = subprocess.run([*refreshed, *args], capture_output=True, text=True, encoding="utf-8")
+                failure = retry_failure(first_stderr, r.stderr) if r.returncode else None
+        if failure:
+            raise ReadSaveFailed(*failure)
         read_secs = time.time() - t0
         post_t0 = time.perf_counter()
         if r.stdout.strip():
