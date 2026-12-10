@@ -40,6 +40,20 @@ from pathlib import Path
 
 ROOT = Path(__file__).parent
 CONFIG = ROOT / "config.toml"
+
+
+@functools.cache
+def out_root():
+    """Where the pages go: $FM_OUT_DIR, else config.toml's optional out_dir (e.g. outside OneDrive, so a rebuild isn't uploaded), else out/ beside
+    score.py. Read once per process; worker processes inherit the environment and read the same config."""
+    if env := os.environ.get("FM_OUT_DIR"):
+        return Path(env).expanduser()
+    try:
+        with open(CONFIG, "rb") as f:
+            d = tomllib.load(f).get("out_dir")
+    except (OSError, tomllib.TOMLDecodeError):
+        d = None
+    return Path(d).expanduser() if d else ROOT / "out"
 PAGES = ["squad", "plan", "tactics", "signings", "players", "finance", "staff", "charts"]  # keys 1-8, in this order
 PAGE_AREAS = (("Squad", ("squad", "plan", "tactics")), ("Market", ("signings", "players")), ("Club", ("finance", "staff", "charts")))  # the nav's three groups
 PAGE_ALIASES = {"xi": "plan", "development": "plan", "targets": "signings"}  # old page names: --open accepts them, out/ gets a redirect page for each
@@ -1495,7 +1509,7 @@ def growth_model(save_dir):
         return _GROWTH[key]
     files = world_files(save_dir)
     fkey = [GROWTH_VERSION, [file_fp(p) for p in files]]
-    path = ROOT / "out" / save_dir.name / ".cache" / "growth.json"
+    path = out_root() / save_dir.name / ".cache" / "growth.json"
 
     def load():
         try:
@@ -6445,7 +6459,7 @@ def write_status(save, **fields):
     file://) to show "updating... (started 22:15, reading the save)" while an import runs, then "updated 22:17 · reload" once new pages
     are there. Fields given are merged into the last ones written by this run; written through a temp file so a page never reads half."""
     _STATUS.update(fields)
-    out = ROOT / "out" / save
+    out = out_root() / save
     try:
         out.mkdir(parents=True, exist_ok=True)
         tmp = out / "status.js.tmp"
@@ -6779,7 +6793,7 @@ _TIMING_LINE = re.compile(r"\d+(\.\d+)?s\b")  # a timing from the run that made 
 def build_cached(save):
     """build(save), from out/<save>/.cache/build.json.gz when nothing it reads has changed (build_key), else built and stored
     (the stored copy must dump to the same JSON as the original, else it isn't kept). The cache is JSON, so it syncs between computers."""
-    path = ROOT / "out" / save / ".cache" / "build.json.gz"
+    path = out_root() / save / ".cache" / "build.json.gz"
     try:
         key = build_key(save)
     except OSError:
@@ -6866,7 +6880,7 @@ def build_and_write(save, config):
     """build_cached + write_pages, with the in-process caches cleared before and after. Returns out/<save>. The history shards
     (write_world_history: a few seconds after an import, which adds a world file) are made in a worker process meanwhile."""
     clear_memory_caches()
-    out = ROOT / "out" / save
+    out = out_root() / save
     try:
         with _Stages() as stages:
             out.mkdir(parents=True, exist_ok=True)
@@ -6937,7 +6951,7 @@ setInterval(poll,4000);poll()})()</script><!--/status-->"""
 
 
 def write_pages(save, config, cfg, pages, extras=None, history=None):
-    out = ROOT / "out" / save
+    out = out_root() / save
     build_id = str(int(time.time()))  # this set of pages: the status line tells an open page when a newer one is there
     out.mkdir(parents=True, exist_ok=True)
     home = html.escape(cfg["short_name"])
