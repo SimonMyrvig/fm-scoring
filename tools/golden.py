@@ -14,6 +14,7 @@ import argparse
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -65,6 +66,34 @@ def compare(ref, new, show=5):
     return len(bad) + len(diff)
 
 
+def _unlock(func, path, exc):
+    """rmtree error handler: clear the read-only attribute and retry the failed operation once."""
+    os.chmod(path, stat.S_IWRITE | stat.S_IREAD | stat.S_IEXEC)
+    func(path)
+
+
+def remove_tree(path, tries=5):
+    """Deletes a folder tree (never following symlinks / junctions), clearing read-only attributes and retrying
+    (OneDrive and read-only folders on Windows leave partial trees behind with rmtree(ignore_errors=True))."""
+    path = Path(path)
+    for attempt in range(tries):
+        if not os.path.lexists(path):
+            return
+        try:
+            if path.is_symlink():
+                path.unlink()
+            elif sys.version_info >= (3, 12):
+                shutil.rmtree(path, onexc=lambda f, p, e: _unlock(f, p, e))
+            else:
+                shutil.rmtree(path, onerror=lambda f, p, e: _unlock(f, p, e))
+        except OSError:
+            pass
+        if not os.path.lexists(path):
+            return
+        time.sleep(0.5 * (attempt + 1))
+    raise SystemExit(f"could not delete {path} after {tries} tries (a program or OneDrive may hold it open)")
+
+
 def build(save, serial):
     """Builds `save` into a fresh temporary folder; returns (temporary root, its <save> folder)."""
     tmp = Path(tempfile.mkdtemp(prefix="fm-golden-"))
@@ -78,7 +107,7 @@ def build(save, serial):
     r = subprocess.run([sys.executable, str(ROOT / "score.py"), "--save", save], env=env, capture_output=True, text=True, encoding="utf-8")
     if r.returncode:
         print(r.stdout[-3000:], r.stderr[-3000:], sep="\n")
-        shutil.rmtree(tmp, ignore_errors=True)
+        remove_tree(tmp)
         raise SystemExit(f"build failed (exit {r.returncode})")
     print(f"built {save} in {time.time() - t0:.0f}s{' (serial)' if serial else ''}")
     return tmp, tmp / save
@@ -102,14 +131,17 @@ def main():
     tmp, out = build(save, args.serial)
     try:
         if args.cmd == "ref":
-            shutil.rmtree(ref, ignore_errors=True)
+            new = ref.with_name(ref.name + ".new")
+            remove_tree(new)
             ref.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copytree(out, ref, ignore=shutil.ignore_patterns(".cache"))
+            shutil.copytree(out, new, ignore=shutil.ignore_patterns(".cache"))
+            remove_tree(ref)
+            os.replace(new, ref)
             print(f"reference stored: {ref}")
             return
         sys.exit(1 if compare(ref, out) else 0)
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        remove_tree(tmp)
 
 
 if __name__ == "__main__":
