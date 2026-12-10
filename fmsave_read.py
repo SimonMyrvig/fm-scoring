@@ -247,18 +247,51 @@ def task_history(s, out, cur):
         .write_csv(out / "match" / "player_season_history_raw.csv")
 
 
+# Units whose failure with a layout error (fmsave can't read this FM build's fixtures / stadiums yet) the import tolerates: everything
+# else stays mandatory. unit -> the output paths (relative to OUT_DIR) it writes, removed again when it fails part-way.
+OPTIONAL_UNITS = {
+    "leagues": ["league_tables.json", "league_clubs.json", "league_shape.json", "match/fixtures.csv"],
+    "finance": ["finance/finance.csv", "finance/sponsorships.csv", "finance/stadium.csv"],
+    "tmstats": ["match/team_match_stats.csv"],
+    "lineups": ["match/lineups.csv"],
+    "history": ["match/player_season_history_raw.csv"],
+    "tactics": ["match/tactics_raw.csv", "match/tactics.json"],
+}
+LAYOUT_WORDS = ("layout differs", "save layout", "known build")  # keep in step with score.LAYOUT_ERROR_WORDS
+
+
+def tolerated(unit, exc):
+    """True if `exc` from `unit` is a layout error (fmsave doesn't know this save's layout) on an optional unit."""
+    return unit in OPTIONAL_UNITS and any(w in str(exc) for w in LAYOUT_WORDS)
+
+
+def one_line(exc, limit=200):
+    """The exception as one short line for failed_units.json (fmsave's report-it URL dropped)."""
+    text = " ".join(str(exc).replace("Please report it at https://github.com/rhiever/fmsave/issues", "").split())
+    text = f"{type(exc).__name__}: {text}"
+    return text if len(text) <= limit else text[:limit - 1] + "\u2026"
+
+
 def run_group(save, out, units, ctx):
     """One worker process: open the save once, then run `units` (names of UNITS) one after another. Tables fmsave shares between
     readers (the clubs, the people) are decoded once per process, so units that need the same ones belong in the same group.
-    Returns [(unit, seconds)]."""
+    An optional unit (OPTIONAL_UNITS) that fails with a layout error is skipped: its output files are removed and the next unit runs
+    (each independently: fmsave may cache the failure in the save's context). Returns ([(unit, seconds)], {unit: one-line error})."""
     csv.field_size_limit(2**30)
-    done = []
+    done, failed = [], {}
     with open_save(save) as s:
         for u in units:
             t0 = time.perf_counter()
-            UNITS[u](s, out, ctx)
+            try:
+                UNITS[u](s, out, ctx)
+            except Exception as e:
+                if not tolerated(u, e):
+                    raise
+                for rel in OPTIONAL_UNITS[u]:
+                    (out / rel).unlink(missing_ok=True)
+                failed[u] = one_line(e)
             done.append((u, time.perf_counter() - t0))
-    return done
+    return done, failed
 
 
 # unit name -> function(s, out, ctx): the finest pieces a worker can be given (ctx = match, cur)
@@ -324,10 +357,15 @@ def main(save, out, *flags):
     t0 = time.perf_counter()
     with ProcessPoolExecutor(max_workers=int(os.environ.get("FM_WORKERS", len(groups)))) as ex:
         jobs = [ex.submit(run_group, save, out, g, ctx) for g in groups]
-        times = [j.result() for j in jobs]  # raises what a task raised
+        results = [j.result() for j in jobs]  # raises what a task raised
+    times = [t for t, _ in results]
+    failed = {u: msg for _, f in results for u, msg in f.items()}
+    (out / "failed_units.json").write_text(json.dumps(failed, indent=1), encoding="utf-8")  # {} = nothing skipped; score.py reads it
     print("fmsave (seconds; one line per process, the units it ran in order): "
           + " | ".join(",".join(f"{n} {t:.0f}" for n, t in g) + f" = {sum(t for _, t in g):.0f}" for g in times)
           + f"; wall {time.perf_counter() - t0:.0f}")
+    for u, msg in failed.items():
+        print(f"skipped {u}: {msg}")
 
 
 if __name__ == "__main__":

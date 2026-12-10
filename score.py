@@ -7017,10 +7017,23 @@ def build_warning(save_dir):
         info = json.loads(files[-1].read_text(encoding="utf-8")) if files else {}
     except (OSError, ValueError):
         return ""
-    if not isinstance(info, dict) or not info or info.get("known_build", True):
+    if not isinstance(info, dict) or not info:
         return ""
-    build = html.escape(str(info.get("build") or "unknown"))
-    return f' <span class="xtag red" style="white-space: normal; height: auto; line-height: 1.4; padding: 2px 8px; border-radius: 12px" title="fmsave reads this build with its nearest known layout, so some values could be wrong">FM build {build} not verified by fmsave: check a few values against FM</span>'
+    parts = []
+    if not info.get("known_build", True):
+        parts.append(f"FM build {html.escape(str(info.get('build') or 'unknown'))} not verified by fmsave" + ("" if info.get("partial") else ": check a few values against FM"))
+    if isinstance(info.get("partial"), list) and info["partial"]:
+        try:
+            parts.append(html.escape("partial import: " + partial_text(info["partial"], info.get("match_from"), info.get("finance_from"))))
+        except ValueError:
+            parts.append("partial import")
+    if not parts:
+        return ""
+    text = " \u00b7 ".join(parts)
+    title = "fmsave reads this build with its nearest known layout, so some values could be wrong"
+    if info.get("partial"):
+        title += "; a partial import keeps the older fixtures, league tables and match data"
+    return f' <span class="xtag red" style="white-space: normal; height: auto; line-height: 1.4; padding: 2px 8px; border-radius: 12px" title="{title}">{text}</span>'
 
 
 def write_pages(save, config, cfg, pages, extras=None, history=None):
@@ -7328,7 +7341,8 @@ def club_divisions(tmp, clubs):
     comp_db = {c["id"]: c["database_id"] for c in read_csv(tmp / "competitions.csv")}
     div = {uid: nations.get(c["nation_id"], "") for uid, c in clubs.items()}
     comps = {}  # competition -> its tables' teams (a split league or a cup's groups has several tables)
-    for t in json.loads((tmp / "league_tables.json").read_text(encoding="utf-8")):
+    lt = tmp / "league_tables.json"  # missing when the leagues unit was skipped (partial import): then only the nation's code is known here
+    for t in (json.loads(lt.read_text(encoding="utf-8")) if lt.exists() else []):
         comps.setdefault(_dbkey(comp_db, str(t["competition_id"])), []).append([x for x in t["teams"] if x["club_uid"] is not None])
     cand = {}  # leagues with no code yet: database id -> {"uids": first teams, "per": {uid: matches this season}}
     for db, tables in comps.items():
@@ -7386,6 +7400,60 @@ def club_divisions(tmp, clubs):
     ceiling = {n: sorted(reps, reverse=True)[1 if len(reps) >= 4 else 0] for n, reps in lowest.items()}
     return {u: f"{d}{bottom[d] + 1}" if d in bottom and (d not in ceiling or rep(u) <= ceiling[d]) else d
             for u, d in div.items()}, nations, unnamed
+
+
+MATCH_UNITS = ("leagues", "tmstats", "lineups", "history", "tactics")  # fmsave_read units that feed match/<date>/: one failed = no new match folder
+PARTIAL_WHAT = "fixtures, league tables and match data"
+
+
+def read_failed_units(tmp):
+    """{unit: one-line error} of the fmsave_read units skipped for a layout error (failed_units.json); {} when none, or an older reader."""
+    try:
+        got = json.loads((tmp / "failed_units.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {str(k): str(v) for k, v in got.items()} if isinstance(got, dict) else {}
+
+
+def prior_world_divs(save_dir):
+    """{club name: division code} from the newest world/<date>.csv.gz (not the staff file), names as that file stores them; {} if there is none.
+    A name shared by clubs gets its most common code."""
+    import gzip
+    files = sorted(f for f in (save_dir / "world").glob("*.csv.gz") if not f.name.endswith("_staff.csv.gz"))
+    if not files:
+        return {}
+    seen = {}
+    csv.field_size_limit(2**30)
+    with gzip.open(files[-1], "rt", newline="", encoding="utf-8") as g:
+        rd = csv.DictReader(g)
+        for r in rd:
+            if r.get("club") and r.get("div"):
+                seen.setdefault(r["club"], Counter())[r["div"]] += 1
+    return {name: c.most_common(1)[0][0] for name, c in seen.items()}
+
+
+def carry_divisions(divs, clubs, uid, managed, prior):
+    """(divs, n): `divs` (club uid -> code, from club_divisions) with the code of every club named in `prior` (name -> code, the world file's
+    names: the managed club under `managed`, the rest by short name) put over it; n = clubs carried. Clubs not in `prior` keep their own."""
+    out, n = {}, 0
+    for u, d in divs.items():
+        name = managed if u == uid else clubs[u]["short_name"] if u in clubs else ""
+        if name in prior:
+            out[u], n = prior[name], n + 1
+        else:
+            out[u] = d
+    return out, n
+
+
+def partial_text(partial, match_from=None, finance_from=None):
+    """What a partial import left out, for the pages' header note: 'fixtures, league tables and match data from 4 Aug 2034; finance from ...'."""
+    day = lambda d: f"{int(d[8:10])} {datetime.date.fromisoformat(d):%b} {d[:4]}"
+    parts = []
+    if any(u in MATCH_UNITS for u in partial):
+        parts.append(PARTIAL_WHAT + (f" from {day(match_from)}" if match_from else " not read"))
+    if "finance" in partial:
+        parts.append("finance" + (f" from {day(finance_from)}" if finance_from else " not read"))
+    return "; ".join(parts)
 
 
 CANDIDATES_EVERY_DAYS = 30  # fmsave's staff_candidates (~33,500 unemployed people, 15 s of CPU and a process of their own) are re-read only every this many game days, or with --full
@@ -7684,6 +7752,22 @@ def import_save(save, config, save_file=None, match=True, finance=True, full=Fal
         clubs = {c["uid"]: c for c in read_csv(tmp / "clubs.csv")}
         divs, nations, unnamed = club_divisions(tmp, clubs)
         uid = club["club_uid"]
+        failed = read_failed_units(tmp)  # units fmsave_read skipped for a layout error (this FM build's fixtures / stadiums): a partial import
+        partial, match_from, finance_from = sorted(failed), None, None
+        if failed:
+            for u, msg in failed.items():
+                print(f"Not read: {u} ({msg})")
+            if "leagues" in failed:  # no league tables or fixtures: each club keeps the division the last import gave it
+                divs, carried = carry_divisions(divs, clubs, uid, managed, prior_world_divs(save_dir))
+                print(f"Divisions carried over from the last import for {carried} of {len(divs)} clubs (the rest by nation only)")
+            if match and any(u in MATCH_UNITS for u in failed):  # a partly new match folder would mislead the tactics page: keep the last whole one
+                match = False
+                old = sorted(d.name for d in (save_dir / "match").glob("*")) if (save_dir / "match").is_dir() else []
+                match_from = old[-1] if old else None
+            if finance and "finance" in failed:
+                finance = False
+                old = sorted(d.name for d in (save_dir / "finance").glob("*")) if (save_dir / "finance").is_dir() else []
+                finance_from = old[-1] if old else None
         (save_dir / "world").mkdir(exist_ok=True)
         slim = {u: {"gender": c["gender"], "short_name": c["short_name"]} for u, c in clubs.items()}  # all the workers read of a club
         reuse_dir = prior[-1] if prior and json.loads((tmp / "reused_history.json").read_text()) else None
@@ -7783,7 +7867,14 @@ def import_save(save, config, save_file=None, match=True, finance=True, full=Fal
         written += [x for x in (staff_note, match_note, finance_note) if x]
         mark = save_dir / "world" / f"{date}_import.json"  # what the build reads to warn on every page about an unverified FM build; last, so a failed import leaves none
         mark_tmp = mark.with_name(mark.name + ".tmp")
-        mark_tmp.write_text(json.dumps({"build": info.get("build"), "known_build": bool(info.get("known_build"))}), encoding="utf-8")
+        marker = {"build": info.get("build"), "known_build": bool(info.get("known_build"))}
+        if failed:
+            marker["partial"] = partial
+            if match_from:
+                marker["match_from"] = match_from
+            if finance_from:
+                marker["finance_from"] = finance_from
+        mark_tmp.write_text(json.dumps(marker), encoding="utf-8")
         os.replace(mark_tmp, mark)
         for db, code, names in unnamed:
             print(f"League {db} ({', '.join(names)}, …) is not in leagues/divisions.toml: coded {code} by mean club reputation; "
@@ -7795,6 +7886,9 @@ def import_save(save, config, save_file=None, match=True, finance=True, full=Fal
             text = set_toml_key(text, key, "[]")
         (save_dir / "save.toml").write_text(text, encoding="utf-8")
         PHASES.append(("import post", time.perf_counter() - post_t0))
+        if failed:
+            print(f"Partial import: {partial_text(partial)} (fmsave can't read this FM build's fixtures yet)"
+                  + (f"; the tactics page stays at {match_from}" if match_from else "") + (f"; finance stays at {finance_from}" if finance_from else ""))
         print(f"[{save}] {date}, from {path.name}: " + ", ".join(written) + f" (reading the save {read_secs:.0f}s, all {time.time() - t0:.0f}s)")
     finally:
         stages.__exit__(None, None, None)
