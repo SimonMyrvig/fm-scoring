@@ -201,8 +201,16 @@ def task_tactics(s, out):
         for r in csv.DictReader(f):
             tactics.append({"club_uid": r["club_uid"], "club": r["club_name"], "team_slot": r["team_slot"], "index": r["index"],
                             "name": r["name"], "style": r["style_name"], "mentality": r["mentality"],
+                            # raw, unlabelled by fmsave (all unconfirmed): the 19 team-instruction bytes (byte 2 = mentality) and the style code
+                            "team_instructions": [int(r.get(f"unknown_team_instruction_{i:02d}") or 0) for i in range(19)],
+                            "style_code": int(r.get("unknown_style_code") or 0),
                             "slots": [{"slot": x["number"], "in_positions": x["in_possession_positions"], "in_role": x["in_possession_role"],
-                                       "out_positions": x["out_of_possession_positions"], "out_role": x["out_of_possession_role"]}
+                                       "out_positions": x["out_of_possession_positions"], "out_role": x["out_of_possession_role"],
+                                       # raw setting units, most likely the player instructions: [first_bits, low, middle, high]
+                                       "in_settings": [[u["first_bits"], u["second_bits_low"], u["second_bits_middle"], u["second_bits_high"]]
+                                                       for u in x.get("in_possession_settings", [])],
+                                       "out_settings": [[u["first_bits"], u["second_bits_low"], u["second_bits_middle"], u["second_bits_high"]]
+                                                        for u in x.get("out_of_possession_settings", [])]}
                                       for x in json.loads(r["slots"])]})
     (m / "tactics_raw.csv").unlink()
     (m / "tactics.json").write_text(json.dumps(tactics, ensure_ascii=False, indent=1), encoding="utf-8")
