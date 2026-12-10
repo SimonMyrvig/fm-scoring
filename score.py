@@ -2037,8 +2037,8 @@ def tactic_xi(tac, w, overrides=None, warn=print, dropped_out=None):
     slot whose weights position differs between the phases is hybrid: `score` / `fm` in possession, `score2` / `fm2` out of possession. An unknown
     position takes the other phase's; both phases the same position: one slot, `fm` the union and the roles [in, out]. A null role takes the other
     phase's; `overrides` ({"5": ["Half-Back", "Defensive Midfielder"], "4": "Winger"}, save.toml's tactic_roles: slot number -> [in, out] or in only)
-    replaces a slot's roles; roles not in the weights file's [roles] are dropped (one warning line; also appended to `dropped_out`, a list, when given)."""
-    known_roles, dropped, out = w.get("roles", {}), [], []
+    replaces a slot's roles; roles not in the weights file's [roles] are dropped (one warning line; also, per affected slot, a {slot, dropped, kept} dict appended to `dropped_out`, a list, when given: a slot keeping one role is scored on it alone, a slot with none on position weights only)."""
+    known_roles, dropped, out, hit = w.get("roles", {}), [], [], []
     short = lambda labels: [TACTIC_POS[p] for p in labels if p in TACTIC_POS]
     for s in sorted(tac["slots"], key=lambda s: int(s["slot"])):
         ip, op = short(s["in_positions"]), short(s["out_positions"])
@@ -2056,16 +2056,20 @@ def tactic_xi(tac, w, overrides=None, warn=print, dropped_out=None):
             i, o = s.get("in_role"), s.get("out_role")
             roles = list(dict.fromkeys(r for r in (i or o, o or i) if r))
         keep = [r for r in dict.fromkeys(roles) if r in known_roles]
-        dropped += [r for r in roles if r not in known_roles and r not in dropped]
+        gone = [r for r in dict.fromkeys(roles) if r not in known_roles]
+        dropped += [r for r in gone if r not in dropped]
         suffix = f" ({side})" if side else ""
+        if gone:
+            hit.append({"slot": f"{p1}{suffix}" if p1 == p2 else f"{p2}/{p1}{suffix}", "dropped": gone, "kept": keep})
         if p1 == p2:
             out.append({"slot": f"{p1}{suffix}", "score": p1, "fm": list(dict.fromkeys(f1 + f2)), "roles": keep})
         else:
             out.append({"slot": f"{p2}/{p1}{suffix}", "score": p1, "fm": f1, "score2": p2, "fm2": f2, "roles": keep})
     if dropped:
-        warn(f"tactic {tac['name']}: roles not in the weights file's [roles], left out: {', '.join(dropped)}")
+        warn(f"tactic {tac['name']}: roles not in the weights file's [roles], left out: " + "; ".join(
+            f"{h['slot']}: {', '.join(h['dropped'])} ({'scored with ' + ', '.join(h['kept']) if h['kept'] else 'position weights only'})" for h in hit))
         if dropped_out is not None:
-            dropped_out.extend(dropped)
+            dropped_out.extend(hit)
     return out
 
 

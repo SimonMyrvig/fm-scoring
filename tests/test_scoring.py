@@ -202,14 +202,15 @@ class TacticTests(unittest.TestCase):
         {"slot": 5, "in_positions": ["unknown"], "out_positions": ["unknown"]}]}
 
     def test_slots_and_warnings(self):
-        msgs = []
-        got = score.tactic_xi(self.tac, self.w, warn=msgs.append)
+        msgs, hit = [], []
+        got = score.tactic_xi(self.tac, self.w, warn=msgs.append, dropped_out=hit)
         self.assertEqual(got, [
             {"slot": "GK", "score": "GK", "fm": ["gk"], "roles": ["RoleA"]},
             {"slot": "FB (L)", "score": "FB", "fm": ["dl", "wbl"], "roles": ["RoleA", "RoleB"]},
             {"slot": "W (R)", "score": "W", "fm": ["amr", "mr"], "roles": ["RoleB"]},
             {"slot": "ST", "score": "ST", "fm": ["stc"], "roles": []}])
-        self.assertEqual(msgs, ["tactic T: slot 5 has no known position: left out", "tactic T: roles not in the weights file's [roles], left out: Nope"])
+        self.assertEqual(msgs, ["tactic T: slot 5 has no known position: left out", "tactic T: roles not in the weights file's [roles], left out: W (R): Nope (scored with RoleB)"])
+        self.assertEqual(hit, [{"slot": "W (R)", "dropped": ["Nope"], "kept": ["RoleB"]}])
 
     def test_overrides(self):
         got = score.tactic_xi(self.tac, self.w, {"3": ["RoleA", "RoleB"], "2": "RoleB"}, warn=lambda m: None)

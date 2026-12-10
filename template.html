@@ -1664,7 +1664,12 @@ const caTag = c => c.ca != null ? ` <span class="sub" title="current / potential
 const xiWho = p => p ? `${esc(p.name)}<span class="sub"> ${p.age ?? ""}</span>${trnTag(p)}${caTag(p)}` : `<span class="sub">–</span>`;
 const XI_POS = { GK: "goalkeeper", CB: "centre-back", FB: "full-back", WB: "wing-back", DM: "defensive midfielder", CM: "central midfielder",
   W: "winger", AM: "attacking midfielder", ST: "striker" };  // the weights file's positions, in words
-const droppedNote = f => f.dropped && f.dropped.length ? `<div class="sub" id="xidropped" style="margin:6px 0">Roles not in the weights file, left out: ${esc(f.dropped.join(", "))}. Those slots are scored on position weights only.</div>` : "";
+const droppedNote = f => {  // f.dropped: [{slot, dropped: [roles], kept: [roles]}], role names come from the save: escaped
+  if (!f.dropped || !f.dropped.length) return "";
+  const q = rs => rs.map(r => `'${esc(r)}'`).join(", ");
+  const line = d => `<div>${esc(d.slot)}: role${d.dropped.length > 1 ? "s" : ""} ${q(d.dropped)} not in the weights file: ${d.kept && d.kept.length ? `scored with ${q(d.kept)} alone` : "position weights only"}</div>`;
+  return `<div class="sub xidropped" style="margin:6px 0"><div>Roles the weights file doesn't know:</div>${f.dropped.map(line).join("")}</div>`;
+};
 function xiTileBody(f) {
   const budget = [f.budget != null ? FMT.money(f.budget) : "", f.wages != null ? "wage room " + moneyS(f.wages) + "/w" : ""].filter(Boolean).join(", ");
   const rel = f.reliable || 450;
