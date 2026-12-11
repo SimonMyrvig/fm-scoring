@@ -34,7 +34,7 @@ Unnumbered `last` ("latest") and `last_staff` show the most recent screenshot ba
 
 ## Checks before every commit
 
-1. `python -m unittest discover -s tests`: unit tests of the pure scoring functions, import error handling, and Python / JS parity under node (55 tests).
+1. `python -m unittest discover -s tests`: unit tests of the pure scoring functions, import error handling, and Python / JS parity under node (79 tests).
 2. `python tools/golden.py check`: builds the pages into a temp folder and diffs them against `out/.golden/<save>` (the build id is masked). About 1 min; several minutes when the world history must rebuild. After an *intended* output change run `python tools/golden.py ref` to store the new reference.
 3. `python tools/pagecheck.py`: headless Chrome over the DevTools protocol; fails on JS errors, console errors or missing resources on all 8 pages. `--shots DIR` saves screenshots.
 4. Serial = parallel: a build with `FM_SCORE_SERIAL=1` must be byte-identical to the parallel one (`golden.py check --serial` does the comparison against the same reference).
@@ -80,7 +80,7 @@ If FM renames an attribute, use the new name in the CSV header and in the weight
 - Cache keys: `build_key()` hashes score.py, Python major.minor, `currency`, every file under `saves/<save>/`, `weights/*.toml` and `leagues/*`; not the templates, theme.css or sort.js. `growth.json` and `history/.stamp` are keyed with `code_fp` (a hash of the syntax tree of the producing functions, docstrings and comments ignored): editing those functions rebuilds the world history once (~5 min).
 - `out_dir` in config.toml (or env `FM_OUT_DIR`) says where the pages go, e.g. outside OneDrive; code reads it through `out_root()`.
 - On a OneDrive folder an inherited "Everyone: deny delete-child" ACL plus read-only folders can make git or `rmtree` deletes fail: clear the read-only flag and retry.
-- FM build 27.2.0 (Dec 2026) is not readable by fmsave 0.18.1 (fmsave issue #172): the import retries once with a refreshed fmsave and otherwise says so (`docs/import.md`).
+- FM build 27.2.0 (Dec 2026): fmsave 0.18.1 can't read league tables or fixtures (fmsave issue #172). The import is partial: optional units (leagues, finance, match parts) may fail, divisions come from the previous world file, match / finance data stay at the last whole import and every page says so in a red header note. After a partial import on the default uvx command it checks for a newer fmsave and re-reads once (`docs/import.md`).
 - Pages show a red header note when the latest import used an FM build fmsave hasn't verified (`world/<date>_import.json`).
 
 ## Where things are documented
