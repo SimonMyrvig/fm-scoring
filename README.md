@@ -74,6 +74,16 @@ Save in FM, then either tell your assistant **"update from my save"** or, on Win
 Reading the save takes about a minute and a half, then your squad page opens. **`watch.bat`** stays open instead and
 updates by itself each time FM saves; close its window to stop.
 
+How long an update takes (measured on a 12-thread Windows PC, a save with about 130,000 players):
+
+| Step | Time |
+|---|---|
+| fmsave reads the save | about 1 min |
+| Building the pages | about 20 s |
+| Opening the pages again with nothing changed | about 7 s |
+| Once a year in game (staff refresh) | up to 6 min in all |
+| First update after a code change to the growth model, or a new computer | about 5-9 min (the player history is rebuilt once) |
+
 Each update is kept, so the pages can show how players develop over the seasons. Your save data stays in the
 `saves` folder on your computer and is never uploaded.
 

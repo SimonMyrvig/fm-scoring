@@ -36,7 +36,7 @@ The full file table (what each file and folder holds, in detail), moved from AGE
 ## Measured speed (Dec 2026, 12-thread Windows PC)
 
 - Cache hit (nothing changed): 7.5 s.
-- Warm rebuild, parallel (`out/` and the world history present, one input changed): 29-32 s; the slowest stage is `xi_page` at 21 s.
+- Warm rebuild, parallel (`out/` and the world history present, one input changed): 18-23 s (was 29-38 s before the growth-fit speed-ups, 12bb7ab..4ffc682); the slowest stages are `xi_page` 14 s, `stage_players` 11 s, `stage_growth` 11 s. The growth fit reads world files in 4 worker processes (`_growth_prefetch`, not under `FM_SCORE_SERIAL=1`), and `wage_room` / `_stage_players` take `xi_page(core=True, youth=False)` so they don't wait for `growth.json`.
 - Warm rebuild, serial (`FM_SCORE_SERIAL=1`): 54-56 s.
 - Cold build (empty `out/`, or the world history invalidated, e.g. after editing the functions `code_fp` covers): 5 min 20 s to 8 min 38 s; the world history alone takes 313-512 s, and one worker peaked at about 9 GB of RAM.
 - The fmsave reader (`fmsave_read.py`): about 98 s.
