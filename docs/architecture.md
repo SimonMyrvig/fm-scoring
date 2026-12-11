@@ -38,6 +38,9 @@ The full file table (what each file and folder holds, in detail), moved from AGE
 - Cache hit (nothing changed): 7.5 s.
 - Warm rebuild, parallel (`out/` and the world history present, one input changed): 18-23 s (was 29-38 s before the growth-fit speed-ups, 12bb7ab..4ffc682); the slowest stages are `xi_page` 14 s, `stage_players` 11 s, `stage_growth` 11 s. The growth fit reads world files in 4 worker processes (`_growth_prefetch`, not under `FM_SCORE_SERIAL=1`), and `wage_room` / `_stage_players` take `xi_page(core=True, youth=False)` so they don't wait for `growth.json`.
 - Warm rebuild, serial (`FM_SCORE_SERIAL=1`): 54-56 s.
+- World history after an import (Dec 2026, 55 world files): measured alone, re-import of the same date 29.7 s -> 17.0 s since the cache keeps each player's earlier snapshots as encoded JSON text (`cv` 3; it was decoding and re-encoding ~6M snapshot lists). In a real update it runs beside the other stages and reads two files for a new game date: 34 s -> 29 s, still the longest stage.
+- `xi_page` alone, first run: 15.3 s -> 11.8 s (signings candidates look up the familiarity factor once per ratings string per slot). In a parallel build it shows 19-23 s: the 8 workers compete for the CPU, so a stage's own speed-up shows only partly in the wall time.
+- A whole update is ~115-125 s, of which fmsave is ~72-76 s (more while FM is running); the build is ~25-28 s of it.
 - Cold build (empty `out/`, or the world history invalidated, e.g. after editing the functions `code_fp` covers): 5 min 20 s to 8 min 38 s; the world history alone takes 313-512 s, and one worker peaked at about 9 GB of RAM.
 - The fmsave reader (`fmsave_read.py`): about 98 s.
 
