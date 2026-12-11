@@ -315,6 +315,15 @@ UNITS = {
 DEFAULT_GROUPS = "players|managed,stats,tactics,lineups|staff,cands|leagues,finance,tmstats|history"
 
 
+def fmsave_version():
+    """The installed fmsave's version, or "" when it can't be told (score.py compares it with the newest release)."""
+    try:
+        from importlib.metadata import version
+        return version("fmsave")
+    except Exception:
+        return ""
+
+
 def main(save, out, *flags):
     csv.field_size_limit(2**30)
     out = Path(out)
@@ -323,7 +332,8 @@ def main(save, out, *flags):
         info = s.info
         game_date = info.game_date
         (out / "info.json").write_text(json.dumps({"game_date": game_date.isoformat(), "build": info.build,
-                                                   "known_build": info.known_build}), encoding="utf-8")
+                                                   "known_build": info.known_build,
+                                                   "fmsave_version": fmsave_version()}), encoding="utf-8")
     match = "--no-match" not in flags
     finance = "--no-finance" not in flags
     # --reuse-history=YYYY-MM-DD: the date of an earlier import's match data. Its history (completed seasons: they don't change) is

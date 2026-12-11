@@ -7629,6 +7629,44 @@ def refresh_cmd(cmd, stderr):
     return [cmd[0], "--refresh-package", "fmsave", *cmd[1:]] if cmd == FMSAVE_PYTHON and cmd[0] == "uvx" and layout_error(stderr) else None
 
 
+VERSION_CHECK_SECS = 60
+VERSION_CODE = "import importlib.metadata as m; print(m.version('fmsave'))"
+
+
+def version_check_cmd(cmd):
+    """The command that prints the newest fmsave uvx resolves (cache refreshed) for the default uvx command: same flags, a one-line script."""
+    return [cmd[0], "--refresh-package", "fmsave", *cmd[1:], "-I", "-c", VERSION_CODE]
+
+
+def needs_version_check(cmd, failed):
+    """True when a partial import (units in failed) ran with the default uvx command: only then is a newer fmsave worth asking for."""
+    return bool(failed) and cmd == FMSAVE_PYTHON and cmd[0] == "uvx"
+
+
+def version_tuple(v):
+    parts = re.match(r"\d+(?:\.\d+)*", str(v or "").strip())
+    return tuple(int(x) for x in parts.group(0).split(".")) if parts else None
+
+
+def partial_decision(cmd, failed, ran, latest):
+    """"rerun" when a partial import on the default uvx command should be read again with a refreshed fmsave (the newest version is higher
+    than the one the import ran with), else "keep". `latest` None = the check failed (offline, timeout); a version it can't compare = keep."""
+    if not needs_version_check(cmd, failed):
+        return "keep"
+    a, b = version_tuple(ran), version_tuple(latest)
+    return "rerun" if a and b and b > a else "keep"
+
+
+def latest_fmsave_version(cmd):
+    """The newest fmsave version uvx resolves with a refreshed cache, or None (offline, no answer within VERSION_CHECK_SECS, odd output)."""
+    try:
+        r = subprocess.run(version_check_cmd(cmd), capture_output=True, text=True, encoding="utf-8", timeout=VERSION_CHECK_SECS)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    out = r.stdout.strip().splitlines()
+    return out[-1].strip() if r.returncode == 0 and out and version_tuple(out[-1]) else None
+
+
 class ReadSaveFailed(SystemExit):
     """fmsave_read.py failed: the message is the console text, `short` the one or two lines the pages' status chip shows."""
     def __init__(self, short, detail):
@@ -7739,6 +7777,23 @@ def import_save(save, config, save_file=None, match=True, finance=True, full=Fal
         if r.stdout.strip():
             print(r.stdout.strip())  # fmsave_read's per-task seconds: the slowest one is what the import waits for
         info = json.loads((tmp / "info.json").read_text(encoding="utf-8"))
+        if needs_version_check(cmd, read_failed_units(tmp)):  # a partial import never fails, so ask here whether a newer fmsave is out (once)
+            ran, latest = info.get("fmsave_version", ""), latest_fmsave_version(cmd)
+            if partial_decision(cmd, read_failed_units(tmp), ran, latest) == "rerun":
+                print(f"a newer fmsave ({latest}) is out: reading the save again with it")
+                tmp2 = Path(tempfile.mkdtemp(dir=tmp_dir.name))
+                r2 = subprocess.run([cmd[0], "--refresh-package", "fmsave", *cmd[1:], *args[:3], str(tmp2), *args[4:]],
+                                    capture_output=True, text=True, encoding="utf-8")
+                if r2.returncode:  # the newer fmsave failed: the first (partial) result is still good
+                    err = next((l.strip() for l in r2.stderr.splitlines() if l.strip()), "no error text")
+                    print(f"reading with the newer fmsave failed ({err[:200]}): keeping the partial import")
+                else:
+                    r, tmp = r2, tmp2
+                    if r.stdout.strip():
+                        print(r.stdout.strip())
+                    info = json.loads((tmp / "info.json").read_text(encoding="utf-8"))
+            else:
+                print(f"fmsave {ran or '?'} is the newest available" if latest else "could not check for a newer fmsave: keeping the partial import")
         club = next((c for c in read_csv(tmp / "managed_clubs.csv") if managed in (c["club_short_name"], c["club_name"])), None)
         if not club:
             raise SystemExit(f"{path.name} manages {', '.join(c['club_short_name'] for c in read_csv(tmp / 'managed_clubs.csv')) or 'no club'}, "
