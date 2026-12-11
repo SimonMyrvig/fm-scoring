@@ -2323,10 +2323,16 @@ def xi_page(save_dir, w, cfg, managed, core=False, youth=True):
     def cands_for(slot, gslots, weakest, plist, whole=False):  # the pool's players who beat `weakest` at the slot (best score first); whole: tagged unlikely / not for sale
         cands = []
         fmi = slot["fmi"]
+        fam = {}  # ratings string -> FAMILIARITY factor at this slot (None: can't play it): a few thousand strings against ~100k players
         for r, value, wage, rating, pre, est in plist:
             f = 1.0
             if fmi:  # candidates need ratings, and to be unconvincing or better there (FAMILIARITY: scored at its factor; a hybrid slot: the lower band of its two phases)
-                if rating is None or (f := FAMILIARITY.get(slot_band(rating, slot))) is None:
+                if rating is None:
+                    continue
+                f = fam.get(rating, fam)
+                if f is fam:
+                    f = fam[rating] = FAMILIARITY.get(slot_band(rating, slot))
+                if f is None:
                     continue
             vals = slot["get"](ivec(r))
             if None not in vals:  # an attribute he has no value for: not a candidate
