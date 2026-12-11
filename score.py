@@ -7348,7 +7348,7 @@ def read_csv(path):
 
 
 def _dbkey(comp_db, cid):
-    """A competition's key in divisions.toml: its database id; a competition fmsave gives none (the Belgian Pro League in a Danish save) gets
+    """A competition's key in divisions.toml: its database id; a competition fmsave gives none (the Belgian Pro League before fmsave 0.18.1) gets
     "c<save's competition id>", which auto-coding can use but divisions.toml can't pin (the id is the save's own)."""
     db = comp_db.get(cid)
     return db if db else (f"c{cid}" if cid is not None else None)

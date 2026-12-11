@@ -61,14 +61,15 @@
 66029602 = "KOR2"  # K League 2
 7920263 = "KSA1"   # Saudi Pro League
 215363 = "AUS1"    # A-League
-2 = "BEL2"         # Challenger Pro League (the Pro League itself has no database id in fmsave: auto-coded BEL1)
+1 = "BEL1"         # Pro League (database id 1, readable since fmsave 0.18.1)
+2 = "BEL2"         # Challenger Pro League
 2000370106 = "BEL3" # National Division 1
 2000370107 = "BEL4" # Division 2 (one of its groups)
 
 # [not_leagues]: competitions that look like a league (one nation, 8+ first teams) but aren't a national tier, so import never codes them:
 # Brazil's state championships (run beside Série A / B; each is one state's clubs).
 [not_leagues]
-ids = [102424, 107186, 302205, 302207, 309678, 309680, 309682, 309688, 313192, 313194, 313196, 313198, 313200, 313202, 313204, 313206,
+ids = [102424, 107186, 302205, 302207, 309678, 309680, 309682, 309686, 309688, 313192, 313194, 313196, 313198, 313200, 313202, 313204, 313206,
        313208, 313210, 313214, 313216, 313218, 313220]
 
 # [nations]: a nation's database id -> its FIFA code (clubs' and players' nations)
