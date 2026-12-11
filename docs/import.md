@@ -35,12 +35,12 @@ it runs the same import and rebuilds the pages; a save from another club or an o
   |---|---|---|
   | 2 | 4 / 5 / 6 | mentality balanced / positive / attacking (matches the `mentality` field) |
   | 6 | bit 64 / bit 32 | Pass to Feet / Pass Into Space (a pair; neither = default) |
-  | 6 | bit 8 / bit 4 | Keep Ball in Play / Play for Set Pieces (a pair) |
+  | 6 | bit 8 / bit 4 | Keep Ball in Play / Play for Set Pieces (a pair; both tactics with bit 8 show Keep Ball in Play ticked) |
   | 6 | bit 128 | set in all three: Play Through Press, Work Ball Into Box or Low Crosses (all three tactics have them all) |
   | 8 | 3 / 7 | Passing Directness Shorter / More Direct (a slider position) |
   | 11 | bit 4 | Counter-Attack or Distribute Quickly (the two tactics that have it have both) |
   | 14 | bit 128 / bit 64 | Regroup / Counter-Press (defensive transition; neither = flexible) |
-  | 13, 15 | | out of possession (line of engagement, defensive line, Step Up More, Get Stuck In): no consistent mapping yet; a tactic with High Press + Higher line and one with the same plus Step Up More and Get Stuck In differ in byte 13 (64 v 34) and 15 (0 v 16) |
+  | 13, 15 | | out of possession (line of engagement, defensive line, Step Up More, Get Stuck In): no consistent mapping yet; a tactic with High Press + Higher line and one with the same plus Step Up More and Get Stuck In differ in byte 13 (64 v 34) and 15 (0 v 16), but also in mentality, transition and Pass to Feet; neither has a pressing trap, cross engagement or trigger press other than Standard |
   Tempo Higher, Time Wasting Less Often, width Standard and Goal Kicks Short / to the centre-backs were the same in all three, so
   bytes 3-5, 7, 9-10, 12 and 16-18 are untested. More tactics with single instructions changed would settle the rest.
 - Division: a club's first team's league, coded in `leagues/divisions.toml` (`ENG3`); read from fmsave's league tables, and, for a coded league with no qualifying table (FM drops or resets a finished league's table at the season rollover: the English tables are gone from May, the Danish from June, and every club then fell to the tier below, ENG7 / DEN5), from `league_clubs.json` (`task_leagues`: per competition and season, the first teams in its fixtures, this season and last; the latest season in the data wins, so next season's fixtures carry promotion and relegation once FM has made them; coded leagues only, never cups or reserve competitions). Clubs whose league isn't loaded in
