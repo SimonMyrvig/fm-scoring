@@ -84,6 +84,12 @@ How long an update takes (measured on a 12-thread Windows PC, a save with about 
 | Once a year in game (staff refresh) | up to 6 min in all |
 | First update after a code change to the growth model, or a new computer | about 5-9 min (the player history is rebuilt once) |
 
+**FM 27.2 (December 2026): updates are partial for now.** fmsave 0.18.1 can't yet read this build's league tables and
+fixtures ([fmsave issue #172](https://github.com/rhiever/fmsave/issues/172)). An update still brings in every player,
+your squad, staff, finances and tactics. What stays at the last full update before 27.2: the tactics page, league table,
+fixtures and season projection, all labelled "as of <date>". A red note at the top of every page says so. Nothing to
+do on your side: each partial update checks for a newer fmsave and uses it as soon as one is out.
+
 Each update is kept, so the pages can show how players develop over the seasons. Your save data stays in the
 `saves` folder on your computer and is never uploaded.
 
