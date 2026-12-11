@@ -7266,7 +7266,7 @@ def share_leagues(save):
 
 # --- reading the save file: fmsave (github.com/rhiever/fmsave, Python 3.12+) runs as its own program, so this stays stdlib ---
 
-FMSAVE_PYTHON = ["uvx", "--python", "3.14", "--with", "fmsave>=0.12.6", "python"]  # uv fetches fmsave and Python 3.14 itself (~12% faster than 3.12 on the save)
+FMSAVE_PYTHON = ["uvx", "--python", "3.14", "--with", "fmsave>=0.18.2", "python"]  # uv fetches fmsave and Python 3.14 itself (~12% faster than 3.12 on the save); 0.18.2 = first to read FM 27.2 whole
 DIVISIONS = ROOT / "leagues" / "divisions.toml"  # FM's database ids -> division and nation codes (ENG3, ESP)
 HIDDEN_ATTRS = {"consistency", "dirtiness", "important_matches", "injury_proneness", "versatility"}  # FM never shows these
 GK_ONLY = {"aerial_reach", "command_of_area", "communication", "eccentricity", "handling", "kicking", "one_on_ones", "punching",
