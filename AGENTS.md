@@ -34,7 +34,7 @@ Unnumbered `last` ("latest") and `last_staff` show the most recent screenshot ba
 
 ## Checks before every commit
 
-1. `python -m unittest discover -s tests`: unit tests of the pure scoring functions, import error handling, and Python / JS parity under node (79 tests).
+1. `python -m unittest discover -s tests`: unit tests of the pure scoring functions, import error handling, and Python / JS parity under node.
 2. `python tools/golden.py check`: builds the pages into a temp folder and diffs them against `out/.golden/<save>` (the build id is masked). About 1 min; several minutes when the world history must rebuild. After an *intended* output change run `python tools/golden.py ref` to store the new reference.
 3. `python tools/pagecheck.py`: headless Chrome over the DevTools protocol; fails on JS errors, console errors or missing resources on all 8 pages. `--shots DIR` saves screenshots.
 4. Serial = parallel: a build with `FM_SCORE_SERIAL=1` must be byte-identical to the parallel one (`golden.py check --serial` does the comparison against the same reference).
