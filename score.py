@@ -4984,6 +4984,25 @@ def cup_report(mine, kinds, names, match_stats, me, game_date, seasons):
     return {"name": ROT_COMP_NAMES.get(comp, "Cup"), "label": season_label(year), "year": year, "rows": rows, "state": state, "status": status, "next": nxt}
 
 
+def match_today(match_date, world_date):
+    """The date to treat as "today" for match-folder data (fixtures, results, tables): the match folder's own date. A partial import (the fixtures
+    unit failed) leaves the newest match/<date>/ older than the latest world file; fixtures between the two are neither played nor to come, so
+    the world file's date would skip them. In a normal import the two are the same day. Never later than the world file's date."""
+    return min(match_date, world_date)
+
+
+def day_label(d):
+    """'2034-08-04' -> '4 Aug 2034'."""
+    return f"{int(d[8:10])} {datetime.date.fromisoformat(d):%b} {d[:4]}"
+
+
+def match_stale(match_date, world_date):
+    """None when the match data is as new as the world file; else {"asOf": match date, "game": world date, "text": 'as of 4 Aug 2034 (fixtures not read since)'}."""
+    if match_date >= world_date:
+        return None
+    return {"asOf": match_date, "game": world_date, "text": f"as of {day_label(match_date)} (fixtures not read since)"}
+
+
 def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
     """The tactics page's data: how the managed club's team and starters compare with its league, from the latest
     match/<date>/ (written by `import`). None without it."""
@@ -5051,7 +5070,9 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
     div_code = Counter(r["div"] for r in squad if r.get("div")).most_common(1)
     split_rule = LEAGUE_SPLITS.get(div_code[0][0]) if div_code else None
     split_by_year = {}  # {season: split_state}, for the seasons whose league has the rule's number of clubs
-    game_date = files[-1].name[:10]
+    world_date = files[-1].name[:10]
+    game_date = match_today(mdir.name, world_date)  # "today" for the fixtures / results / tables (the match folder's own date when a partial import left it older than the world file)
+    stale = match_stale(mdir.name, world_date)
 
     seasons, poss_by_year, incomplete = [], {}, []  # poss_by_year: {season: {club uid: mean league possession %}}; incomplete: labels of seasons left out
     for year in sorted({int(f["season_start_year"]) for f in league if played(f)}, reverse=True)[:3]:
@@ -5328,6 +5349,8 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
                 proj = None
     # The season after the one shown (fixtures released, or not yet), once that one is over; see next_season
     nxt = next_season(league, played, match_stats, names, me, game_date, top, split_rule, po_fx)
+    if stale and nxt and nxt.get("basis"):  # the new-season tab shows `basis` where the at-a-glance notes are not
+        nxt["basis"] = f"Match data {stale['text']}. " + nxt["basis"]
     for s in seasons:  # the per-club working tables are not for the page
         for k in ("_by_club", "_played", "_acc"):
             s.pop(k, None)
@@ -5359,7 +5382,9 @@ def tactics_page(save_dir, w, cfg, managed, xi_tiles=None):
         mine_t = [t for t in json.loads((mdir / "tactics.json").read_text(encoding="utf-8")) if t.get("club_uid") == me]
         tused = cfg.get("tactic_used")  # the tactic the XI is built from (apply_tactic); else the club's first stored one
         tac = next((t for t in mine_t if tused and t["name"] == tused and str(t.get("team_slot", "0")) == "0"), None) or next(iter(mine_t), None)
-    return {"managed": managed, "date": mdir.name, "curLabel": season_label(cur_year), "lastLabel": season_label(cur_year - 1),
+    if stale:  # the tactics page's at-a-glance list opens with it
+        notes.insert(0, f"Match data {stale['text']}: the tables, projection and next matches are from then, not from the game date ({day_label(stale['game'])}).")
+    return {"managed": managed, "date": mdir.name, **({"stale": stale} if stale else {}), "curLabel": season_label(cur_year), "lastLabel": season_label(cur_year - 1),
             "curN": sum(1 for f in league if played(f) and int(f["season_start_year"]) == cur_year and me in (f["home_club_uid"], f["away_club_uid"])),
             "tactic": {"name": tac["name"], "style": tac["style"], "mentality": tac["mentality"]} if tac else None,
             "metrics": [{"key": k, "label": l, "tip": t, "better": b, "dec": d} for k, l, t, b, d in TEAM_METRICS],
@@ -5890,7 +5915,8 @@ def competition_lines(tactics, priority=None):
         cup = tactics.get("cup") or {}
         rnd = cp["round"].capitalize() if cp.get("round") else "next round"
         lines.append(("cup", cp["date"], f"{cup.get('name') or cp['comp']}: {rnd} vs {cp['opp']} ({venue(cp)})"))
-    return [("europe" if k == "europe_ko" else k, t) for k, d_, t in sorted(lines, key=lambda x: (priority_rank(x[0], priority), x[1]))]
+    mark = f" [{tactics['stale']['text']}]" if tactics.get("stale") else ""  # the match data is older than the game date (a partial import)
+    return [("europe" if k == "europe_ko" else k, t + mark) for k, d_, t in sorted(lines, key=lambda x: (priority_rank(x[0], priority), x[1]))]
 
 
 def decision_brief(currency, game, xi, fin, youth, trends, vac, tactics, priority=None):
@@ -6187,6 +6213,13 @@ def rotation_tile(save_dir, managed, game, files, xi, mine, picks, cfg=None):
     fixtures = first_team_fixtures(save_dir, managed, cfg)
     if not fixtures:
         return None
+    fdirs = sorted(d.name for d in (save_dir / "match").glob("*") if (d / "fixtures.csv.gz").exists())
+    stale = match_stale(fdirs[-1], game)
+    if stale:  # rest and rotation advice from fixtures that old is useless: one line instead of the table
+        return {"kind": "rotation", "pos": "Fixture congestion & rotation",
+                "summary": "fixtures out of date", "stale": stale["asOf"],
+                "schedule": {"rows": [], "note": f"Fixtures not read since {day_label(stale['asOf'])} (fmsave can't read this FM build's fixtures yet)", "rest": None, "congested": 0, "priority": []},
+                "slots": [], "free": 0, "n": 0, "heavy": ROT_HEAVY, "load": None}
     since = possible = days = prev = None
     if len(files) > 1:
         prev = files[-2]
