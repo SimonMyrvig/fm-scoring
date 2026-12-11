@@ -28,6 +28,21 @@ it runs the same import and rebuilds the pages; a save from another club or an o
   `league_tables.json` and `selections.csv` are no longer written. `fmsave_read.py` writes only those columns (`write_cols`); `score.py` cuts the rows.
   `fmsave_read.py --reuse-history=<date>`: `score.py` passes the latest earlier import that has a history file. Within the same season the history table isn't read again (finished seasons don't change) and that file is filtered instead; the first import of a season reads it and is slower, ~2 min.
   fmsave can't read FM's own `.fmf` tactic files (they start `afe.`, a save's `fmf.`): tactics come from the save.
+  `tactics.json` keeps each tactic's `team_instructions` as 19 raw bytes (fmsave doesn't label them). Partly decoded from three
+  tactics of one save (same shape, different instructions) against FM's team-instruction screens, FM 27.2; 3 samples, so treat
+  anything but byte 2 as likely, not certain:
+  | Byte | Value | Meaning |
+  |---|---|---|
+  | 2 | 4 / 5 / 6 | mentality balanced / positive / attacking (matches the `mentality` field) |
+  | 6 | bit 64 / bit 32 | Pass to Feet / Pass Into Space (a pair; neither = default) |
+  | 6 | bit 8 / bit 4 | Keep Ball in Play / Play for Set Pieces (a pair) |
+  | 6 | bit 128 | set in all three: Play Through Press, Work Ball Into Box or Low Crosses (all three tactics have them all) |
+  | 8 | 3 / 7 | Passing Directness Shorter / More Direct (a slider position) |
+  | 11 | bit 4 | Counter-Attack or Distribute Quickly (the two tactics that have it have both) |
+  | 14 | bit 128 / bit 64 | Regroup / Counter-Press (defensive transition; neither = flexible) |
+  | 13, 15 | | out of possession (line of engagement, defensive line, Step Up More, Get Stuck In): no consistent mapping yet; a tactic with High Press + Higher line and one with the same plus Step Up More and Get Stuck In differ in byte 13 (64 v 34) and 15 (0 v 16) |
+  Tempo Higher, Time Wasting Less Often, width Standard and Goal Kicks Short / to the centre-backs were the same in all three, so
+  bytes 3-5, 7, 9-10, 12 and 16-18 are untested. More tactics with single instructions changed would settle the rest.
 - Division: a club's first team's league, coded in `leagues/divisions.toml` (`ENG3`); read from fmsave's league tables, and, for a coded league with no qualifying table (FM drops or resets a finished league's table at the season rollover: the English tables are gone from May, the Danish from June, and every club then fell to the tier below, ENG7 / DEN5), from `league_clubs.json` (`task_leagues`: per competition and season, the first teams in its fixtures, this season and last; the latest season in the data wins, so next season's fixtures carry promotion and relegation once FM has made them; coded leagues only, never cups or reserve competitions). Clubs whose league isn't loaded in
   the save show their nation's code alone (`ESP`), or the tier below its coded leagues (`ENG7`: below the National
   League North and South, both `ENG6`), unless their reputation is above its lowest coded league's ceiling (the 2nd-highest club reputation there when it has 4+ clubs, so one outlier doesn't raise it, else the highest; a nation with no table for that league has no ceiling: its clubs get the tier below): the save has no table for
