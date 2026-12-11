@@ -1454,9 +1454,9 @@ def _growth_adj(model, age, ca, pa, prof, amb, mom, p50):
     gap = pa - ca
     if age <= GROWTH_ADJ_AGE and gap >= GROWTH_ADJ_GAP:
         if prof is not None:
-            adj += model["prof"][sum(prof >= c for c in GROWTH_PROF_CUTS)]
+            adj += model["prof"][bisect.bisect_right(GROWTH_PROF_CUTS, prof)]  # = how many cuts he reaches (the cuts ascend)
         if amb is not None:
-            adj += model["amb"][sum(amb >= c for c in GROWTH_AMB_CUTS)]
+            adj += model["amb"][bisect.bisect_right(GROWTH_AMB_CUTS, amb)]
     if age <= GROWTH_MOM_AGE and gap >= GROWTH_MOM_GAP and mom is not None:
         adj += max(-GROWTH_MOM_CAP, min(GROWTH_MOM_CAP, model["momK"] * (mom - p50)))
     return adj
@@ -1559,7 +1559,7 @@ def _fit_growth(save_dir):
     c50s = {}
     for age, gap, dca, prof, amb, mom in young:
         if gap >= GROWTH_MOM_GAP and mom is not None:
-            k50 = (min(max(age, GROWTH_AGES[0]), GROWTH_AGES[1]), _gap_bucket(gap))
+            k50 = (age_lo if age < age_lo else age_hi if age > age_hi else age, bucket_of(GROWTH_GAP_CUTS, gap))
             if k50 not in c50s:
                 c50s[k50] = _growth_cell(model, age, gap)[1]
             c50 = c50s[k50]
