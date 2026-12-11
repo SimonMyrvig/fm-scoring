@@ -7025,7 +7025,7 @@ def build_warning(save_dir):
     if isinstance(info.get("partial"), list) and info["partial"]:
         try:
             parts.append(html.escape("partial import: " + partial_text(info["partial"], info.get("match_from"), info.get("finance_from"))))
-        except ValueError:
+        except (ValueError, TypeError):
             parts.append("partial import")
     if not parts:
         return ""
@@ -7416,8 +7416,8 @@ def read_failed_units(tmp):
 
 
 def prior_world_divs(save_dir):
-    """{club name: division code} from the newest world/<date>.csv.gz (not the staff file), names as that file stores them; {} if there is none.
-    A name shared by clubs gets its most common code."""
+    """{club name: {nation code: division code}} from the newest world/<date>.csv.gz (not the staff file), names as that file stores them; {} if
+    there is none. The nation is the code's first three letters (BEL of BEL1); a name shared by clubs of one nation gets its most common code there."""
     import gzip
     files = sorted(f for f in (save_dir / "world").glob("*.csv.gz") if not f.name.endswith("_staff.csv.gz"))
     if not files:
@@ -7428,18 +7428,28 @@ def prior_world_divs(save_dir):
         rd = csv.DictReader(g)
         for r in rd:
             if r.get("club") and r.get("div"):
-                seen.setdefault(r["club"], Counter())[r["div"]] += 1
-    return {name: c.most_common(1)[0][0] for name, c in seen.items()}
+                seen.setdefault(r["club"], {}).setdefault(r["div"][:3], Counter())[r["div"]] += 1
+    return {name: {nat: c.most_common(1)[0][0] for nat, c in by.items()} for name, by in seen.items()}
 
 
-def carry_divisions(divs, clubs, uid, managed, prior):
-    """(divs, n): `divs` (club uid -> code, from club_divisions) with the code of every club named in `prior` (name -> code, the world file's
-    names: the managed club under `managed`, the rest by short name) put over it; n = clubs carried. Clubs not in `prior` keep their own."""
+def club_nation_codes(tmp, clubs):
+    """{club uid: nation code (ESP)} from clubs.csv's nation_id through nations.csv and divisions.toml's [nations]; '' where unknown."""
+    codes = load_toml(DIVISIONS)
+    nations = {n["nation_id"]: codes["nations"].get(n["database_id"], "") for n in read_csv(tmp / "nations.csv")}
+    return {uid: nations.get(c["nation_id"], "") for uid, c in clubs.items()}
+
+
+def carry_divisions(divs, clubs, uid, managed, prior, nat):
+    """(divs, n): `divs` (club uid -> code, from club_divisions) with the code of every club named in `prior` (prior_world_divs: name -> {nation: code},
+    the world file's names: the managed club under `managed`, the rest by short name) put over it; n = clubs carried. `nat` = club uid -> nation code
+    (club_nation_codes): a club only takes the code its name had in its own nation, so two clubs of one name in different nations don't swap divisions.
+    A club not in `prior`, or with no entry for its nation, keeps its own."""
     out, n = {}, 0
     for u, d in divs.items():
         name = managed if u == uid else clubs[u]["short_name"] if u in clubs else ""
-        if name in prior:
-            out[u], n = prior[name], n + 1
+        code = prior.get(name, {}).get(nat.get(u) or "\0")
+        if code:
+            out[u], n = code, n + 1
         else:
             out[u] = d
     return out, n
@@ -7623,10 +7633,49 @@ def candidates_since(save_dir):
     return marker if re.fullmatch(r"\d{4}-\d{2}-\d{2}", marker) and any(save_dir.glob("world/*_staff.csv.gz")) else None
 
 
+FMSAVE_MIN_FILE = "fmsave_min.txt"  # in out_root()/.cache: the newest fmsave version a partial import found; the default uvx command then requires at least it
+
+
+def fmsave_min_version():
+    """The version stored in out_root()/.cache/fmsave_min.txt, or '' (no file, unreadable, not a version)."""
+    try:
+        v = (out_root() / ".cache" / FMSAVE_MIN_FILE).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+    return v if version_tuple(v) and re.fullmatch(r"\d+(?:\.\d+)*", v) else ""
+
+
+def store_fmsave_min(version):
+    """Remember `version` as the least fmsave the default uvx command may resolve (plain uvx can keep an old cached environment). Never lowers it."""
+    cur = fmsave_min_version()
+    if not version_tuple(version) or (cur and version_tuple(cur) >= version_tuple(version)):
+        return
+    try:
+        d = out_root() / ".cache"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / FMSAVE_MIN_FILE).write_text(str(version).strip(), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def default_fmsave_cmd():
+    """FMSAVE_PYTHON, with `fmsave>=<stored version>` in place of the built-in minimum when fmsave_min.txt holds a higher one."""
+    v = fmsave_min_version()
+    if v and version_tuple(v) > version_tuple(FMSAVE_PYTHON[4][len("fmsave>="):]):
+        return [*FMSAVE_PYTHON[:4], f"fmsave>={v}", *FMSAVE_PYTHON[5:]]
+    return list(FMSAVE_PYTHON)
+
+
+def is_default_cmd(cmd):
+    """True for the default uvx command, with whichever fmsave minimum it carries."""
+    return (len(cmd) == len(FMSAVE_PYTHON) and cmd[0] == "uvx" and cmd[:4] == FMSAVE_PYTHON[:4] and cmd[4].startswith("fmsave>=")
+            and cmd[5:] == FMSAVE_PYTHON[5:])
+
+
 def refresh_cmd(cmd, stderr):
     """The default uvx command with `--refresh-package fmsave` right after uvx, when stderr is a layout error; else None. Only on a failure:
     the retry only runs after a layout error."""
-    return [cmd[0], "--refresh-package", "fmsave", *cmd[1:]] if cmd == FMSAVE_PYTHON and cmd[0] == "uvx" and layout_error(stderr) else None
+    return [cmd[0], "--refresh-package", "fmsave", *cmd[1:]] if is_default_cmd(cmd) and layout_error(stderr) else None
 
 
 VERSION_CHECK_SECS = 60
@@ -7640,7 +7689,7 @@ def version_check_cmd(cmd):
 
 def needs_version_check(cmd, failed):
     """True when a partial import (units in failed) ran with the default uvx command: only then is a newer fmsave worth asking for."""
-    return bool(failed) and cmd == FMSAVE_PYTHON and cmd[0] == "uvx"
+    return bool(failed) and is_default_cmd(cmd)
 
 
 def version_tuple(v):
@@ -7729,8 +7778,8 @@ def import_save(save, config, save_file=None, match=True, finance=True, full=Fal
         raise SystemExit(f'saves/{save}/save.toml has no save_file: add save_file = "<path to the .fm file>", or pass --file')
     if not path.is_file():
         raise SystemExit(f"Save file not found: {path}")
-    cmd = shlex.split(config["fmsave_python"]) if config.get("fmsave_python") else FMSAVE_PYTHON
-    if cmd == FMSAVE_PYTHON and not shutil.which("uvx"):
+    cmd = shlex.split(config["fmsave_python"]) if config.get("fmsave_python") else default_fmsave_cmd()
+    if is_default_cmd(cmd) and not shutil.which("uvx"):
         raise SystemExit("Reading the save needs uv (https://docs.astral.sh/uv/), or a Python 3.12+ with fmsave installed "
                          '(`pip install fmsave`) named in config.toml: fmsave_python = "<command>"')
     managed, currency, rate = cfg["managed_club"], config.get("currency", "£"), float(config.get("money_rate", 1))
@@ -7781,6 +7830,7 @@ def import_save(save, config, save_file=None, match=True, finance=True, full=Fal
             ran, latest = info.get("fmsave_version", ""), latest_fmsave_version(cmd)
             if partial_decision(cmd, read_failed_units(tmp), ran, latest) == "rerun":
                 print(f"a newer fmsave ({latest}) is out: reading the save again with it")
+                store_fmsave_min(latest)  # later updates ask uvx for at least this version
                 tmp2 = Path(tempfile.mkdtemp(dir=tmp_dir.name))
                 r2 = subprocess.run([cmd[0], "--refresh-package", "fmsave", *cmd[1:], *args[:3], str(tmp2), *args[4:]],
                                     capture_output=True, text=True, encoding="utf-8")
@@ -7813,12 +7863,13 @@ def import_save(save, config, save_file=None, match=True, finance=True, full=Fal
             for u, msg in failed.items():
                 print(f"Not read: {u} ({msg})")
             if "leagues" in failed:  # no league tables or fixtures: each club keeps the division the last import gave it
-                divs, carried = carry_divisions(divs, clubs, uid, managed, prior_world_divs(save_dir))
+                divs, carried = carry_divisions(divs, clubs, uid, managed, prior_world_divs(save_dir), club_nation_codes(tmp, clubs))
                 print(f"Divisions carried over from the last import for {carried} of {len(divs)} clubs (the rest by nation only)")
+            old = sorted(d.name for d in (save_dir / "match").glob("*") if (d / "fixtures.csv.gz").is_file()) if (save_dir / "match").is_dir() else []
+            if any(u in MATCH_UNITS for u in failed):
+                match_from = old[-1] if old else None  # the tactics page stays at the last whole match folder (also with --no-match)
             if match and any(u in MATCH_UNITS for u in failed):  # a partly new match folder would mislead the tactics page: keep the last whole one
                 match = False
-                old = sorted(d.name for d in (save_dir / "match").glob("*")) if (save_dir / "match").is_dir() else []
-                match_from = old[-1] if old else None
             if finance and "finance" in failed:
                 finance = False
                 old = sorted(d.name for d in (save_dir / "finance").glob("*")) if (save_dir / "finance").is_dir() else []
