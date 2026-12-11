@@ -72,11 +72,27 @@ class ToleranceTests(unittest.TestCase):
 
 class CarryTests(unittest.TestCase):
     clubs = {"1": {"short_name": "Alpha"}, "2": {"short_name": "Beta"}, "3": {"short_name": "Gamma"}}
+    nat = {"1": "DEN", "2": "ESP", "3": "ENG"}
 
     def test_carry_by_name_and_managed_name(self):
-        divs, n = score.carry_divisions({"1": "DEN", "2": "ESP", "3": "ENG"}, self.clubs, "1", "Alpha FC", {"Alpha FC": "DEN1", "Beta": "ESP2"})
+        prior = {"Alpha FC": {"DEN": "DEN1"}, "Beta": {"ESP": "ESP2"}}
+        divs, n = score.carry_divisions({"1": "DEN", "2": "ESP", "3": "ENG"}, self.clubs, "1", "Alpha FC", prior, self.nat)
         self.assertEqual(divs, {"1": "DEN1", "2": "ESP2", "3": "ENG"})  # Gamma is not in the old file: keeps its own
         self.assertEqual(n, 2)
+
+    def test_name_shared_by_two_nations_each_gets_its_own(self):
+        clubs = {"1": {"short_name": "Union"}, "2": {"short_name": "Union"}}
+        prior = {"Union": {"BEL": "BEL1", "GER": "GER2"}}
+        divs, n = score.carry_divisions({"1": "BEL", "2": "GER"}, clubs, "9", "X", prior, {"1": "BEL", "2": "GER"})
+        self.assertEqual((divs, n), ({"1": "BEL1", "2": "GER2"}, 2))
+
+    def test_prior_nation_differs_from_clubs_nation_not_carried(self):
+        clubs = {"1": {"short_name": "Union"}, "2": {"short_name": "Union"}}
+        prior = {"Union": {"BEL": "BEL1"}}  # the old file only knew the Belgian one
+        divs, n = score.carry_divisions({"1": "BEL", "2": "FRA"}, clubs, "9", "X", prior, {"1": "BEL", "2": "FRA"})
+        self.assertEqual((divs, n), ({"1": "BEL1", "2": "FRA"}, 1))
+        divs, n = score.carry_divisions({"1": "ENG"}, clubs, "9", "X", prior, {})  # nation unknown: nothing carried
+        self.assertEqual((divs, n), ({"1": "ENG"}, 0))
 
     def test_prior_world_divs_newest_file_most_common(self):
         with tempfile.TemporaryDirectory() as d:
@@ -90,10 +106,29 @@ class CarryTests(unittest.TestCase):
             write("2034-08-01.csv.gz", [["1", "Alpha", "OLD"]])
             write("2034-08-04.csv.gz", [["1", "Alpha", "DEN1"], ["2", "Alpha", "DEN1"], ["3", "Alpha", "DEN2"], ["4", "Beta", ""], ["5", "", "X"]])
             write("2034-08-05_staff.csv.gz", [["1", "Zed", "STAFF"]])
-            self.assertEqual(score.prior_world_divs(save), {"Alpha": "DEN1"})
+            self.assertEqual(score.prior_world_divs(save), {"Alpha": {"DEN": "DEN1"}})
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "world").mkdir()
             self.assertEqual(score.prior_world_divs(Path(d)), {})
+
+    def test_prior_world_divs_keeps_nations_apart(self):
+        with tempfile.TemporaryDirectory() as d:
+            save = Path(d)
+            (save / "world").mkdir()
+            with gzip.open(save / "world" / "2034-08-06.csv.gz", "wt", newline="", encoding="utf-8") as g:
+                w = csv.writer(g)
+                w.writerow(["uid", "club", "div"])
+                w.writerows([["1", "Union", "BEL1"], ["2", "Union", "GER2"], ["3", "Union", "GER2"], ["4", "Union", "GER3"]])
+            self.assertEqual(score.prior_world_divs(save), {"Union": {"BEL": "BEL1", "GER": "GER2"}})
+
+    def test_club_nation_codes(self):
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            (tmp / "nations.csv").write_text("nation_id,database_id\n1,5\n2,99999999\n", encoding="utf-8")
+            codes = score.load_toml(score.DIVISIONS)["nations"]
+            if "5" in codes:
+                self.assertEqual(score.club_nation_codes(tmp, {"7": {"nation_id": "1"}, "8": {"nation_id": "2"}})["7"], codes["5"])
+            self.assertEqual(score.club_nation_codes(tmp, {"8": {"nation_id": "2"}}), {"8": ""})
 
     def test_club_divisions_without_league_tables(self):
         with tempfile.TemporaryDirectory() as d:
@@ -126,6 +161,10 @@ class NoteTests(unittest.TestCase):
     def test_partial_note(self):
         w = self._warning({"build": "27.2.0", "known_build": False, "partial": ["leagues", "tmstats"], "match_from": "2034-08-04"})
         self.assertIn("FM build 27.2.0 not verified by fmsave · partial import: fixtures, league tables and match data from 4 Aug 2034</span>", w)
+
+    def test_non_string_match_from_is_ignored(self):
+        w = self._warning({"build": "27.2.0", "known_build": False, "partial": ["leagues"], "match_from": 5})
+        self.assertIn("partial import</span>", w)
 
     def test_known_build_complete_has_no_note(self):
         self.assertEqual(self._warning({"build": "27.1.0", "known_build": True}), "")
