@@ -2121,12 +2121,13 @@ def apply_tactic(save_dir, cfg, w, managed):
             **({"xi_dropped": dropped} if dropped else {})}  # roles the weights file doesn't know: the plan page says so
 
 
-def xi_page(save_dir, w, cfg, managed, core=False):
+def xi_page(save_dir, w, cfg, managed, core=False, youth=True):
     """The filters page's XI tiles: save.toml's `xi` (the tactic's slots: a label, the weights position to score it on and
     FM positions the player must be accomplished in), the squad's best XI for it (the assignment of players to slots with
     the highest total score), and per group of like slots the players in the save who'd beat its weakest starter, within
     `club_budgets()` (the finance import's budgets, save.toml overrides). [] without save.toml's xi. `core`: only the first two tiles (the best XI and the youth pathway),
-    which is all the players page's bar and the loan tiles take from it."""
+    which is all the players page's bar and the loan tiles take from it. `youth=False` (with `core`): the best XI only, for the callers that read just that tile
+    (the youth pathway needs the growth model, which another stage may still be fitting)."""
     files = world_files(save_dir)
     if not files or not cfg.get("xi"):
         return []
@@ -2255,7 +2256,8 @@ def xi_page(save_dir, w, cfg, managed, core=False):
             "fit": {"r2": round(fit["r2"], 3), "n": fit["n"], "rmse": round(fit["rmse"], 2)} if fit else None}]
     youth_at = len(out)
     if core:
-        out.append(youth_tile(rows, mine, slots, sc, pick, xi, managed, score, trainable, growth_model(save_dir), game))
+        if youth:
+            out.append(youth_tile(rows, mine, slots, sc, pick, xi, managed, score, trainable, growth_model(save_dir), game))
         return out
     out.append(None)  # the youth pathway needs the growth model, which another stage may still be fitting: it is built below, after the work that doesn't
     if rot := rotation_tile(save_dir, managed, game, files, xi, mine, pick, cfg):
@@ -6504,7 +6506,7 @@ def wage_room(save_dir, w, cfg, managed, payroll, wage_budget):
         return None
     _, wrows = read_world(files[-1])
     game = files[-1].name[:10]
-    tile = next((t for t in (xi_page(save_dir, w, cfg, managed, core=True) or []) if t.get("xi")), None)
+    tile = next((t for t in (xi_page(save_dir, w, cfg, managed, core=True, youth=False) or []) if t.get("xi")), None)
     starters = {s["player"]["name"] for s in tile["slots"] if s["player"]} if tile else set()
     reserves = {s["backup"]["name"] for s in tile["slots"] if s["backup"]} - starters if tile else set()
     rows = []
@@ -6706,7 +6708,7 @@ def _dev_trends(save_dir, w, managed, squad):
 def _stage_players(save_dir, w, cfg, managed):
     """(the players page, the loan tiles, the tactics page): they need only the first two tiles of xi_page (the best XI, the youth
     pathway), so they don't wait for the signings."""
-    xi = xi_page(save_dir, w, cfg, managed, core=True) or []
+    xi = xi_page(save_dir, w, cfg, managed, core=True, youth=False) or []
     return world_page(save_dir, w, managed, xi, cfg), _dev_loans(save_dir, managed, xi), tactics_page(save_dir, w, cfg, managed, xi)
 
 
