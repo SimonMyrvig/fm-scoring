@@ -1395,13 +1395,13 @@ def _growth_read(path):
     ix += [header.index(c) if c in header else None for c in ("professionalism", "ambition")]
     if None in ix[4:]:
         return None
-    i0, i1, i2, i3, i4, i5 = ix
     top = max(ix) + 1
+    pick = itemgetter(*ix)
     out = {}
     for line in lines[1:]:
         try:
-            f = next(csv.reader([line.decode("utf-8")])) if b'"' in line else line.split(b",", top)
-            out[int(f[i0])] = (int(f[i1]), int(f[i2]), int(f[i3]), int(f[i4]) if f[i4] else None, int(f[i5]) if f[i5] else None)
+            u, age, ca, pa, prof, amb = pick(next(csv.reader([line.decode("utf-8")])) if b'"' in line else line.split(b",", top))
+            out[int(u)] = (int(age), int(ca), int(pa), int(prof) if prof else None, int(amb) if amb else None)
         except (ValueError, IndexError, StopIteration):  # a blank line, a missing CA or PA
             continue
     return out
@@ -1462,6 +1462,21 @@ def _growth_adj(model, age, ca, pa, prof, amb, mom, p50):
     return adj
 
 
+def _growth_prefetch(paths, data):
+    """Reads the world files `paths` with _growth_read into `data` ({path: result}), several at a time in worker processes (each read is
+    about 0.3 s of parsing; the result is the same either way). Not with a pool unavailable, FM_SCORE_SERIAL=1, or few files: then
+    _fit_growth reads each when it asks."""
+    if len(paths) < 4 or not _workers_wanted():
+        return
+    try:
+        from concurrent.futures import ProcessPoolExecutor
+        with ProcessPoolExecutor(max_workers=min(4, len(paths))) as pool:
+            for p, rows in zip(paths, pool.map(_growth_read, paths)):
+                data[p] = rows
+    except Exception:  # no pool, a worker that died: the rest is read as asked
+        data.clear()
+
+
 def _fit_growth(save_dir):
     """The growth model fitted on the save's world files (see growth_model)."""
     files = _growth_files(save_dir)
@@ -1488,19 +1503,31 @@ def _fit_growth(save_dir):
         c = [(abs((d - d0).days - 180), p0.name, d0, p0) for d0, p0 in files if GROWTH_MOM_DAYS[0] <= (d - d0).days <= GROWTH_MOM_DAYS[1]]
         return min(c)[2:] if c else None
 
+    todo = []  # the files the loop below reads, in the order it asks for them: read together in worker processes when there are some
+    for d, p, d2, p2 in pairs:
+        ref = mom_ref(d)
+        todo += [p, p2] + ([ref[1]] if ref else [])
+    _growth_prefetch(list(dict.fromkeys(todo)), data)
     samples, young = {}, []  # young: (age, gap, dca, prof, amb, mom or None) for the adjustments
+    age_lo, age_hi = GROWTH_AGES
+    bucket_of = bisect.bisect_right
     for d, p, d2, p2 in pairs:
         a, b = get(p), get(p2)
         ref = mom_ref(d)
         r = get(ref[1]) if ref else None
         rk = 365 / (d - ref[0]).days if ref else 0
+        bget = b.get
+        sget = samples.get
         for uid, (age, ca, pa, prof, amb) in a.items():
-            o = b.get(uid)
+            o = bget(uid)
             if o is None or o[2] != pa:  # a changed PA is a range resolving or a recycled uid, not growth
                 continue
             gap = pa - ca
-            key = (min(max(age, GROWTH_AGES[0]), GROWTH_AGES[1]), bisect.bisect_right(GROWTH_GAP_CUTS, gap))
-            samples.setdefault(key, []).append(o[1] - ca)
+            key = (age_lo if age < age_lo else age_hi if age > age_hi else age, bucket_of(GROWTH_GAP_CUTS, gap))
+            xs = sget(key)
+            if xs is None:
+                xs = samples[key] = []
+            xs.append(o[1] - ca)
             if age <= GROWTH_MOM_AGE:
                 m = r.get(uid) if r else None
                 young.append((age, gap, o[1] - ca, prof, amb, (ca - m[1]) * rk if m is not None and m[2] == pa else None))
@@ -1508,19 +1535,24 @@ def _fit_growth(save_dir):
              "pairs": len(pairs), "files": sorted({x.name[:10] for _, p, _, p2 in pairs for x in (p, p2)}), "n": sum(len(v) for v in samples.values())}
     # professionalism, then ambition: the median residual per bucket, young players with a gap
     res = []
+    cell50 = {}  # (clamped age, gap bucket) -> the cell's median: the lookup depends on nothing else
     for age, gap, dca, prof, amb, mom in young:
         if age <= GROWTH_ADJ_AGE and gap >= GROWTH_ADJ_GAP:
-            res.append([dca - _growth_cell(model, age, gap)[1], prof, amb])
+            k50 = (age_lo if age < age_lo else age_hi if age > age_hi else age, bucket_of(GROWTH_GAP_CUTS, gap))
+            c50 = cell50.get(k50)
+            if c50 is None:
+                c50 = cell50[k50] = _growth_cell(model, age, gap)[1]
+            res.append([dca - c50, prof, amb])
     for k, cuts, name, nb in ((1, GROWTH_PROF_CUTS, "prof", 5), (2, GROWTH_AMB_CUTS, "amb", 4)):
         by = [[] for _ in range(nb)]
         for x in res:
             if x[k] is not None:
-                by[sum(x[k] >= c for c in cuts)].append(x[0])
+                by[bisect.bisect_right(cuts, x[k])].append(x[0])  # = how many cuts it reaches (the cuts ascend)
         model[name] = [round(_quantile(sorted(v), .5), 2) if len(v) >= 100 else 0 for v in by]
         if k == 1:
             for x in res:  # ambition's residual is what professionalism left
                 if x[1] is not None:
-                    x[0] -= model["prof"][sum(x[1] >= c for c in cuts)]
+                    x[0] -= model["prof"][bisect.bisect_right(cuts, x[1])]
     # momentum: least squares through the origin of the residual on (the player's past 12-month pace - the cell's median)
     sxy = sxx = 0.0
     nomom = {**model, "momK": 0.0}
