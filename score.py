@@ -2253,9 +2253,11 @@ def xi_page(save_dir, w, cfg, managed, core=False):
     budget, wages = bud["transfer"], bud["room"]
     out = [{"xi": True, "pos": "Best XI", "name": cfg.get("xi_name"), "how": cfg.get("xi_how"), **({"dropped": cfg["xi_dropped"]} if cfg.get("xi_dropped") else {}), "n": len(mine), "slots": xi, "budget": budget, "wages": wages, "reliable": TACTICS_RELIABLE,
             "fit": {"r2": round(fit["r2"], 3), "n": fit["n"], "rmse": round(fit["rmse"], 2)} if fit else None}]
-    out.append(youth_tile(rows, mine, slots, sc, pick, xi, managed, score, trainable, growth_model(save_dir), game))
+    youth_at = len(out)
     if core:
+        out.append(youth_tile(rows, mine, slots, sc, pick, xi, managed, score, trainable, growth_model(save_dir), game))
         return out
+    out.append(None)  # the youth pathway needs the growth model, which another stage may still be fitting: it is built below, after the work that doesn't
     if rot := rotation_tile(save_dir, managed, game, files, xi, mine, pick, cfg):
         out.append(rot)
     # Signings: per group of like slots (the same position, FM positions and roles), anyone beating its weakest starter
@@ -2447,6 +2449,7 @@ def xi_page(save_dir, w, cfg, managed, core=False):
                 "sell": {"n": len(sell), "value": sell_v, "wage": sell_w}, "stepAt": list(BUDGET_STEPS), "stepRows": step_rows,
                 "window": transfer_window(cfg, my_nation, game), "best": bests, "bestF": bests_f, "dupes": dupes, "dupesF": dupes_f,
                 "fit": {"r2": round(fit["r2"], 3), "n": fit["n"], "rmse": round(fit["rmse"], 2)} if fit else None})
+    out[youth_at] = youth_tile(rows, mine, slots, sc, pick, xi, managed, score, trainable, growth_model(save_dir), game)
     if plan := summer_plan(cfg, game, my_nation, bud, mine, xi, sell, out[1], [(label(grp[3]), grp[3], grp[4], orig[g], slots[grp[3][0]]) for g, grp in enumerate(found)],
                            youth_slopes(rows, slots, score), growth_model(save_dir), rows, bar, sc, pick, sold):
         out.append(plan)  # the signings page's first tile (the plan page leaves it out)
