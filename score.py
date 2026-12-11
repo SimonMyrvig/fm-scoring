@@ -6709,7 +6709,10 @@ def _stage_players(save_dir, w, cfg, managed):
     """(the players page, the loan tiles, the tactics page): they need only the first two tiles of xi_page (the best XI, the youth
     pathway), so they don't wait for the signings."""
     xi = xi_page(save_dir, w, cfg, managed, core=True, youth=False) or []
-    return world_page(save_dir, w, managed, xi, cfg), _dev_loans(save_dir, managed, xi), tactics_page(save_dir, w, cfg, managed, xi)
+    # the players page needs the growth model (another stage fits it, ~10 s), the other two don't: they go first, so the wait is hidden
+    loans = _dev_loans(save_dir, managed, xi)
+    tactics = tactics_page(save_dir, w, cfg, managed, xi)
+    return world_page(save_dir, w, managed, xi, cfg), loans, tactics
 
 
 def build(save):
