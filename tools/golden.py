@@ -114,6 +114,7 @@ def build(save, serial):
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # a Windows console's cp1252 can't print every character a diff shows
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("cmd", choices=["ref", "check", "compare"])
     ap.add_argument("paths", nargs="*")
