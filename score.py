@@ -2790,15 +2790,17 @@ HISTORY_VERSION = "5"  # bump when write_world_history's output (or attr_string'
 
 def _history_cache_load(folder, files):
     """The cached per-uid history if it covers an unchanged prefix of `files` (and the current format): (n files covered, names, hist).
-    The cache holds the state after every file but the newest (`cv` 2), so a world file rewritten for the same game date is the only
-    one reread; a prefix covering all of `files` is refused (its newest file is the one a rewrite changes)."""
+    The cache holds the state after every file but the newest (`cv` 3), so a world file rewritten for the same game date is the only
+    one reread; a prefix covering all of `files` is refused (its newest file is the one a rewrite changes). Per uid it keeps
+    [head, last kept snapshot, tail]: head = the JSON text of the kept snapshots before the last one, so a build decodes and encodes
+    one string per player instead of every snapshot (~9 s each way on 55 world files)."""
     try:
         with gzip.open(folder / "cache.json.gz", "rt", encoding="utf-8") as f:
             c = json.load(f)
     except (OSError, EOFError, ValueError, KeyError):  # a half-synced cache from OneDrive: rebuild it
         return None
     cur = [file_fp(f) for f in files]
-    if c.get("v") != HISTORY_VERSION or c.get("fp") != _history_fp() or c.get("cv") != 2 or not c.get("files") or len(c["files"]) >= len(cur) or c["files"] != cur[:len(c["files"])]:
+    if c.get("v") != HISTORY_VERSION or c.get("fp") != _history_fp() or c.get("cv") != 3 or not c.get("files") or len(c["files"]) >= len(cur) or c["files"] != cur[:len(c["files"])]:
         return None
     return len(c["files"]), c["names"], c["hist"]
 
@@ -2808,8 +2810,10 @@ def write_world_history(save, out):
     for the history overlay, split into WORLD_SHARDS files so opening one player loads a small file (a file:// page can load
     scripts, not fetch files). Skipped when history/.stamp (every world file's name, size and content checksum, HISTORY_VERSION, WORLD_SHARDS)
     matches and every shard is there. history/cache.json.gz holds the per-uid history ({uid: [kept snapshots, latest if not the last kept]})
-    with the files it covers (all but the newest, `cv` 2): when those are an unchanged prefix of the world files, only the newer ones are read,
-    so re-importing the same game date (which rewrites the newest world file) rereads one file, not all of them."""
+    with the files it covers (all but the newest, `cv` 3): when those are an unchanged prefix of the world files, only the newer ones are read,
+    so re-importing the same game date (which rewrites the newest world file) rereads one file, not all of them. A uid's entry is
+    [head, last kept, tail]: head is the JSON text of the earlier kept snapshots (encoded once, when a newer one is kept), so the
+    shard text is head + the last kept + the tail, byte-identical to dumping the whole list."""
     t0 = time.perf_counter()
     files = world_files(ROOT / "saves" / save)
     folder = out / "history"
@@ -2827,9 +2831,10 @@ def write_world_history(save, out):
     cached = _history_cache_load(folder, files)
     done, names, hist = cached or (0, None, {})
     cache_text = None
+    enc = json.JSONEncoder(ensure_ascii=False, separators=(",", ":")).encode
     for path in files[done:]:  # oldest first; every file must have its attributes in the same order
         if path is files[-1]:  # the state before the newest file is what the cache keeps (see _history_cache_load)
-            cache_text = json.dumps({"v": HISTORY_VERSION, "fp": _history_fp(), "cv": 2, "files": [file_fp(p) for p in files[:-1]], "names": names,
+            cache_text = json.dumps({"v": HISTORY_VERSION, "fp": _history_fp(), "cv": 3, "files": [file_fp(p) for p in files[:-1]], "names": names,
                                      "hist": hist}, ensure_ascii=False, separators=(",", ":"))
         attrs, rows = read_world(path)
         if names and attrs != names:
@@ -2844,23 +2849,20 @@ def write_world_history(save, out):
                     int(r["ca"]) if r.get("ca") else None, int(r["pa"]) if r.get("pa") else None]  # ca / pa: the overlay's ability line (files before 2030-08 have none)
             h = hist.get(r["uid"])
             if h is None:
-                hist[r["uid"]] = [[snap], None]
+                hist[r["uid"]] = ["", snap, None]
                 continue
-            kept = h[0]
-            if h[1] is not None:  # the previous latest, if it wasn't kept, is the baseline to compare with
-                prev = h[1]
-            else:
-                prev = kept[-1]
+            prev = h[2] if h[2] is not None else h[1]  # the previous latest, if it wasn't kept, is the baseline to compare with
             if snap[1:] != prev[1:]:
-                kept.append(snap)
-                h[1] = None
+                h[0] = f"{h[0]},{enc(h[1])}" if h[0] else enc(h[1])
+                h[1], h[2] = snap, None
             else:
-                h[1] = snap
-    shards = [{} for _ in range(WORLD_SHARDS)]
-    for uid, (kept, tail) in hist.items():
-        shards[int(uid) % WORLD_SHARDS][uid] = kept if tail is None else [*kept, tail]
+                h[2] = snap
+    shards = [[] for _ in range(WORLD_SHARDS)]
+    for uid, (head, last, tail) in hist.items():  # the text json.dumps gives the {uid: kept (+ tail)} dict, built from the parts
+        body = f"{head},{enc(last)}" if head else enc(last)
+        shards[int(uid) % WORLD_SHARDS].append(f"{enc(uid)}:[{body}{',' + enc(tail) if tail is not None else ''}]")
     for n, shard in enumerate(shards):
-        (folder / f"{n}.js").write_text(f"HISTORY({n},{json.dumps(shard, ensure_ascii=False, separators=(',', ':'))});", encoding="utf-8")
+        (folder / f"{n}.js").write_text(f"HISTORY({n},{{{','.join(shard)}}});", encoding="utf-8")
     with gzip.open(folder / "cache.json.gz", "wt", encoding="utf-8", compresslevel=3) as f:
         # json.dumps (the C encoder, one pass) not json.dump (which streams 6M small chunks through the Python one): 5x faster, same text
         f.write(cache_text)
